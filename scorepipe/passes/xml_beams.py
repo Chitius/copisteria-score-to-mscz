@@ -115,8 +115,10 @@ def _restore_measure(measure, divisions: float, meter: tuple[float, float]) -> i
                 phase_offset=phase_offset,
                 source_splits=_source_boundary_onsets(run, phase_offset),
             )
-            for source_chunk, explicit_pair in _split_source_groups(run):
-                if explicit_pair and grouper.preserve_explicit_group(source_chunk):
+            for source_chunk, explicit_pair in _reconcile_source_chunks(
+                _split_source_groups(run), grouper
+            ):
+                if explicit_pair:
                     beat_chunks = [(source_chunk, source_chunk[0]["start"])]
                 else:
                     beat_chunks = grouper.split_by_beat(source_chunk)
@@ -185,6 +187,82 @@ def _split_source_groups(run: list[dict]) -> list[tuple[list[dict], bool]]:
     if plain:
         chunks.append((plain, False))
     return chunks
+
+
+def _reconcile_source_chunks(
+    chunks: list[tuple[list[dict], bool]], grouper: "BeamGrouper"
+) -> list[tuple[list[dict], bool]]:
+    """Absorb same-beat stranded unbeamed notes into adjacent explicit groups, or demote."""
+    normalized: list[tuple[list[dict], bool]] = []
+    for chunk, is_explicit in chunks:
+        keep = is_explicit and grouper.preserve_explicit_group(chunk)
+        if not keep and normalized and not normalized[-1][1]:
+            normalized[-1][0].extend(chunk)
+        else:
+            normalized.append((list(chunk), keep))
+
+    reconciled: list[tuple[list[dict], bool]] = []
+    index = 0
+    while index < len(normalized):
+        chunk, is_explicit = normalized[index]
+        if not is_explicit:
+            if reconciled and not reconciled[-1][1]:
+                reconciled[-1][0].extend(chunk)
+            else:
+                reconciled.append((chunk, False))
+            index += 1
+            continue
+
+        left_slot = grouper.beat_slot(chunk[0]["start"])[0]
+        right_slot = grouper.beat_slot(chunk[-1]["start"])[0]
+
+        left_tail: list[dict] = []
+        if reconciled and not reconciled[-1][1]:
+            left_plain = reconciled[-1][0]
+            split_at = len(left_plain)
+            while (
+                split_at > 0
+                and grouper.beat_slot(left_plain[split_at - 1]["start"])[0] == left_slot
+            ):
+                split_at -= 1
+            left_tail = left_plain[split_at:]
+
+        right_head: list[dict] = []
+        if index + 1 < len(normalized) and not normalized[index + 1][1]:
+            right_plain = normalized[index + 1][0]
+            take_until = 0
+            while (
+                take_until < len(right_plain)
+                and grouper.beat_slot(right_plain[take_until]["start"])[0] == right_slot
+            ):
+                take_until += 1
+            right_head = right_plain[:take_until]
+
+        if not left_tail and not right_head:
+            reconciled.append((chunk, True))
+            index += 1
+            continue
+
+        candidate = left_tail + chunk + right_head
+        if grouper.can_absorb_group(candidate):
+            if left_tail:
+                del reconciled[-1][0][-len(left_tail) :]
+                if not reconciled[-1][0]:
+                    reconciled.pop()
+            if right_head:
+                del normalized[index + 1][0][: len(right_head)]
+                if not normalized[index + 1][0]:
+                    normalized.pop(index + 1)
+            reconciled.append((candidate, True))
+        elif len(chunk) >= 4:
+            reconciled.append((chunk, True))
+        else:
+            if reconciled and not reconciled[-1][1]:
+                reconciled[-1][0].extend(chunk)
+            else:
+                reconciled.append((chunk, False))
+        index += 1
+    return reconciled
 
 
 def _source_pairs(run: list[dict]) -> dict[int, list[tuple[int, int]]]:
@@ -337,6 +415,22 @@ class BeamGrouper:
         # Simple meters: preserve explicit 2..4-eighth groups (<= 2 quarter beats, e.g. syncopated
         # across-beat phrasing or half-bar 4-eighth beaming) while splitting full-bar runs.
         return len(chunk) <= 4 and span <= 2.0 + 1e-6 and span < beats * (4.0 / beat_type) - 1e-6
+
+    def can_absorb_group(self, chunk: list[dict]) -> bool:
+        """True when an explicit group expanded with same-beat neighbors stays within half-bar."""
+        if not self.preserve_explicit_group(chunk):
+            return False
+        beats, beat_type = self.meter
+        if beat_type in (8, 16):
+            return True
+        if int(round(beats)) == 4 or (int(round(beats)) == 2 and int(round(beat_type)) == 2):
+            bar = beats * (4.0 / beat_type)
+            mid = bar / 2.0
+            start = chunk[0]["start"] + self.phase_offset
+            end = chunk[-1]["end"] + self.phase_offset
+            if start < mid - 1e-6 and end > mid + 1e-6:
+                return False
+        return True
 
     def split_by_beat(self, run: list[dict]) -> list[tuple[list[dict], float]]:
         """Split a beam run at the active metre's notated beat boundaries."""

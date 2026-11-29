@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 from scorepipe.core.document import Document
 from scorepipe.core.pass_base import Context
 from scorepipe.passes.xml_beams import RestoreBeams
+from scorepipe.passes.xml_voice_merge import MergeStaffVoices
 
 PART = """
 <score-partwise version="4.0">
@@ -288,6 +289,121 @@ class RestoreBeamsTest(unittest.TestCase):
         RestoreBeams().run(doc, Context())
         notes = [n for n in doc.measures()[0].iter("note") if n.find("rest") is None]
         self.assertEqual([n.findtext("beam") for n in notes], [None, "begin", "end"])
+        self.assertEqual(RestoreBeams().run(doc, Context()).changed, 0)
+
+    def test_voice_merge_insertion_absorbs_stranded_leading_eighth(self):
+        def staff_note(step, *, voice, beams=None):
+            beam_tags = "".join(
+                f'<beam number="{number}">{kind}</beam>' for number, kind in (beams or [])
+            )
+            return (
+                f"<note><pitch><step>{step}</step><octave>3</octave></pitch><duration>2</duration>"
+                f"<voice>{voice}</voice><type>eighth</type>{beam_tags}<staff>2</staff></note>"
+            )
+
+        body = (
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration>"
+            "<voice>1</voice><type>whole</type><staff>1</staff></note>"
+            "<backup><duration>16</duration></backup>"
+            "<forward><duration>2</duration><voice>5</voice><staff>2</staff></forward>"
+            + staff_note("C", voice="5", beams=[("1", "begin")])
+            + staff_note("E", voice="5", beams=[("1", "continue")])
+            + staff_note("B", voice="5", beams=[("1", "end")])
+            + staff_note("D", voice="5")
+            + staff_note("D", voice="5", beams=[("1", "begin")])
+            + staff_note("A", voice="5", beams=[("1", "continue")])
+            + staff_note("D", voice="5", beams=[("1", "end")])
+            + "<backup><duration>16</duration></backup>"
+            + staff_note("F", voice="6")
+        )
+        doc = build(body)
+        self.assertEqual(MergeStaffVoices().run(doc, Context()).changed, 1)
+        RestoreBeams().run(doc, Context())
+        staff2_notes = [
+            n
+            for n in doc.measures()[0].iter("note")
+            if (n.findtext("staff") or "1") == "2" and n.find("rest") is None
+        ]
+        self.assertEqual(len(staff2_notes), 8)
+        self.assertEqual(
+            [n.findtext("beam") for n in staff2_notes],
+            ["begin", "continue", "continue", "end"] * 2,
+        )
+        self.assertEqual(RestoreBeams().run(doc, Context()).changed, 0)
+
+    def test_stranded_trailing_and_both_sided_eighths_are_absorbed(self):
+        trailing = (
+            note("C", beams=[("1", "begin")])
+            + note("D", beams=[("1", "end")])
+            + note("E", beams=[("1", "begin")])
+            + note("F", beams=[("1", "end")])
+            + note("G", beams=[("1", "begin")])
+            + note("A", beams=[("1", "continue")])
+            + note("B", beams=[("1", "end")])
+            + note("C")
+        )
+        doc_trailing = build(trailing)
+        RestoreBeams().run(doc_trailing, Context())
+        self.assertEqual(
+            [n.findtext("beam") for n in doc_trailing.measures()[0].iter("note")],
+            ["begin", "end", "begin", "end", "begin", "continue", "continue", "end"],
+        )
+        self.assertEqual(RestoreBeams().run(doc_trailing, Context()).changed, 0)
+
+        both_sided = (
+            note("C")
+            + note("D", beams=[("1", "begin")])
+            + note("E", beams=[("1", "end")])
+            + note("F")
+            + note("G")
+            + note("A")
+            + note("B")
+            + note("C")
+        )
+        doc_both = build(both_sided)
+        RestoreBeams().run(doc_both, Context())
+        self.assertEqual(
+            [n.findtext("beam") for n in doc_both.measures()[0].iter("note")],
+            ["begin", "continue", "continue", "end", "begin", "end", "begin", "end"],
+        )
+        self.assertEqual(RestoreBeams().run(doc_both, Context()).changed, 0)
+
+    def test_conflicting_sub4_anchor_crossing_bar_midpoint_falls_back_to_beats(self):
+        body = (
+            note("C")
+            + note("D")
+            + note("E")
+            + note("F", beams=[("1", "begin")])
+            + note("G", beams=[("1", "continue")])
+            + note("A", beams=[("1", "end")])
+            + note("B")
+            + note("C")
+        )
+        doc = build(body)
+        RestoreBeams().run(doc, Context())
+        self.assertEqual(
+            [n.findtext("beam") for n in doc.measures()[0].iter("note")],
+            ["begin", "end"] * 4,
+        )
+        self.assertEqual(RestoreBeams().run(doc, Context()).changed, 0)
+
+    def test_overlong_unpreserved_explicit_group_coalesces_with_adjacent_plain_note(self):
+        body = (
+            note("C")
+            + note("D", beams=[("1", "begin")])
+            + note("E", beams=[("1", "continue")])
+            + note("F", beams=[("1", "continue")])
+            + note("G", beams=[("1", "continue")])
+            + note("A", beams=[("1", "end")])
+            + note("B")
+            + note("C")
+        )
+        doc = build(body)
+        RestoreBeams().run(doc, Context())
+        self.assertEqual(
+            [n.findtext("beam") for n in doc.measures()[0].iter("note")],
+            ["begin", "end"] * 4,
+        )
         self.assertEqual(RestoreBeams().run(doc, Context()).changed, 0)
 
 
