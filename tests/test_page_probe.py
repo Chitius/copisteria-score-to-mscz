@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from scorepipe.agent_facts import validate_agent_facts_bboxes
-from scorepipe.bbox_probe import discover_detections, ink_bbox, scan_ink_columns
+from scorepipe.bbox_probe import discover_detections, ink_bbox, render_grid, scan_ink_columns
 from scorepipe.notation_patches import validate_patch_bboxes
 from scorepipe.review_excerpt import sha256_file
 
@@ -60,23 +60,34 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
             img_path, dets_path = self._make_synthetic_page(work)
             crop_out = work / "crop.png"
             ruler_out = work / "ruler.png"
+            grid_full_out = work / "grid_full.png"
+            grid_crop_out = work / "grid_crop.png"
             ann_out = work / "ann.png"
             stack_out = work / "stack.png"
+            stack_px_out = work / "stack_px.png"
 
             for cmd in (
                 [sys.executable, str(PAGE_PROBE), "crop", "--image", str(img_path), "--bbox", "90", "190", "140", "240", "-o", str(crop_out)],
                 [sys.executable, str(PAGE_PROBE), "ruler", "--image", str(img_path), "--bbox", "80", "190", "160", "240", "-o", str(ruler_out)],
+                [sys.executable, str(PAGE_PROBE), "grid", "--image", str(img_path), "--step", "100", "-o", str(grid_full_out)],
+                [sys.executable, str(PAGE_PROBE), "grid", "--image", str(img_path), "--bbox-space", "image-px", "--bbox", "200", "400", "400", "600", "--step", "50", "-o", str(grid_crop_out)],
                 [sys.executable, str(PAGE_PROBE), "columns", "--image", str(img_path), "--bbox", "80", "190", "160", "240", "--json"],
                 [sys.executable, str(PAGE_PROBE), "ink-bbox", "--image", str(img_path), "--bbox", "80", "190", "160", "240", "--json"],
                 [sys.executable, str(PAGE_PROBE), "notes", "--dets", str(dets_path), "--y0", "190", "--y1", "240", "--json"],
                 [sys.executable, str(PAGE_PROBE), "annotate", "--image", str(img_path), "--dets", str(dets_path), "--bbox", "80", "180", "160", "250", "-o", str(ann_out)],
                 [sys.executable, str(PAGE_PROBE), "stack", "--src-image", str(img_path), "--src-bbox", "80", "190", "160", "240", "--dst-image", str(img_path), "--dst-bbox", "80", "190", "160", "240", "-o", str(stack_out)],
+                [sys.executable, str(PAGE_PROBE), "stack", "--src-image", str(img_path), "--src-bbox", "200", "400", "400", "600", "--src-bbox-space", "image-px", "--dst-image", str(img_path), "--dst-bbox", "200", "400", "400", "600", "--dst-bbox-space", "image-px", "-o", str(stack_px_out)],
             ):
                 res = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, res.stderr)
 
-            for out in (crop_out, ruler_out, ann_out, stack_out):
+            for out in (crop_out, ruler_out, grid_full_out, grid_crop_out, ann_out, stack_out, stack_px_out):
                 self.assertTrue(out.is_file())
+
+            full_grid_img = render_grid(img_path, step=100)
+            self.assertEqual(full_grid_img.size, (1250 + 60, 833 + 40))
+            crop_grid_img = render_grid(img_path, [200, 400, 400, 600], bbox_space="image-px", step=50)
+            self.assertEqual(crop_grid_img.size, (200 + 60, 200 + 40))
 
     def test_bbox_validation_warns_on_blank_and_out_of_bounds_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:

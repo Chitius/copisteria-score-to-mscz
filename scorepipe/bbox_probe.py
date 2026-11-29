@@ -85,6 +85,54 @@ def render_ruler(
     return canvas
 
 
+def render_grid(
+    image_path: str | Path,
+    bbox: Sequence[float] | None = None,
+    *,
+    bbox_space: str = "pdf-points",
+    dpi: float = DEFAULT_DPI,
+    step: float = 100.0,
+    zoom: float = 1.0,
+):
+    from PIL import Image, ImageDraw
+
+    unit_scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
+    if bbox is not None:
+        crop = crop_page(image_path, bbox, bbox_space=bbox_space, dpi=dpi, zoom=zoom)
+        x0, y0, x1, y1 = (float(v) for v in bbox)
+    else:
+        im = Image.open(image_path).convert("RGB")
+        x0, y0 = 0.0, 0.0
+        x1, y1 = im.width / unit_scale, im.height / unit_scale
+        crop = (
+            im.resize((max(1, round(im.width * zoom)), max(1, round(im.height * zoom))), Image.LANCZOS)
+            if abs(zoom - 1.0) > 1e-6
+            else im
+        )
+
+    pad_left, pad_top = 60, 40
+    canvas = Image.new("RGB", (crop.width + pad_left, crop.height + pad_top), "white")
+    canvas.paste(crop, (pad_left, pad_top))
+    draw = ImageDraw.Draw(canvas)
+    scale = unit_scale * zoom
+    step_val = max(1.0, float(step))
+
+    x_val = x0
+    while x_val <= x1 + 1e-6:
+        x_px = pad_left + (x_val - x0) * scale
+        draw.line([(x_px, 0), (x_px, canvas.height)], fill=(255, 130, 130), width=1)
+        draw.text((x_px + 2, 4), f"{int(round(x_val))}", fill=(190, 0, 0))
+        x_val += step_val
+
+    y_val = y0
+    while y_val <= y1 + 1e-6:
+        y_px = pad_top + (y_val - y0) * scale
+        draw.line([(0, y_px), (canvas.width, y_px)], fill=(120, 170, 255), width=1)
+        draw.text((4, y_px + 2), f"{int(round(y_val))}", fill=(0, 70, 190))
+        y_val += step_val
+    return canvas
+
+
 def scan_ink_columns(
     image_path: str | Path,
     bbox: Sequence[float],
@@ -307,6 +355,8 @@ def stack_crops(
     dst_image: str | Path,
     dst_bbox: Sequence[float],
     *,
+    src_bbox_space: str = "pdf-points",
+    dst_bbox_space: str = "pdf-points",
     src_dpi: float = DEFAULT_DPI,
     dst_dpi: float = 200.0,
     width: int = 1800,
@@ -314,8 +364,8 @@ def stack_crops(
 ):
     from PIL import Image
 
-    top_raw = crop_page(src_image, src_bbox, dpi=src_dpi)
-    bot_raw = crop_page(dst_image, dst_bbox, dpi=dst_dpi)
+    top_raw = crop_page(src_image, src_bbox, bbox_space=src_bbox_space, dpi=src_dpi)
+    bot_raw = crop_page(dst_image, dst_bbox, bbox_space=dst_bbox_space, dpi=dst_dpi)
     top = top_raw.resize((width, max(1, round(top_raw.height * width / top_raw.width))), Image.LANCZOS)
     bot = bot_raw.resize((width, max(1, round(bot_raw.height * width / bot_raw.width))), Image.LANCZOS)
     canvas = Image.new("RGB", (width, top.height + bot.height + pad), "white")

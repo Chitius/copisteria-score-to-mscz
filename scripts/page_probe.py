@@ -3,6 +3,7 @@
 Subcommands:
   crop      Crop a PDF-point (or image-px) region from a rendered page PNG.
   ruler     Crop a band and draw a labeled PDF-point x-ruler on top.
+  grid      Draw a bidirectional (x+y) coordinate grid onto a page or crop.
   columns   Scan horizontal ink runs in a band to locate small glyphs like '8'.
   ink-bbox  Find the tight ink bounding box inside a search window.
   notes     List OMR detections (dets_*.json) inside a coordinate band.
@@ -27,6 +28,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     crop_page,
     ink_bbox,
     query_detections,
+    render_grid,
     render_ruler,
     scan_ink_columns,
     stack_crops,
@@ -100,6 +102,23 @@ def _cmd_crop(args: argparse.Namespace) -> int:
 def _cmd_ruler(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
     out_img = render_ruler(
+        image,
+        args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        step=args.step,
+        zoom=args.zoom,
+    )
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _cmd_grid(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    out_img = render_grid(
         image,
         args.bbox,
         bbox_space=args.bbox_space,
@@ -199,6 +218,8 @@ def _cmd_stack(args: argparse.Namespace) -> int:
         args.src_bbox,
         args.dst_image,
         args.dst_bbox,
+        src_bbox_space=args.src_bbox_space,
+        dst_bbox_space=args.dst_bbox_space,
         src_dpi=args.src_dpi,
         dst_dpi=args.dst_dpi,
         width=args.width,
@@ -308,6 +329,14 @@ def main(argv: list[str] | None = None) -> int:
     p_ruler.add_argument("-o", "--output", required=True)
     p_ruler.set_defaults(func=_cmd_ruler)
 
+    p_grid = sub.add_parser("grid", help="draw a bidirectional (x+y) coordinate grid onto a page or crop")
+    _add_page_source_args(p_grid)
+    p_grid.add_argument("--bbox", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"))
+    p_grid.add_argument("--step", type=float, default=100.0)
+    p_grid.add_argument("--zoom", type=float, default=1.0)
+    p_grid.add_argument("-o", "--output", required=True)
+    p_grid.set_defaults(func=_cmd_grid)
+
     p_cols = sub.add_parser("columns", help="scan horizontal ink runs inside a band")
     _add_page_source_args(p_cols)
     p_cols.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
@@ -350,8 +379,10 @@ def main(argv: list[str] | None = None) -> int:
     p_stack = sub.add_parser("stack", help="stack source crop above rendered crop")
     p_stack.add_argument("--src-image", required=True)
     p_stack.add_argument("--src-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--src-bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
     p_stack.add_argument("--dst-image", required=True)
     p_stack.add_argument("--dst-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--dst-bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
     p_stack.add_argument("--src-dpi", type=float, default=DEFAULT_DPI)
     p_stack.add_argument("--dst-dpi", type=float, default=200.0)
     p_stack.add_argument("--width", type=int, default=1800)

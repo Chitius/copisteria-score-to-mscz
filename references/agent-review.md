@@ -18,7 +18,7 @@ source PDF page.
 
 For every page in `manifest.json`:
 
-1. Inspect the page at readable resolution; use `scripts/page_probe.py` (`crop`, `ruler`, `columns`,
+1. Inspect the page at readable resolution; use `scripts/page_probe.py` (`crop`, `ruler`, `grid`, `columns`,
    `ink-bbox`, `notes`, `annotate`, `excerpt`) to measure coordinates and inspect effective attributes
    rather than eyeballing `bbox` values or scanning the full `score.musicxml`. Copy `pdf_sha256` from
    `manifest.json` into `producer.pdf_sha256`.
