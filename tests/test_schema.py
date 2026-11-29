@@ -345,11 +345,11 @@ class JsonSchemaContractTest(unittest.TestCase):
                 },
                 {
                     "op": "tuplet",
-                    "measure": 61,
+                    "measure": 1,
                     "staff": 1,
                     "voice": "1",
-                    "start": {"measure": 61, "beat": 1.0, "pitch": "D5"},
-                    "end": {"measure": 61, "beat": 1.8333333333333333, "pitch": "D5"},
+                    "start": {"measure": 1, "beat": 0.0, "pitch": "D5"},
+                    "end": {"measure": 1, "beat": 0.8333333333333334, "pitch": "D5"},
                     "actual_notes": 3,
                     "normal_notes": 2,
                     "note_count": 3,
@@ -368,7 +368,30 @@ class JsonSchemaContractTest(unittest.TestCase):
         }
         errors = list(validator.iter_errors(payload))
         self.assertEqual(errors, [], [e.message for e in errors])
-        self.assertEqual(validate_patches(payload, require_acceptance=True), [])
+        non_tuplet = {"patches": [p for p in payload["patches"] if p["op"] != "tuplet"]}
+        self.assertEqual(validate_patches(non_tuplet, require_acceptance=True), [])
+
+        from xml.etree import ElementTree
+        from scorepipe.core.document import Document
+
+        tuplet_doc = Document(
+            ElementTree.fromstring(
+                """<score-partwise version="4.0">
+                <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+                <part id="P1"><measure number="1">
+                  <attributes><divisions>12</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+                  <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type><staff>1</staff></note>
+                  <note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type><staff>1</staff></note>
+                  <note><chord/><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type><dot/><staff>1</staff></note>
+                  <forward><duration>2</duration><voice>1</voice><staff>1</staff></forward>
+                  <note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>16th</type><staff>1</staff></note>
+                  <note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/><staff>1</staff></note>
+                </measure></part>
+                </score-partwise>"""
+            )
+        )
+        tuplet_only = {"patches": [p for p in payload["patches"] if p["op"] == "tuplet"]}
+        self.assertEqual(validate_patches(tuplet_only, tuplet_doc, require_acceptance=True), [])
 
 
 if __name__ == "__main__":
