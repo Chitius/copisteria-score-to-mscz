@@ -140,13 +140,14 @@ Re-run both MusicXML and MSCX verifiers and inspect the rendered bracket after e
 ## Workflow
 
 ```bash
-# 1. Export stable note anchors for the agent.
+# 1. Export stable note anchors (with musicxml_sha256) for the agent.
 python scripts/notation_patches.py map \
   --input out/score/score.musicxml -o review/score-map.json
 
-# 2. Agent looks at page images + score-map and writes patches.json.
+# 2. Agent looks at page images + score-map / page_probe excerpt and writes patches.json
+#    (optionally binding top-level source_pdf_sha256 and musicxml_sha256).
 
-# 3. Promote a reviewed tuplet proposal to accepted.
+# 3. Promote a reviewed tuplet proposal to accepted (checks declared hashes; pass --pdf if checking PDF hash).
 python scripts/notation_patches.py accept \
   --patches review/patches.json --musicxml out/score/score.musicxml \
   --indices 0 --reviewer "reviewer-name" -o review/patches.accepted.json

@@ -75,7 +75,7 @@ with a real paired `GradualTempoChange` spanner (`beginText` keeps the printed w
 moves the end backwards from that measure start. Quote the printed word exactly — the text match
 is literal, including italics.
 
-The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json).
+The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). `producer.pdf_sha256` and `producer.musicxml_sha256` (as well as root `source_pdf_sha256` / `musicxml_sha256` on notation patch files) can be used to bind evidence to exact source files; use `python scripts/page_probe.py excerpt --musicxml ... --pages-dir ... --page N` to export a page `<review>` XML excerpt with `<inherited-attributes>` and SHA-256 digests.
 
 ## Producers
 
@@ -102,8 +102,7 @@ python scripts/agent_facts.py prepare \
   --pdf "score.pdf" --outdir "review/facts"
 ```
 
-This renders `page-*.png` and writes `instructions.md` plus `manifest.json`. Give the agent the
-page images and instructions. Each claim must include:
+This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (which records `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`). Give the agent the page images and instructions. Each claim must include:
 
 ```json
 {
@@ -136,9 +135,10 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 ```
 
 Invalid evidence fails; it is not silently dropped. Duplicate claims are de-duplicated and the
-first evidence is kept. `merge` also strips printed role labels from credit values
-(`Original Artist:TRUE` → `TRUE`, `Arranged by X` → `X`) while keeping the original wording in
-`evidence`.
+first evidence is kept. `merge` preserves printed credit text verbatim (only trimming surrounding
+whitespace); use optional `"justify": "left" | "center" | "right"` on `credits[]` to place
+left-aligned credits (such as `Arranged by: ...`) in MuseScore's `poet` slot separate from
+right-aligned `composer`.
 
 ### 3. Apply and re-check
 
@@ -151,7 +151,7 @@ python scripts/convert.py score.pdf --pages path/to/omr-pages \
 
 - `facts.json` — credits/marks for injection (corrections are also retained for audit);
 - `facts-corrections.json` — a separate pitch/rhythm correction review;
-- `facts-report.json` — covered pages, missing pages, unresolved claims and counts.
+- `facts-report.json` — covered pages, missing pages, unresolved claims, counts, and `bbox_warnings` (checked against page images/detections when available; pass `--images-dir`, `--dets-dir`, or `--strict-bbox`).
 
 Pitch/octave/duration corrections are **never injected automatically**. A correction has `from`, `to`, page,
 bbox and evidence; it starts as `"status": "proposed"`. Review it with a human before applying

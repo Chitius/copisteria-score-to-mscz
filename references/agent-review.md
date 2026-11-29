@@ -6,8 +6,9 @@ score in place.
 
 ## Inputs
 
-- `prepare` output: `pages/page-*.png`, `instructions.md`, `manifest.json`;
-- `score-map.json` from `scripts/notation_patches.py map`;
+- `prepare` output: `pages/page-*.png`, `instructions.md`, `manifest.json` (with `pdf_sha256`, `dpi`, and page dimensions);
+- `score-map.json` from `scripts/notation_patches.py map` (includes `musicxml_sha256`);
+- per-page `<review>` XML excerpts or `--summary` from `scripts/page_probe.py excerpt` (includes effective `<inherited-attributes>` and dual source SHA-256 digests);
 - optional text-layer facts.
 
 Do not use the repaired `.mscz` as the only source of truth for printed marks; compare with the
@@ -18,7 +19,9 @@ source PDF page.
 For every page in `manifest.json`:
 
 1. Inspect the page at readable resolution; use `scripts/page_probe.py` (`crop`, `ruler`, `columns`,
-   `ink-bbox`, `notes`, `annotate`) to measure coordinates rather than eyeballing `bbox` values.
+   `ink-bbox`, `notes`, `annotate`, `excerpt`) to measure coordinates and inspect effective attributes
+   rather than eyeballing `bbox` values or scanning the full `score.musicxml`. Copy `pdf_sha256` from
+   `manifest.json` into `producer.pdf_sha256`.
 2. Record only clearly visible credits, tempo/rehearsal/expression text. Each claim needs:
    `page`, `evidence`, `bbox` or `crop`, and `confidence`. Verify `bbox` against page ink via
    `scripts/agent_facts.py validate` (no blank-space boxes).
@@ -66,7 +69,7 @@ python scripts/notation_patches.py accept --patches review/patches.json \
   -o review/patches.accepted.json
 ```
 
-`merge` writes `facts-corrections.json` and a coverage report. A missing page, unresolved item or
+`merge` writes `facts-corrections.json` and a coverage report (including `bbox_warnings`; pass `--strict-bbox` to fail on warnings). A missing page, unresolved item or
 proposed correction blocks the default review. Acceptance is an explicit human step; then run
 `scripts/review.py` and inspect `rendered/` and `score.pdf`.
 

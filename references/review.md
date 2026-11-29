@@ -28,6 +28,7 @@ The loop writes `review-report.json` and exits 2 without running the **reviewed*
 - there are `unresolved` claims;
 - there are proposed `corrections`;
 - the source page count and rendered image count differ;
+- `facts` or `patches` declare a mismatched `source_pdf_sha256` (`pdf_sha256`);
 - a notation patch fails validation.
 
 A mechanical baseline (no agent facts, no patches) is still produced first when it is enabled, so
@@ -102,8 +103,8 @@ review/score/
 
 `mechanical/` is the pipeline output without agent facts or patches. It is the comparison/baseline
 artifact, not an alternative final delivery. `review-report.json` records page coverage, missing
-pages, unresolved claims, corrections, patch count, the mechanical baseline exits and artifact
-paths, plus a `findings` list for non-blocking problems (a dirty baseline, for example). It also
+pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha256`, the mechanical baseline exits and artifact
+paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
 `pipeline_exit` follows the root artifacts once the forced copy ships.
 `timing-report.json` compares `measure-length` / `mscx-measure-length` findings between the

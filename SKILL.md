@@ -108,7 +108,7 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
   -o review/facts/facts.json
 ```
 
-`merge --pages N` 检查页覆盖，并另外写出 `facts-corrections.json` 和 `facts-report.json`。`validate`（以及 `review.py`）会在存在页面图/检出框时自动对空框、越界或严重偏离墨迹的 `bbox` 报警；提交事实或 patch 前优先用 `scripts/page_probe.py`（`crop` / `ruler` / `columns` / `ink-bbox` / `notes` / `annotate` / `stack`）实测坐标。
+`merge --pages N` 检查页覆盖，并另外写出 `facts-corrections.json` 和 `facts-report.json`。`validate`（以及 `review.py`）会在存在页面图/检出框时自动对空框、越界或严重偏离墨迹的 `bbox` 报警；提交事实或 patch 前优先用 `scripts/page_probe.py`（`crop` / `ruler` / `columns` / `ink-bbox` / `notes` / `annotate` / `stack` / `excerpt`）实测坐标，并用 `excerpt` 导出带生效 `<inherited-attributes>` 与双源文件 SHA-256 的单页/区间 `<review>` XML 摘录。
 音高/八度/时值 `corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 
 `ottava`（8va/8vb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）和 `parentheses`（括号音符/变音记号）使用音符锚点 patch，不用像素范围直接改谱：
