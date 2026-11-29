@@ -555,6 +555,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         reviewed_verifier: list[dict],
         forced_verifier: list[dict] | None = None,
         forced_notes: list[str] | None = None,
+        forced_exit: int | None = None,
         extra_args: list[str] | None = None,
     ):
         work = self._work("accept_verifier")
@@ -593,7 +594,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
                         encoding="utf-8",
                     )
                     Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
-                    return 1 if ver else 0
+                    return forced_exit if forced_exit is not None else (1 if ver else 0)
                 if "mechanical" in str(musicxml):
                     report_path.write_text(json.dumps({"verifier": []}), encoding="utf-8")
                     if "--mscz-out" in command:
@@ -687,6 +688,37 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         self.assertTrue(delivery["ready"])
         self.assertEqual(len(report["accepted_findings"]), 2)
         self.assertTrue(any("length complaints" in text for text in report["findings"]))
+
+    def test_accepted_finding_with_forced_exit_zero_allows_ready(self):
+        m39 = {"code": "tuplet-structure", "measure": 39, "detail": "chord members disagree"}
+        m101 = {"code": "mscx-measure-length", "measure": 101, "detail": "irregular"}
+        code, report, delivery, _calls = self._run_case(
+            reviewed_verifier=[m39, m101],
+            forced_verifier=[m39],
+            forced_notes=["m101 staff 1: 4.5->4 beats; remove 0.5"],
+            forced_exit=0,
+            extra_args=["--accept-verifier", "m39:tuplet-structure"],
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertTrue(delivery["ready"])
+        self.assertFalse(report["semantic_authority"])
+        self.assertEqual(report["forced_truncation"]["status"], "applied")
+        self.assertEqual(len(report["accepted_findings"]), 2)
+
+    def test_unaccepted_finding_with_forced_exit_zero_still_blocks(self):
+        m39 = {"code": "tuplet-structure", "measure": 39, "detail": "chord members disagree"}
+        m36 = {"code": "direction-conflict", "measure": 36, "detail": "octave-shift vs pedal"}
+        code, report, delivery, _calls = self._run_case(
+            reviewed_verifier=[m39, m36],
+            forced_verifier=[m39, m36],
+            forced_notes=["m101 staff 1: 4.5->4 beats; remove 0.5"],
+            forced_exit=0,
+            extra_args=["--accept-verifier", "m39:tuplet-structure"],
+        )
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertFalse(delivery["ready"])
 
     def test_pad_last_measure_forwards_to_reviewed_and_forced_cli(self):
         code, report, _delivery, calls = self._run_case(

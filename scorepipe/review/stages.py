@@ -454,7 +454,7 @@ def run_forced_truncation(
     )
     forced_verifier_count = _verifier_count(forced_report)
     forced_clean = (forced_exit == 0 and forced_verifier_count == 0) or (
-        forced_exit == 1 and bool(forced_violations) and not forced_remaining
+        forced_exit in (0, 1) and bool(forced_violations) and not forced_remaining
     )
     forced = {
         "semantic_authority": False,
