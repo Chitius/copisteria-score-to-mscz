@@ -100,7 +100,11 @@ def _instructions(payload: dict) -> str:
   ],
   "marks": [
     {{"measure": 1, "beat": 0, "placement": "above", "text": "q = 72", "tempo": 72,
-     "page": 1, "bbox": [x0, y0, x1, y1], "evidence": "tempo at top left", "confidence": 0.95}}
+     "page": 1, "bbox": [x0, y0, x1, y1], "evidence": "tempo at top left", "confidence": 0.95}},
+    {{"measure": 1, "beat": 0, "placement": "above", "tempo_word": "Vivace",
+     "page": 1, "bbox": [x0, y0, x1, y1], "evidence": "bold tempo word, no metronome number printed", "confidence": 0.95}},
+    {{"measure": 9, "beat": 0, "placement": "below", "text": "cresc.", "dashes": true, "length_measures": 2,
+     "page": 1, "bbox": [x0, y0, x1, y1], "evidence": "dashed line from m9 to the m10 barline", "confidence": 0.9}}
   ],
   "unresolved": [
     {{"page": 1, "measure": 3, "reason": "text is clipped; cannot decide whether it is a tempo term"}}
@@ -131,6 +135,9 @@ def _instructions(payload: dict) -> str:
   纯文字 `StaffText`，在 MuseScore 里没有速度效力（verifier 会报 `tempo-word-as-text`）。
   带附加词时用 `text` 补全（如 `"tempo_word": "Andante", "text": "Andante Misterioso"`）；
   谱面若印了数字（`♩ = 78`），照常用 `text` + `tempo`；
+- 谱面印成 `cresc. ----`、`dim. ----`、`poco a poco cresc. ----` 这类**带虚线的文字**时，除 `text` 外必须加
+  `"dashes": true`，跨度用 `length_measures`（默认 1 = 到下一小节线）/ `length_fractions` 指定，
+  否则只剩一个孤立的词、虚线丢失；谱面若只印了 `cresc.` 一个词而没有线，就不要加 `dashes`；
 - 不存在的标记不要编造；看不清就放 `unresolved`；
 - 音高疑点只能放 `corrections`，不要写进 `marks`；默认 `status="proposed"`，不要自行声称已批准；
 - 每一页都要在 `producer.pages` 中声明；`merge --pages N` 默认要求全部页覆盖。

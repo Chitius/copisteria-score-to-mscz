@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from .document import Document
+from .line_words import has_line_word
 from .musescore_ticks import duration_parts
 from .pass_base import Context
 from .tempo_words import leading_tempo_word
@@ -609,6 +610,35 @@ def tempo_words_as_text(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+def line_words_without_span(doc: Document, ctx: Context) -> list[Violation]:
+    """Advisory: a ``cresc.`` / ``dim.`` word stored without a ``<dashes>`` may have lost its span.
+
+    MuseScore turns ``<words>`` + ``<dashes>`` into one dashed TextLine, but plain "cresc." text
+    is also a legitimate engraving choice (the lieder ground truth carries it), so this cannot be
+    a defect.  It is reported so a reviewer can check the page: if the source prints
+    ``cresc. ----``, the fact needs ``"dashes": true``.  A word that labels a hairpin in the same
+    measure (``<wedge>``) is not reported.
+    """
+    out: list[Violation] = []
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        if measure.find(".//wedge") is not None:
+            continue
+        for direction in measure.findall("direction"):
+            words = direction.find("direction-type/words")
+            if words is None or not has_line_word(words.text or ""):
+                continue
+            if direction.find("direction-type/dashes[@type='start']") is not None:
+                continue
+            out.append(
+                Violation(
+                    "line-word-without-span",
+                    number,
+                    _prefix(doc, part_id, f"'{(words.text or '').strip()}' has no dashed line"),
+                )
+            )
+    return out
+
+
 VERIFIERS = (
     duplicate_ties,
     redundant_time_signatures,
@@ -620,3 +650,7 @@ VERIFIERS = (
     direction_conflicts,
     tempo_words_as_text,
 )
+
+#: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI
+#: writes their findings into the report's ``analysis`` section for the reviewer.
+ADVISORY_VERIFIERS = (line_words_without_span,)

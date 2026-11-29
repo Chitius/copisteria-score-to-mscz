@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .core.document import Document
 from .core.mscz import MsczArchive
-from .core.mscx_invariants import MSCX_VERIFIERS
+from .core.mscx_invariants import ADVISORY_MSCX_VERIFIERS, MSCX_VERIFIERS
 from .core.pass_base import Context
 from .core.pipeline import PhaseReport, RunReport, TraceEntry, run_display
 from .discovery import find_musescore as _discover_musescore
@@ -122,6 +122,15 @@ def export_and_display(
                 report.verifier = [
                     violation for verifier in MSCX_VERIFIERS for violation in verifier(archive.document, display_ctx)
                 ]
+        advisory = [
+            f"{violation.code} m{violation.measure}: {violation.detail}"
+            for verifier in ADVISORY_MSCX_VERIFIERS
+            for violation in verifier(archive.document, display_ctx)
+        ]
+        if advisory:
+            report.analysis.append(
+                {"phase": "advisories", "pass": "display-text-lines", "notes": advisory}
+            )
         archive.save(destination)
         return report
     finally:

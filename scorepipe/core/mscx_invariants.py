@@ -5,6 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 
 from .invariants import Violation
+from .line_words import has_line_word, is_gradual_word
 from .mscx import MsxcDocument, has_text, note_count
 from .pass_base import Context
 from .tempo_words import leading_tempo_word
@@ -296,6 +297,54 @@ def _plain_text(node) -> str | None:
     return leading_tempo_word("".join(text_element.itertext()))
 
 
+def line_words_as_staff_text(doc: MsxcDocument, ctx: Context) -> list[Violation]:
+    """Advisory: a cresc./dim. or rit./rall. word left as StaffText may have lost its span.
+
+    The MusicXML-level twin is ``invariants.line_words_without_span``.  Here the test is the
+    element MuseScore really built: a ``cresc. ----`` must be a ``TextLine`` and a ``rit. ----``
+    a ``GradualTempoChange``, each starting on the printed word.  Plain "cresc." text is also a
+    legitimate engraving choice, so this never fails a run; it tells the reviewer where to look.
+    A hairpin (``HairPin``) in the measure means the word labels it and nothing is reported.
+    """
+    out: list[Violation] = []
+    for _staff, index, measure in doc.iter_measures():
+        text_lines = {
+            (spanner.findtext("TextLine/beginText") or "").strip()
+            for spanner in measure.iter("Spanner")
+            if spanner.get("type") == "TextLine"
+        }
+        gradual_lines = {
+            (spanner.findtext("GradualTempoChange/beginText") or "").strip()
+            for spanner in measure.iter("Spanner")
+            if spanner.get("type") == "GradualTempoChange"
+        }
+        hairpin = any(node.tag == "HairPin" for node in measure.iter("HairPin"))
+        for node in measure.iter("StaffText"):
+            text = _text_of(node)
+            if not text or text in text_lines or text in gradual_lines:
+                continue
+            if has_line_word(text):
+                if hairpin:
+                    continue
+                out.append(
+                    Violation("mscx-line-word-without-span", index, f"'{text}' has no dashed line")
+                )
+            elif is_gradual_word(text):
+                out.append(
+                    Violation(
+                        "mscx-gradual-word-as-text",
+                        index,
+                        f"'{text}' is staff text, not a GradualTempoChange",
+                    )
+                )
+    return out
+
+
+def _text_of(node) -> str:
+    text_element = node.find("text")
+    return "".join(text_element.itertext()).strip() if text_element is not None else ""
+
+
 MSCX_VERIFIERS = (
     hidden_non_measure_rests,
     text_voice_rests,
@@ -306,3 +355,7 @@ MSCX_VERIFIERS = (
     tuplet_lengths,
     tempo_words_as_staff_text,
 )
+
+#: Read-only checks that cannot decide on their own and therefore never fail a run; the exporter
+#: writes their findings into the report's ``analysis`` section for the reviewer.
+ADVISORY_MSCX_VERIFIERS = (line_words_as_staff_text,)

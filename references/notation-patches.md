@@ -40,9 +40,9 @@ pitches shifted up so they sound an octave lower, `placement="below"`). Verified
 4.6 round-trip export/import: `type="down"` imports as `.mscx` `<subtype>8va</subtype>`, and
 `type="up"` imports as `<subtype>8vb</subtype>`. The double- and triple-octave spellings follow the
 same rule with `size="15"` / `size="22"`: `15ma`/`22ma` are `type="down"` above the staff,
-`15mb`/`22mb` are `type="up"` below it. The 8va/8vb round trip was verified on MuseScore 4.6; the
-15/22 import has not been checked against a real render yet, so review the first score that uses
-one.
+`15mb`/`22mb` are `type="up"` below it. Verified on MuseScore 4.6: `size="15"` imports as
+`<subtype>15ma</subtype>` and renders as a "15" bracket; 22 follows the same rule but has not been
+rendered yet, so review the first score that uses one.
 
 ## Modes
 

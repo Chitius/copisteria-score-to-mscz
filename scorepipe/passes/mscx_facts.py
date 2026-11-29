@@ -450,4 +450,52 @@ def _fraction_quarters(fraction: str) -> float:
     return 0.0
 
 
-DISPLAY_FACT_PASSES = [UpgradeTempoTexts(), UpgradeGradualTexts(), ApplyTextFactsStyle(), ApplyCreditsDisplay()]
+class ApplyDashesStyle:
+    spec = PassSpec(
+        name="apply_dashes_style",
+        phase=Phase.DISPLAY,
+        kind=Kind.MECHANICAL,
+        owns=("text-line-style",),
+        description="a dashed-line fact gives its TextLine the dashed line style",
+        measure="dashed text lines still stored without a dashed line style",
+    )
+
+    def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
+        """MuseScore imports MusicXML ``<dashes>`` as a dashed TextLine but writes the mscx
+        without ``<lineStyle>``, so the delivered ``.mscz`` re-opens with a solid line (measured
+        on 4.6).  Every TextLine a ``"dashes": true`` fact created gets the style written out."""
+        staves = doc.staves()
+        if not staves:
+            return PassResult()
+        measures = staves[0].findall("Measure")
+        changed = 0
+        for fact in (ctx.facts or {}).get("marks") or []:
+            if not fact.get("dashes"):
+                continue
+            text = (fact.get("text") or "").strip()
+            number = int(fact.get("measure") or 0)
+            if not text or not 0 < number <= len(measures):
+                continue
+            for spanner in measures[number - 1].iter("Spanner"):
+                if spanner.get("type") != "TextLine":
+                    continue
+                line = spanner.find("TextLine")
+                if line is None or (line.findtext("beginText") or "").strip() != text:
+                    continue
+                if line.find("lineStyle") is None:
+                    style = ElementTree.Element("lineStyle")
+                    style.text = "dashed"
+                    begin = line.find("beginText")
+                    line.insert(list(line).index(begin) + 1 if begin is not None else 0, style)
+                    changed += 1
+                break
+        return PassResult(changed=changed)
+
+
+DISPLAY_FACT_PASSES = [
+    UpgradeTempoTexts(),
+    UpgradeGradualTexts(),
+    ApplyDashesStyle(),
+    ApplyTextFactsStyle(),
+    ApplyCreditsDisplay(),
+]

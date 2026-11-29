@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .core.document import Document
-from .core.invariants import VERIFIERS, Violation
+from .core.invariants import ADVISORY_VERIFIERS, VERIFIERS, Violation
 from .core.mscz import MsczArchive
 from .core.mscx_invariants import MSCX_VERIFIERS
 from .core.pass_base import Context, Phase
@@ -205,6 +205,13 @@ def main(argv: list[str] | None = None) -> int:
             report.verifier = [
                 violation for verifier in VERIFIERS for violation in verifier(doc, ctx)
             ]
+    advisory = [
+        f"{violation.code} m{violation.measure}: {violation.detail}"
+        for verifier in ADVISORY_VERIFIERS
+        for violation in verifier(doc, ctx)
+    ]
+    if advisory:
+        report.analysis.append({"phase": "advisories", "pass": "text-lines", "notes": advisory})
     _print_report(report, args.trace)
     patch_failed = False
     if args.patches:

@@ -77,6 +77,7 @@ class DisplayPassesTest(unittest.TestCase):
         "drop_empty_voices",
         "upgrade_tempo_texts",
         "upgrade_gradual_texts",
+        "apply_dashes_style",
         "apply_text_facts_style",
         "apply_credits_display",
     }

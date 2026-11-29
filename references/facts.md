@@ -75,7 +75,16 @@ is printed beyond the word itself. Optional `text` may add the words after it (`
 "Andante", "text": "Andante Misterioso"`); an explicit numeric `tempo` on the same mark still wins.
 The verifier reports a tempo word stored as plain text as `tempo-word-as-text` (MusicXML) /
 `mscx-tempo-word-as-text` (display layer), so a mark missing `tempo_word` cannot slip through.
-For multi-`<part>` scores (experimental), `marks` accepts an
+
+`dashes: true` marks a printed **text line** — `cresc. ----`, `dim. ----`, `poco a poco cresc. ----`. The
+words are written with a MusicXML `<dashes>` start and a stop `length_measures` bars later (default
+1, i.e. the line ends at the next barline; `length_fractions` such as `1/4` add that fraction of a
+bar), and MuseScore builds one dashed `TextLine` from them. A span that would end past the last bar
+is written as plain words and reported in the trace. Plain `cresc.` text without dashes is also a
+legitimate engraving, so the advisory checks `line-word-without-span` / `mscx-line-word-without-span`
+(and `mscx-gradual-word-as-text` for a `rit.` left as staff text) only land in the report's
+`analysis` section: they tell the reviewer where the page may have a line the score lost. Quote the
+printed word exactly as before. For multi-`<part>` scores (experimental), `marks` accepts an
 optional `"part"` ID (defaults to the first part) and `parts` injects per-part `<part-name>`,
 `<part-abbreviation>`, `<instrument-sound>`, and GM `<midi-program>` / `<midi-channel>` (using a
 preset `"instrument"` key from `schemas/facts.schema.json` or explicit `"sound"` /

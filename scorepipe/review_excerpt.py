@@ -147,10 +147,15 @@ def _describe_direction(direction: ElementTree.Element) -> list[str]:
                 items.append(f"pedal:{child.get('type') or ''}")
             elif tag == "octave-shift":
                 items.append(f"octave-shift:{child.get('type') or ''}:{child.get('size') or '8'}")
+            elif tag == "dashes":
+                items.append(f"dashes:{child.get('type') or ''}")
             elif tag == "metronome":
                 unit = (child.findtext("beat-unit") or "").strip()
                 pm = (child.findtext("per-minute") or "").strip()
                 items.append(f"metronome:{unit}={pm}")
+        sound = direction.find("sound")
+        if sound is not None and sound.get("tempo"):
+            items.append(f"tempo:{sound.get('tempo')}")
     return items
 
 

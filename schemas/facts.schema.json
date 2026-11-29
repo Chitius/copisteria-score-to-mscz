@@ -64,6 +64,10 @@
           },
           "length_measures": {"type": "integer", "minimum": 1},
           "length_fractions": {"type": "string", "pattern": "^-?(\\d+/\\d+)?$"},
+          "dashes": {
+            "type": "boolean",
+            "description": "true for a printed 'cresc. ----' / 'dim. ----' text line: the words become a MuseScore TextLine (MusicXML <dashes>) ending length_measures bars later (default 1, i.e. at the next barline) plus length_fractions of a bar. A cresc./dim. word without it is staff text and the span is lost."
+          },
           "beat_unit": {"type": "string", "enum": ["whole", "half", "quarter", "eighth", "16th", "32nd"]},
           "italic": {"type": "boolean"},
           "font_size": {"type": "number"},

@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 from .instruments import INSTRUMENT_KEYS
+from .core.line_words import has_line_word
 from .core.tempo_words import TEMPO_WORDS, canonical_tempo_word
 
 CREDIT_TYPES = {"title", "subtitle", "composer", "arranger", "transcriber", "lyricist"}
@@ -112,6 +113,12 @@ def validate_agent_facts(
                     f"{prefix}: tempo_word must use the palette spelling {canonical!r}, "
                     f"got {tempo_word!r}"
                 )
+        if "dashes" in mark and not isinstance(mark["dashes"], bool):
+            problems.append(f"{prefix}: dashes must be true or false")
+        if mark.get("dashes") and not has_line_word(str(mark.get("text") or "")):
+            problems.append(
+                f"{prefix}: dashes needs a cresc./dim. family word in text, got {mark.get('text')!r}"
+            )
         if mark.get("placement") not in (None, "above", "below"):
             problems.append(f"{prefix}: placement must be above/below")
         beat = mark.get("beat")

@@ -34,6 +34,7 @@ class ApplyMarksFacts:
     def run(self, doc: Document, ctx: Context) -> PassResult:
         marks = (ctx.facts or {}).get("marks") or []
         changed = 0
+        notes: list[str] = []
         for mark in marks:
             number = int(mark.get("measure") or 0)
             part_id = mark.get("part") or None
@@ -53,6 +54,15 @@ class ApplyMarksFacts:
             beat_ticks = float(mark.get("beat") or 0) * divisions
             placement = mark.get("placement") or "above"
             rehearsal = (mark.get("rehearsal") or "").strip()
+            dashes = bool(mark.get("dashes"))
+            span_measures = int(mark.get("length_measures") or 1)
+            span_fractions = str(mark.get("length_fractions") or "").strip()
+            if dashes and not 0 <= number - 1 + span_measures < len(measures):
+                notes.append(
+                    f"m{number}: dashed line would end past the last measure "
+                    f"(length_measures={span_measures}); written as plain words"
+                )
+                dashes = False
             metronome = mark.get("tempo") or mark.get("metronome")
             tempo_text = bool(metronome and text and looks_like_tempo_text(text))
             # A tempo word carries MuseScore's palette BPM unless the fact gives a number.
@@ -69,14 +79,24 @@ class ApplyMarksFacts:
                 changed += 1
             if text and _has_words(measure, text):
                 # The words are already there (an earlier run, or the OMR wrote the word as plain
-                # text); a tempo word still needs its <sound tempo> to be a tempo at all.
+                # text); a tempo word still needs its <sound tempo> to be a tempo at all, and a
+                # line word its <dashes> to carry the span.
                 if word_tempo is not None and _attach_tempo(measure, text, word_tempo):
+                    changed += 1
+                if dashes and _attach_dashes(measure, text, _next_dashes_number(part)):
+                    notes.append(f"m{number}: '{text}' gained a dashed line")
                     changed += 1
             elif text:
                 direction = _direction(placement)
                 direction_type = ElementTree.SubElement(direction, "direction-type")
                 words = ElementTree.SubElement(direction_type, "words", _style_attributes(mark))
                 words.text = text
+                if dashes:
+                    ElementTree.SubElement(
+                        ElementTree.SubElement(direction, "direction-type"),
+                        "dashes",
+                        {"type": "start", "number": str(_next_dashes_number(part))},
+                    )
                 _stamp(direction, beat_ticks)
                 if tempo_text:
                     ElementTree.SubElement(direction, "sound", {"tempo": str(metronome)})
@@ -84,6 +104,13 @@ class ApplyMarksFacts:
                     ElementTree.SubElement(direction, "sound", {"tempo": _number(word_tempo)})
                 _insert(measure, direction)
                 changed += 1
+            if text and dashes:
+                start_number = _dashes_number_for(measure, text)
+                if start_number is not None and not _has_dashes_stop(part, start_number):
+                    changed += _insert_dashes_stop(
+                        doc, part, measures, number, placement, start_number,
+                        span_measures, span_fractions, notes,
+                    )
             if metronome and not tempo_text and word_tempo is None and not _has_metronome(measure, metronome):
                 direction = _direction(placement)
                 direction_type = ElementTree.SubElement(direction, "direction-type")
@@ -96,7 +123,96 @@ class ApplyMarksFacts:
                 ElementTree.SubElement(direction, "sound", {"tempo": str(metronome)})
                 _insert(measure, direction)
                 changed += 1
-        return PassResult(changed=changed)
+        return PassResult(changed=changed, notes=notes)
+
+
+def _dashes_number_for(measure: ElementTree.Element, text: str) -> str | None:
+    """The ``number`` of the dashes start attached to ``text`` in ``measure``, if any."""
+    for direction in measure.findall("direction"):
+        words = direction.find("direction-type/words")
+        if words is None or (words.text or "").strip() != text:
+            continue
+        start = next(
+            (d for d in direction.iter("dashes") if d.get("type") == "start"), None
+        )
+        if start is not None:
+            return start.get("number") or "1"
+    return None
+
+
+def _attach_dashes(measure: ElementTree.Element, text: str, number: int) -> bool:
+    """Give existing ``<words>`` carrying ``text`` a ``<dashes>`` start so the span survives."""
+    for direction in measure.findall("direction"):
+        words = direction.find("direction-type/words")
+        if words is None or (words.text or "").strip() != text:
+            continue
+        if direction.find("direction-type/dashes") is not None:
+            continue
+        direction_type = ElementTree.SubElement(direction, "direction-type")
+        ElementTree.SubElement(direction_type, "dashes", {"type": "start", "number": str(number)})
+        # <offset>/<sound> must stay after every direction-type.
+        for tag in ("offset", "sound"):
+            for trailing in direction.findall(tag):
+                direction.remove(trailing)
+                direction.append(trailing)
+        return True
+    return False
+
+
+def _next_dashes_number(part: ElementTree.Element) -> int:
+    used = [int(d.get("number")) for d in part.iter("dashes") if (d.get("number") or "").isdigit()]
+    return max(used, default=0) + 1
+
+
+def _has_dashes_stop(part: ElementTree.Element, number: str) -> bool:
+    return any(
+        d.get("type") == "stop" and (d.get("number") or "1") == number
+        for d in part.iter("dashes")
+    )
+
+
+def _insert_dashes_stop(
+    doc: Document,
+    part: ElementTree.Element,
+    measures: list,
+    number: int,
+    placement: str,
+    dashes_number: str,
+    span_measures: int,
+    span_fractions: str,
+    notes: list[str],
+) -> int:
+    """Close the dashed line ``span_measures`` bars after ``number`` (plus ``span_fractions`` of a
+    bar).  MuseScore builds one TextLine from the words, the dashes start and this stop; an
+    unclosed start is never written, so a span past the last bar is reported instead."""
+    end_index = number - 1 + span_measures
+    if not 0 <= end_index < len(measures):
+        notes.append(
+            f"m{number}: dashed line would end past the last measure (length_measures="
+            f"{span_measures}); no stop written"
+        )
+        return 0
+    end_measure = measures[end_index]
+    direction = _direction(placement)
+    direction_type = ElementTree.SubElement(direction, "direction-type")
+    ElementTree.SubElement(direction_type, "dashes", {"type": "stop", "number": dashes_number})
+    end_beat = _fraction_quarters(span_fractions)
+    if end_beat:
+        divisions = doc.effective_divisions(end_measure, part)
+        ElementTree.SubElement(direction, "offset").text = str(int(round(end_beat * divisions)))
+    _insert(end_measure, direction)
+    return 1
+
+
+def _fraction_quarters(fraction: str) -> float:
+    """``-1/8`` -> ``0.5`` quarter notes; the sign is ignored, as for gradual tempo spans."""
+    if "/" in fraction:
+        numerator, denominator = fraction.lstrip("-").split("/", 1)
+        try:
+            return float(numerator) / float(denominator) * 4.0
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+    return 0.0
 
 
 def _style_attributes(mark: dict) -> dict:

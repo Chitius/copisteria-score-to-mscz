@@ -48,6 +48,7 @@ keeps the display invariants honest.
 | redundant time signatures | `drop_redundant_time_signatures` |
 | tempo objects | `upgrade_tempo_texts` |
 | gradual tempo spanners | `upgrade_gradual_texts` |
+| dashed text-line style | `apply_dashes_style` |
 | measure durations | `rebase_measures` |
 | tie elements | `dedupe_ties` |
 | slur endpoints | `sanitize_slurs` |
