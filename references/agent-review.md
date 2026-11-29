@@ -1,35 +1,78 @@
 # Agent review and proposal protocol
 
-This is the operational contract for an agent doing the visual review. The agent is a
-**producer**: it reads page images and writes review JSON. It does not edit MusicXML, mscx or the
-score in place.
+This is the operational contract and visual-review methodology for an agent doing score review.
+The agent is a **producer**: it inspects source page images and read-only score excerpts, and writes
+review JSON. It never edits MusicXML, `.mscz`, or `.mscx` in place.
 
 ## Inputs
 
-- `prepare` output: `pages/page-*.png`, `instructions.md`, `manifest.json` (with `pdf_sha256`, `dpi`, and page dimensions);
+- `prepare` output: `pages/page-*.png`, `instructions.md`, and `manifest.json` (recording
+  `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`);
 - `score-map.json` from `scripts/notation_patches.py map` (includes `musicxml_sha256`);
-- per-page `<review>` XML excerpts or `--summary` from `scripts/page_probe.py excerpt` (includes effective `<inherited-attributes>` and dual source SHA-256 digests);
-- optional text-layer facts.
+- per-page `<review>` XML excerpts or `--summary` from `scripts/page_probe.py excerpt`
+  (effective `<inherited-attributes>` + measure summaries + dual source SHA-256 digests);
+- optional `review-sheets.pdf` / `work/copisteria/*.dets*.json` / text-layer facts.
 
-Do not use the repaired `.mscz` as the only source of truth for printed marks; compare with the
-source PDF page.
+Do not use the repaired `.mscz` as the only source of truth for printed marks; always compare
+against the source PDF page.
 
-## Per-page procedure
+## Standard visual review loop (4 stages)
 
-For every page in `manifest.json`:
+Follow this coarse-to-fine loop on every page. It works uniformly on clean vector exports and
+noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
-1. Inspect the page at readable resolution; use `scripts/page_probe.py` (`crop`, `ruler`, `grid`, `columns`,
-   `ink-bbox`, `notes`, `annotate`, `excerpt`) to measure coordinates and inspect effective attributes
-   rather than eyeballing `bbox` values or scanning the full `score.musicxml`. Copy `pdf_sha256` from
-   `manifest.json` into `producer.pdf_sha256`.
-2. Record only clearly visible credits, tempo/rehearsal/expression text. Each claim needs:
-   `page`, `evidence`, `bbox` or `crop`, and `confidence`. Verify `bbox` against page ink via
-   `scripts/agent_facts.py validate` (no blank-space boxes).
-3. Put unclear text/marks in `unresolved`; do not guess.
-4. For pitch/rhythm suspicion, write a **correction proposal**, not a fact and not a score edit.
-5. For 8va/tuplet, write a **notation patch proposal** using musical anchors from
-   `score-map.json`; do not use pixel bbox as the range.
-6. Set `status: "proposed"` for corrections/patches. Never mark `accepted` yourself.
+1. **Page context first (semantic + provenance)**:
+   - Read `manifest.json` and copy `pdf_sha256` into `producer.pdf_sha256`.
+   - Run `page_probe.py excerpt --musicxml ... --pages-dir ... --page N --summary` to inspect the
+     page's measure range, active `<divisions>`, `<key>`, `<time>`, `<staves>`, `<clefs>`, and
+     already-present `directions` / `tuplets` before touching pixels.
+2. **Coarse-to-fine visual measurement**:
+   - Run full-page `page_probe.py grid` (defaults to `pdf-points` matching `prepare`'s `dpi`) to
+     read coarse `[x0, y0, x1, y1]` windows for titles, tempo/pedal words, dynamics, or suspect bars.
+   - Run `page_probe.py crop --zoom 2` on any small or faint mark (e.g. `8va`, `rit.`, accidentals)
+     to confirm it with your own eyes.
+   - Run `page_probe.py ink-bbox` (or `columns` for horizontal glyph clusters) inside that window to
+     measure the tight evidence `bbox`. Never eyeball `bbox` numbers.
+3. **Musical anchor alignment (for patches & corrections)**:
+   - When proposing `ottava`, `pedal`, `wedge`, `tuplet`, or `corrections`, inspect
+     `page_probe.py excerpt --measures A-B` and `score-map.json` for exact
+     `measure` / `beat` / `staff` / `voice` / `pitch` anchors.
+   - If you need to align a small printed mark (like an `8` or hairpin tip) to specific noteheads,
+     use `page_probe.py notes` or `annotate` with the page's `dets*.json`.
+   - Bind top-level `"source_pdf_sha256"` and `"musicxml_sha256"` in `patches.json`.
+4. **Validation & post-render comparison**:
+   - Run `scripts/agent_facts.py validate` (with `--dets-dir` and `--strict-bbox`) per page, then
+     `merge --strict-bbox`.
+   - After human acceptance and re-rendering, inspect `review-sheets.pdf` and use
+     `page_probe.py stack` (passing `--src-bbox-space` / `--dst-bbox-space` when mixing spaces) to
+     compare source and delivered crops top-over-bottom.
+
+## `page_probe.py` quick reference
+
+| Review task | Subcommand | Typical flags |
+|---|---|---|
+| Page attributes & measure summary | `excerpt` | `--musicxml ... --pages-dir ... --page N --summary` |
+| Exact XML for suspect bars | `excerpt` | `--musicxml ... --measures A-B [-o out.xml]` |
+| Coarse X+Y coordinate lookup | `grid` | `--pages-dir ... --page N [--step 100] -o grid.png` |
+| Zoomed visual check | `crop` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --zoom 2 -o crop.png` |
+| Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
+| Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
+| Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --step 50 --zoom 2 -o ruler.png` |
+| OMR notehead / barline overlay | `notes` / `annotate` | `--dets-dir ... --page N [--bbox ...] [--start-measure M]` |
+| Top-over-bottom source vs render diff | `stack` | `--src-image ... --src-bbox ... --dst-image ... --dst-bbox ... -o stack.png` |
+
+## Coordinate-space, credit, and provenance discipline
+
+- **Coordinate space**: `pdf-points` (the default) matches `prepare`'s `page-*.png` at
+  `manifest.json`'s `dpi` (default `150`). If you measure pixels on another image (e.g. a 300-DPI
+  `work/pages/*.png`), you **must** declare `"bbox_space": "image-px"` on that item; never mix the
+  two silently.
+- **Printed credits**: Preserve printed role prefixes verbatim in `credits[].text` (e.g.
+  `"Composed by: ZUN"`, `"Arranged by: snekmuffin"`), and set `"justify": "left" | "center" | "right"`
+  to match the page layout (left-aligned credits land in MuseScore's `poet` slot, separate from
+  right-aligned `composer`).
+- **Source hashes**: Always record `producer.pdf_sha256` on facts and `source_pdf_sha256` +
+  `musicxml_sha256` on patches so stale files are caught before injection/application.
 
 ## Output files
 
@@ -52,31 +95,37 @@ Correction (pitch/rhythm review):
  "evidence": "ledger-line octave looks one too high", "confidence": 0.4}
 ```
 
-Notation patch (8va/tuplet): see [`notation-patches.md`](notation-patches.md). The start/end must
-name a real measure/beat and, for tuplets, the first/last note pitch. Include `note_count` and
-`span_beats` only when they are visibly supported, never inferred from a bad bar length.
+Notation patch (`ottava` / `tuplet` / etc.): see [`notation-patches.md`](notation-patches.md). The
+`start`/`end` must name a real measure/beat and, for tuplets, the first/last note pitch. Include
+`note_count` and `span_beats` only when they are visibly supported, never inferred from a bad bar
+length.
 
 ## Hand-off and acceptance
 
 Run:
 
 ```bash
-python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages N
+python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages N \
+  --dets-dir out/score/work/pages --strict-bbox
 python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --pages N \
-  -o review/facts/facts.json
+  --dets-dir out/score/work/pages --strict-bbox -o review/facts/facts.json
 python scripts/notation_patches.py accept --patches review/patches.json \
-  --musicxml out/score/score.musicxml --indices 0 --reviewer "name" \
+  --musicxml out/score/score.musicxml --pdf score.pdf --indices 0 --reviewer "name" \
   -o review/patches.accepted.json
 ```
 
-`merge` writes `facts-corrections.json` and a coverage report (including `bbox_warnings`; pass `--strict-bbox` to fail on warnings). A missing page, unresolved item or
-proposed correction blocks the default review. Acceptance is an explicit human step; then run
-`scripts/review.py` and inspect `rendered/` and `score.pdf`.
+`merge` writes `facts-corrections.json` and `facts-report.json` (including `bbox_warnings`;
+`--strict-bbox` fails on warnings). A missing page, `unresolved` item, hash mismatch, or proposed
+correction blocks the default review. Acceptance is an explicit human step; then run
+`scripts/review.py` and inspect `rendered/`, `review-sheets.pdf`, and `score.pdf`.
 
-## Hard stops
+## Hard stops & anti-patterns
 
-- Do not edit `.musicxml`, `.mscz` or `.mscx` directly.
-- Do not turn a correction into a note/rest edit.
-- Do not set `status: accepted` without a reviewer.
+- Do not edit `.musicxml`, `.mscz`, or `.mscx` directly.
+- Do not write throwaway Python scripts to dump `score.musicxml` or crop pages when
+  `scripts/page_probe.py` (`excerpt`, `grid`, `crop`, `ink-bbox`, `columns`, `stack`) already does it.
+- Do not guess `bbox` coordinates by eye, and do not infer scan measure boxes on skewed/noisy scans.
+- Do not strip printed credit prefixes or omit `"bbox_space": "image-px"` when using pixel coords.
+- Do not turn a correction into a note/rest edit, and do not set `status: accepted` without a reviewer.
 - Do not claim a visual fix without a new render.
-- If an anchor/range is ambiguous, leave it unresolved rather than expanding it to look plausible.
+- If an anchor/range is ambiguous, leave it `unresolved` rather than expanding it to look plausible.

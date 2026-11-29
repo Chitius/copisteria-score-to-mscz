@@ -116,6 +116,7 @@ def _instructions(payload: dict) -> str:
 要求：
 
 - 每个 credit/mark/correction 必须有 `page`、`evidence`，以及 PDF 坐标 `bbox` 或裁图 `crop`；
+- `bbox` 默认使用 `pdf-points`（与 `manifest.json` 的 `dpi` 对应）；若测量的是像素坐标，必须显式写 `"bbox_space": "image-px"`，不可眼估；
 - `credits[].text` 保留原谱印刷字样（如 `"Composed by: ZUN"`、`"Arranged by: snekmuffin"`），可用可选字段 `"justify": "left" | "center" | "right"` 标注对齐侧；
 - `confidence` 是 0–1 的小数；
 - `measure` 从 1 开始，`beat` 从 0 开始；
@@ -130,11 +131,15 @@ def _instructions(payload: dict) -> str:
 ## 命令
 
 ```bash
-python scripts/page_probe.py ruler --pages-dir . --page 1 --bbox 0 0 1000 500 -o ruler.png
-python scripts/page_probe.py columns --pages-dir . --page 1 --bbox 0 300 2000 450
-python scripts/page_probe.py excerpt --musicxml score.musicxml --pages-dir path/to/copisteria --page 1 --summary
-python scripts/agent_facts.py validate --facts agent-page01.json --pages {payload['page_count']}
-python scripts/agent_facts.py merge --parts agent-page*.json -o facts.json
+# 1. 先看当页语义边界，再画双向网格粗定位，最后局部放大并实测紧致 bbox
+python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
+python scripts/page_probe.py grid --pages-dir . --page 1 -o grid-p1.png
+python scripts/page_probe.py crop --pages-dir . --page 1 --bbox 60 60 300 180 --zoom 2 -o crop-p1.png
+python scripts/page_probe.py ink-bbox --pages-dir . --page 1 --bbox 60 60 300 180 --json
+
+# 2. 校验、合并并回流审阅
+python scripts/agent_facts.py validate --facts agent-page01.json --pages {payload['page_count']} --strict-bbox
+python scripts/agent_facts.py merge --parts agent-page*.json --pages {payload['page_count']} --strict-bbox -o facts.json
 python scripts/convert.py score.pdf --pages path/to/omr-pages --facts facts.json
 ```
 """

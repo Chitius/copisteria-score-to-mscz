@@ -100,15 +100,22 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 `bbox`/`crop`；`rit.`、`rall.`、`accel.` 等渐进速度术语还必须提供 `gradual`；多 `<part>` 乐谱可通过 `parts` 指定各声部名称、简称与乐器预设/GM 音色。
 
 ```bash
+# 3.1 准备源页图与 manifest（含 pdf_sha256 / dpi / 像素尺寸）
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
-python scripts/page_probe.py ruler --pages-dir review/facts --page 1 --bbox 0 0 1200 600 -o review/facts/ruler-p1.png
-python scripts/page_probe.py columns --pages-dir review/facts --page 1 --bbox 0 300 2000 450
-python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages 2
-python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --pages 2 \
+
+# 3.2 宏观→微观校谱：先看当页语义摘要与双向网格，再局部放大并实测紧致 bbox
+python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
+python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png
+python scripts/page_probe.py crop --pages-dir review/facts --page 1 --bbox 60 60 300 180 --zoom 2 -o review/facts/crop-p1.png
+python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox 60 60 300 180 --json
+
+# 3.3 严格校验并合并（含 bbox 墨迹/检出框检查与页覆盖）
+python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages 2 --dets-dir out/score/work/pages --strict-bbox
+python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --pages 2 --dets-dir out/score/work/pages --strict-bbox \
   -o review/facts/facts.json
 ```
 
-`merge --pages N` 检查页覆盖，并另外写出 `facts-corrections.json` 和 `facts-report.json`。`validate`（以及 `review.py`）会在存在页面图/检出框时自动对空框、越界或严重偏离墨迹的 `bbox` 报警；提交事实或 patch 前优先用 `scripts/page_probe.py`（`crop` / `ruler` / `grid` / `columns` / `ink-bbox` / `notes` / `annotate` / `stack` / `excerpt`）实测坐标，并用 `excerpt` 导出带生效 `<inherited-attributes>` 与双源文件 SHA-256 的单页/区间 `<review>` XML 摘录。
+标准视觉校谱方法论（**宏观→微观：先 `excerpt` + `grid`，再 `crop` / `ink-bbox` / `columns`**）与 `page_probe.py` 子命令速查表见 [`references/agent-review.md`](references/agent-review.md)：不要手写一次性脚本翻整份 `score.musicxml` 或眼估 `bbox`，保留原谱 credit 印刷前缀并按左右侧标注 `justify`；若使用像素坐标必须显式写 `"bbox_space": "image-px"`。`merge --pages N` 检查页覆盖并写出 `facts-corrections.json` 与 `facts-report.json`（含 `bbox_warnings`）。
 音高/八度/时值 `corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 
 `ottava`（8va/8vb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）和 `parentheses`（括号音符/变音记号）使用音符锚点 patch，不用像素范围直接改谱：
