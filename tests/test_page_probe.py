@@ -10,12 +10,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from scorepipe.agent_facts import validate_agent_facts_bboxes
-from scorepipe.bbox_probe import ink_bbox, scan_ink_columns
+from scorepipe.bbox_probe import discover_detections, ink_bbox, scan_ink_columns
 from scorepipe.notation_patches import validate_patch_bboxes
+from scorepipe.review_excerpt import sha256_file
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_PROBE = ROOT / "scripts" / "page_probe.py"
 AGENT_FACTS = ROOT / "scripts" / "agent_facts.py"
+NOTATION_PATCHES = ROOT / "scripts" / "notation_patches.py"
 
 
 class PageProbeAndBboxValidationTest(unittest.TestCase):
@@ -127,6 +129,115 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
             )
             self.assertEqual(strict.returncode, 1)
             self.assertIn("contains no ink", strict.stdout)
+
+    def test_discover_detections_supports_both_dets_naming_schemes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "score_p01.dets.json").write_text(
+                json.dumps([{"cls": "noteheadBlack", "xyxy": [10, 10, 20, 20]}]),
+                encoding="utf-8",
+            )
+            (work / "score_p02.dets_v7_1792.json").write_text(
+                json.dumps([{"cls": "barLine", "xyxy": [30, 10, 32, 80]}]),
+                encoding="utf-8",
+            )
+            found = discover_detections(work)
+            self.assertEqual(sorted(found), [1, 2])
+            self.assertEqual(found[1][0]["cls"], "noteheadBlack")
+            self.assertEqual(found[2][0]["cls"], "barLine")
+
+    def test_bbox_alignment_scales_detection_image_pixels_against_150dpi_pdf_points(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 150 DPI page image: 1250x833 px; ink at PDF x=100..130, y=200..230
+            img_path, _ = self._make_synthetic_page(work)
+            # 300 DPI OMR detections (2x pixel space of 150 DPI, where 100..130, 200..230 pt = 208..271, 417..479 px):
+            dets_300 = [{"cls": "noteheadBlack", "xyxy": [420, 840, 520, 940], "conf": 0.9}]
+            patch = {
+                "patches": [
+                    {
+                        "op": "ottava",
+                        "subtype": "8va",
+                        "staff": 1,
+                        "start": {"measure": 1, "beat": 0},
+                        "end": {"measure": 1, "beat": 0},
+                        "page": 1,
+                        "bbox": [98, 198, 132, 232],
+                        "evidence": "8va",
+                    }
+                ]
+            }
+            self.assertEqual(
+                validate_patch_bboxes(
+                    patch,
+                    page_images={1: img_path},
+                    detections={1: dets_300},
+                    detection_image_sizes={1: (2500, 1666)},
+                ),
+                [],
+            )
+
+    def test_prepare_writes_manifest_hashes_and_apply_blocks_stale_musicxml_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            img_path, _ = self._make_synthetic_page(work)
+            pdf_path = work / "score.pdf"
+            pdf_path.write_bytes(b"%PDF-1.4\n%test\n")
+            prep_dir = work / "facts"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(AGENT_FACTS),
+                    "prepare",
+                    "--pdf",
+                    str(pdf_path),
+                    "--images",
+                    str(work),
+                    "--outdir",
+                    str(prep_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            manifest = json.loads((prep_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["pdf_sha256"], sha256_file(pdf_path))
+            self.assertEqual(manifest["dpi"], 150)
+            self.assertEqual(manifest["images"][0]["width"], 1250)
+            self.assertEqual(manifest["images"][0]["height"], 833)
+
+            xml_path = work / "score.musicxml"
+            xml_path.write_text(
+                '<?xml version="1.0"?><score-partwise version="4.0"><part-list><score-part id="P1">'
+                '<part-name>P</part-name></score-part></part-list><part id="P1"><measure number="1">'
+                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>'
+                "</measure></part></score-partwise>",
+                encoding="utf-8",
+            )
+            stale_patches = work / "patches.json"
+            stale_patches.write_text(
+                json.dumps({"musicxml_sha256": "0" * 64, "patches": []}),
+                encoding="utf-8",
+            )
+            apply_res = subprocess.run(
+                [
+                    sys.executable,
+                    str(NOTATION_PATCHES),
+                    "apply",
+                    "--input",
+                    str(xml_path),
+                    "--patches",
+                    str(stale_patches),
+                    "-o",
+                    str(work / "out.musicxml"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(apply_res.returncode, 1)
+            self.assertIn("musicxml_sha256 mismatch", apply_res.stdout)
 
 
 if __name__ == "__main__":

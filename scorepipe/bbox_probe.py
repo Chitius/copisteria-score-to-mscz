@@ -335,6 +335,7 @@ def check_bbox_alignment(
     *,
     page_images: dict[int, Path] | None = None,
     detections: dict[int, list[dict]] | None = None,
+    detection_image_sizes: dict[int, tuple[int, int]] | None = None,
     dpi: float = DEFAULT_DPI,
     threshold: int = 160,
     max_det_distance_pt: float = 80.0,
@@ -357,6 +358,7 @@ def check_bbox_alignment(
             continue
         bbox_space = item.get("bbox_space") or "pdf-points"
 
+        px_box: tuple[int, int, int, int] | None = None
         if page_images and page in page_images and Path(page_images[page]).is_file():
             if page not in cached_gray:
                 im = Image.open(page_images[page]).convert("L")
@@ -392,19 +394,34 @@ def check_bbox_alignment(
                 )
 
         if detections and page in detections and detections[page]:
-            # Check proximity against OMR detections (in PDF-point space) when applicable.
             op = item.get("op")
             if op in ("ottava", "clef", "tuplet", "dynamic", "fermata", "ornament", "arpeggio", "parentheses") or "from" in item:
-                scale = 1.0 / px_per_pt(dpi) if bbox_space == "image-px" else 1.0
-                pdf_box = [float(v) * scale for v in bbox]
+                det_size = (detection_image_sizes or {}).get(page)
+                page_size = cached_sizes.get(page)
+                if det_size and page_size and px_box is not None and page_size[0] > 0 and page_size[1] > 0:
+                    dw, dh = det_size
+                    pw, ph = page_size
+                    cmp_box = [
+                        px_box[0] * dw / pw,
+                        px_box[1] * dh / ph,
+                        px_box[2] * dw / pw,
+                        px_box[3] * dh / ph,
+                    ]
+                    threshold_dist = max_det_distance_pt * (dw / (pw / px_per_pt(dpi)))
+                    unit = "px"
+                else:
+                    scale = 1.0 / px_per_pt(dpi) if bbox_space == "image-px" else 1.0
+                    cmp_box = [float(v) * scale for v in bbox]
+                    threshold_dist = max_det_distance_pt
+                    unit = "pt"
                 nearest = min(
-                    _rect_distance(pdf_box, det["xyxy"])
+                    _rect_distance(cmp_box, det["xyxy"])
                     for det in detections[page]
                     if len(det.get("xyxy") or ()) == 4
                 )
-                if nearest > max_det_distance_pt:
+                if nearest > threshold_dist:
                     warnings.append(
-                        f"{prefix}: bbox {list(bbox)} on page {page} is {nearest:.1f} pt from nearest OMR detection"
+                        f"{prefix}: bbox {list(bbox)} on page {page} is {nearest:.1f} {unit} from nearest OMR detection"
                     )
     return warnings
 
@@ -430,19 +447,52 @@ def discover_page_images(directory: str | Path) -> dict[int, Path]:
 
 
 def discover_detections(directory: str | Path) -> dict[int, list[dict]]:
-    """Load *_pNN.dets_*.json files from a work/pages directory into {page: dets}."""
+    """Load ``*_pNN.dets.json`` and ``*_pNN.dets_*.json`` files into ``{page: dets}``."""
     root = Path(directory)
     if not root.is_dir():
         return {}
     found: dict[int, list[dict]] = {}
-    pat = re.compile(r".*_p(\d+)\.dets_.*\.json$", re.IGNORECASE)
+    pat = re.compile(r".*_p(\d+)\.dets(?:_[^.]+)?\.json$", re.IGNORECASE)
     for path in sorted(root.glob("*.json")):
         m = pat.match(path.name)
         if not m:
             continue
         page = int(m.group(1))
+        if page in found:
+            continue
         try:
             found[page] = load_detections(path)
         except Exception:  # noqa: BLE001 - optional hint only
             continue
     return found
+
+
+def discover_detection_image_sizes(directory: str | Path) -> dict[int, tuple[int, int]]:
+    """Resolve ``(width, height)`` of the OMR input PNGs paired with ``*_pNN.dets*.json``."""
+    from PIL import Image
+
+    root = Path(directory)
+    if not root.is_dir():
+        return {}
+    pat = re.compile(r"^(.*_p(\d+))\.dets(?:_[^.]+)?\.json$", re.IGNORECASE)
+    sizes: dict[int, tuple[int, int]] = {}
+    for path in sorted(root.glob("*.json")):
+        m = pat.match(path.name)
+        if not m:
+            continue
+        stem = m.group(1)
+        page = int(m.group(2))
+        if page in sizes:
+            continue
+        candidates = [root / f"{stem}.png"]
+        if root.name.lower() == "copisteria":
+            candidates.append(root.parent / "pages" / f"{stem}.png")
+        for img_path in candidates:
+            if img_path.is_file():
+                try:
+                    with Image.open(img_path) as im:
+                        sizes[page] = (im.width, im.height)
+                    break
+                except Exception:  # noqa: BLE001 - optional hint only
+                    continue
+    return sizes

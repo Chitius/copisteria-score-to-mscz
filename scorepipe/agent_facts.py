@@ -245,6 +245,7 @@ def validate_agent_facts_bboxes(
     *,
     page_images: dict[int, Path] | None = None,
     detections: dict[int, list[dict]] | None = None,
+    detection_image_sizes: dict[int, tuple[int, int]] | None = None,
     dpi: int = 150,
 ) -> list[str]:
     """Warn when visual fact/correction bboxes point to blank space or miss detections."""
@@ -257,4 +258,10 @@ def validate_agent_facts_bboxes(
         for index, item in enumerate(payload.get(section) or []):
             if isinstance(item, dict):
                 items.append((f"{section}[{index}]", item))
-    return check_bbox_alignment(items, page_images=page_images, detections=detections, dpi=dpi)
+    return check_bbox_alignment(
+        items,
+        page_images=page_images,
+        detections=detections,
+        detection_image_sizes=detection_image_sizes,
+        dpi=dpi,
+    )

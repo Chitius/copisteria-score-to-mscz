@@ -199,6 +199,7 @@ def validate_patch_bboxes(
     *,
     page_images: dict | None = None,
     detections: dict | None = None,
+    detection_image_sizes: dict[int, tuple[int, int]] | None = None,
     dpi: int = 150,
 ) -> list[str]:
     """Warn when notation patch bboxes fall on blank space or miss OMR detections."""
@@ -211,4 +212,10 @@ def validate_patch_bboxes(
         for index, patch in enumerate(payload.get("patches") or [])
         if isinstance(patch, dict)
     ]
-    return check_bbox_alignment(items, page_images=page_images, detections=detections, dpi=dpi)
+    return check_bbox_alignment(
+        items,
+        page_images=page_images,
+        detections=detections,
+        detection_image_sizes=detection_image_sizes,
+        dpi=dpi,
+    )

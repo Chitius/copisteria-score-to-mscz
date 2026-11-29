@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..loader import load_pages
 from ..notation_patches import score_map
+from ..review_excerpt import check_source_hashes, sha256_file
 from .helpers import (
     ReviewHooks,
     _timing_report,
@@ -82,6 +83,17 @@ def run_review(
         hooks=hooks,
         findings=findings,
     )
+    if (
+        gated.get("patch_payload") is not None
+        and mechanical
+        and mechanical.get("musicxml")
+        and Path(mechanical["musicxml"]).is_file()
+    ):
+        for hash_err in check_source_hashes(
+            gated["patch_payload"],
+            musicxml_sha256=sha256_file(mechanical["musicxml"]),
+        ):
+            findings.append(f"patch hash notice (vs mechanical baseline): {hash_err}")
 
     report = {
         "ready": not blockers,
@@ -215,6 +227,10 @@ def run_review(
             scripts_dir=scripts_dir,
             hooks=hooks,
         )
+
+    root_musicxml = report["artifacts"].get("musicxml")
+    if root_musicxml and Path(root_musicxml).is_file():
+        report["musicxml_sha256"] = sha256_file(root_musicxml)
 
     _write(outdir / "review-report.json", report)
     _write(

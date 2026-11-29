@@ -26,8 +26,13 @@ from scorepipe.agent_facts import (  # noqa: E402
     validate_agent_facts,
     validate_agent_facts_bboxes,
 )
-from scorepipe.bbox_probe import discover_detections, discover_page_images  # noqa: E402
+from scorepipe.bbox_probe import (  # noqa: E402
+    discover_detection_image_sizes,
+    discover_detections,
+    discover_page_images,
+)
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.review_excerpt import sha256_file  # noqa: E402
 
 harden_stdout()
 
@@ -68,6 +73,12 @@ def _render(pdf: Path, outdir: Path, dpi: int) -> list[Path]:
 
 def _instructions(payload: dict) -> str:
     images = "\n".join(f"- `{image['path']}` (page {image['page']})" for image in payload["images"])
+    pdf_sha = payload.get("pdf_sha256")
+    producer_snippet = (
+        f'{{"name": "agent-visual", "pages": [1], "pdf_sha256": "{pdf_sha}"}}'
+        if pdf_sha
+        else '{{"name": "agent-visual", "pages": [1]}}'
+    )
     return f"""# Agent visual facts packet
 
 你正在校对一份 OMR 乐谱的**原始 PDF 页面**。不要根据音乐常识猜测；只记录页面上确实看得见的内容。
@@ -82,7 +93,7 @@ def _instructions(payload: dict) -> str:
 
 ```json
 {{
-  "producer": {{"name": "agent-visual", "pages": [1]}},
+  "producer": {producer_snippet},
   "credits": [
     {{"type": "title", "text": "Title", "page": 1, "bbox": [x0, y0, x1, y1],
      "evidence": "top centre title", "confidence": 0.98}}
@@ -121,6 +132,7 @@ def _instructions(payload: dict) -> str:
 ```bash
 python scripts/page_probe.py ruler --pages-dir . --page 1 --bbox 0 0 1000 500 -o ruler.png
 python scripts/page_probe.py columns --pages-dir . --page 1 --bbox 0 300 2000 450
+python scripts/page_probe.py excerpt --musicxml score.musicxml --pages-dir path/to/copisteria --page 1 --summary
 python scripts/agent_facts.py validate --facts agent-page01.json --pages {payload['page_count']}
 python scripts/agent_facts.py merge --parts agent-page*.json -o facts.json
 python scripts/convert.py score.pdf --pages path/to/omr-pages --facts facts.json
@@ -145,13 +157,26 @@ def prepare(args: argparse.Namespace) -> int:
         images = _render(pdf, outdir, args.dpi)
     if not images:
         raise RuntimeError("no page images were produced")
+    from PIL import Image
+
+    pdf_sha256 = sha256_file(pdf) if pdf.is_file() else None
+    image_entries: list[dict] = []
+    for index, image in enumerate(images, start=1):
+        with Image.open(image) as im:
+            image_entries.append(
+                {
+                    "page": index,
+                    "path": str(image),
+                    "width": im.width,
+                    "height": im.height,
+                }
+            )
     payload = {
         "source": str(pdf),
+        "pdf_sha256": pdf_sha256,
+        "dpi": args.dpi,
         "page_count": len(images),
-        "images": [
-            {"page": index, "path": str(image)}
-            for index, image in enumerate(images, start=1)
-        ],
+        "images": image_entries,
     }
     (outdir / "manifest.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     (outdir / "instructions.md").write_text(_instructions(payload), encoding="utf-8")
@@ -168,8 +193,13 @@ def validate(args: argparse.Namespace) -> int:
     images_dir = Path(args.images_dir) if args.images_dir else Path(args.facts).resolve().parent
     page_images = discover_page_images(images_dir)
     detections = discover_detections(args.dets_dir) if args.dets_dir else None
+    det_sizes = discover_detection_image_sizes(args.dets_dir) if args.dets_dir else None
     bbox_warnings = validate_agent_facts_bboxes(
-        payload, page_images=page_images, detections=detections, dpi=args.dpi
+        payload,
+        page_images=page_images,
+        detections=detections,
+        detection_image_sizes=det_sizes,
+        dpi=args.dpi,
     )
     for problem in problems:
         print(problem)
@@ -238,6 +268,19 @@ def merge(args: argparse.Namespace) -> int:
             return 1
         parts.append(payload)
     merged = merge_agent_facts(parts)
+    images_dir = Path(args.images_dir) if args.images_dir else paths[0].resolve().parent
+    page_images = discover_page_images(images_dir)
+    detections = discover_detections(args.dets_dir) if args.dets_dir else None
+    det_sizes = discover_detection_image_sizes(args.dets_dir) if args.dets_dir else None
+    bbox_warnings = validate_agent_facts_bboxes(
+        merged,
+        page_images=page_images,
+        detections=detections,
+        detection_image_sizes=det_sizes,
+        dpi=args.dpi,
+    )
+    for warning in bbox_warnings:
+        print(f"warning: {warning}")
     destination = Path(args.output)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -258,6 +301,7 @@ def merge(args: argparse.Namespace) -> int:
         "marks": len(merged.get("marks") or []),
         "unresolved": merged.get("unresolved") or [],
         "corrections": merged.get("corrections") or [],
+        "bbox_warnings": bbox_warnings,
         "complete": not missing_pages and not merged.get("unresolved"),
     }
     report_path = destination.with_name(destination.stem + "-report.json")
@@ -265,6 +309,8 @@ def merge(args: argparse.Namespace) -> int:
     print(f"wrote {destination}")
     print(f"corrections: {corrections_path}")
     print(f"review report: {report_path}")
+    if args.strict_bbox and bbox_warnings:
+        return 1
     if missing_pages:
         print(f"missing reviewed pages: {missing_pages}")
         if not args.allow_missing_pages:
@@ -299,6 +345,10 @@ def main(argv: list[str] | None = None) -> int:
     combine.add_argument("-o", "--output", required=True)
     combine.add_argument("--pages", type=int)
     combine.add_argument("--measures", type=int)
+    combine.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
+    combine.add_argument("--dets-dir", help="directory of *_pNN.dets*.json for bbox detection check")
+    combine.add_argument("--dpi", type=int, default=150)
+    combine.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     combine.add_argument("--allow-missing-pages", action="store_true")
     combine.set_defaults(func=merge)
 

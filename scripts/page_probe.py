@@ -32,6 +32,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     stack_crops,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges  # noqa: E402
 
 harden_stdout()
 
@@ -59,9 +60,15 @@ def _resolve_dets(args: argparse.Namespace) -> Path:
         return path
     dets_dir = Path(args.dets_dir)
     page = int(args.page)
-    matches = sorted(dets_dir.glob(f"*_p{page:02d}.dets_*.json")) or sorted(dets_dir.glob(f"*_p{page}.dets_*.json"))
-    if matches:
-        return matches[0]
+    for pattern in (
+        f"*_p{page:02d}.dets.json",
+        f"*_p{page}.dets.json",
+        f"*_p{page:02d}.dets_*.json",
+        f"*_p{page}.dets_*.json",
+    ):
+        matches = sorted(dets_dir.glob(pattern))
+        if matches:
+            return matches[0]
     raise RuntimeError(f"could not find detections JSON for page {page} in {dets_dir}")
 
 
@@ -203,6 +210,85 @@ def _cmd_stack(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_measure_range(spec: str) -> tuple[int, int]:
+    cleaned = spec.strip()
+    if "-" in cleaned:
+        left, right = cleaned.split("-", 1)
+        return int(left), int(right)
+    val = int(cleaned)
+    return val, val
+
+
+def _cmd_excerpt(args: argparse.Namespace) -> int:
+    page_num = args.page
+    if page_num is not None:
+        if not args.pages_dir:
+            raise RuntimeError("--page requires --pages-dir to resolve page measure boundaries")
+        ranges = page_measure_ranges(args.pages_dir)
+        entry = next((item for item in ranges if item["page"] == page_num), None)
+        if entry is None:
+            raise RuntimeError(f"page {page_num} out of range 1..{len(ranges)}")
+        start_measure, end_measure = entry["start_measure"], entry["end_measure"]
+    else:
+        start_measure, end_measure = _parse_measure_range(args.measures)
+
+    excerpt = extract_review_excerpt(
+        args.musicxml,
+        start_measure=start_measure,
+        end_measure=end_measure,
+        page=page_num,
+        part_id=args.part,
+        source_pdf=args.pdf,
+    )
+    if args.json:
+        payload = {k: v for k, v in excerpt.items() if k != "xml"}
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    elif args.summary:
+        inh = excerpt["inherited_attributes"]
+        clefs = ", ".join(
+            f"s{c['number']}:{c['sign']}{c['line'] or ''}" for c in (inh.get("clefs") or [])
+        )
+        key = inh.get("key")
+        key_str = f"fifths={key['fifths']}" if key else "none"
+        time = inh.get("time")
+        time_str = f"{time['beats']}/{time['beat_type']}" if time else "none"
+        lines = [
+            f"excerpt part={excerpt['part']} measures={start_measure}-{end_measure} "
+            f"(page={page_num}) musicxml_sha256={excerpt['musicxml_sha256'][:12]}..."
+        ]
+        if excerpt.get("source_pdf_sha256"):
+            lines[0] += f" pdf_sha256={excerpt['source_pdf_sha256'][:12]}..."
+        lines.append(
+            f"inherited before m{start_measure}: divisions={inh['divisions']} key={key_str} "
+            f"time={time_str} staves={inh['staves']} clefs=[{clefs}]"
+        )
+        for row in excerpt["measures_summary"]:
+            extras = []
+            if row["has_tuplet"]:
+                extras.append("tuplet")
+            if row["clefs"]:
+                extras.append("clefs=" + ",".join(row["clefs"]))
+            if row["directions"]:
+                extras.append("dirs=" + "; ".join(row["directions"]))
+            suffix = (" | " + " ".join(extras)) if extras else ""
+            lines.append(
+                f"  m{row['number']:>3} [{row['meter']}] voices={','.join(row['voices'])} "
+                f"notes={row['note_count']} rests={row['rest_count']}{suffix}"
+            )
+        text = "\n".join(lines) + "\n"
+    else:
+        text = excerpt["xml"]
+
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out} (m{start_measure}-{end_measure})")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -271,6 +357,19 @@ def main(argv: list[str] | None = None) -> int:
     p_stack.add_argument("--width", type=int, default=1800)
     p_stack.add_argument("-o", "--output", required=True)
     p_stack.set_defaults(func=_cmd_stack)
+
+    p_exc = sub.add_parser("excerpt", help="export a <review> MusicXML excerpt for a page or measure range")
+    p_exc.add_argument("--musicxml", required=True, help="merged/repaired score.musicxml")
+    exc_sel = p_exc.add_mutually_exclusive_group(required=True)
+    exc_sel.add_argument("--measures", help="single measure N or inclusive range A-B")
+    exc_sel.add_argument("--page", type=int, help="1-based page number (requires --pages-dir)")
+    p_exc.add_argument("--pages-dir", help="directory of per-page OMR MusicXML files")
+    p_exc.add_argument("--pdf", help="optional source PDF for source_pdf_sha256")
+    p_exc.add_argument("--part", help="optional part id (default: first part)")
+    p_exc.add_argument("--summary", action="store_true", help="print compact measure summary instead of XML")
+    p_exc.add_argument("--json", action="store_true", help="print metadata and measure summaries as JSON")
+    p_exc.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_exc.set_defaults(func=_cmd_excerpt)
 
     args = parser.parse_args(argv)
     try:

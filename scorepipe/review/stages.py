@@ -12,10 +12,11 @@ from ..agent_facts import (
     validate_agent_facts,
     validate_agent_facts_bboxes,
 )
-from ..bbox_probe import discover_detections, discover_page_images
+from ..bbox_probe import discover_detection_image_sizes, discover_detections, discover_page_images
 from ..core.invariants import LENGTH_CODES
 from ..corrections import load_corrections, validate_corrections
 from ..notation_patches import load_patches, validate_patch_bboxes, validate_patches
+from ..review_excerpt import check_source_hashes
 from .helpers import (
     ReviewHooks,
     _format_accepted_finding,
@@ -163,19 +164,39 @@ def prepare_facts_and_gates(
         patch_problems = validate_patches(patch_payload, merged.document, require_acceptance=True)
         if patch_problems:
             blockers.extend(f"patch: {problem}" for problem in patch_problems)
+        for hash_err in check_source_hashes(patch_payload, pdf_sha256=pdf_sha256):
+            blockers.append(f"patch: {hash_err}")
 
     page_images = discover_page_images(outdir / "pages")
     if page_images:
         dets_dir = getattr(merged, "pages", None)
-        det_parent = Path(dets_dir[0]).parent.parent / "pages" if dets_dir else None
-        detections = discover_detections(det_parent) if det_parent and det_parent.is_dir() else None
+        det_candidates: list[Path] = []
+        if dets_dir:
+            first_parent = Path(dets_dir[0]).parent
+            det_candidates.append(first_parent)
+            det_candidates.append(first_parent.parent / "pages")
+        detections: dict[int, list[dict]] = {}
+        det_sizes: dict[int, tuple[int, int]] = {}
+        for cand in det_candidates:
+            if not cand.is_dir():
+                continue
+            for pg, items in discover_detections(cand).items():
+                detections.setdefault(pg, items)
+            for pg, sz in discover_detection_image_sizes(cand).items():
+                det_sizes.setdefault(pg, sz)
         for warning in validate_agent_facts_bboxes(
-            facts, page_images=page_images, detections=detections
+            facts,
+            page_images=page_images,
+            detections=detections or None,
+            detection_image_sizes=det_sizes or None,
         ):
             findings.append(f"bbox warning (facts): {warning}")
         if patch_payload is not None:
             for warning in validate_patch_bboxes(
-                patch_payload, page_images=page_images, detections=detections
+                patch_payload,
+                page_images=page_images,
+                detections=detections or None,
+                detection_image_sizes=det_sizes or None,
             ):
                 findings.append(f"bbox warning (patches): {warning}")
 

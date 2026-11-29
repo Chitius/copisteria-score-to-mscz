@@ -16,9 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scorepipe.bbox_probe import discover_detections, discover_page_images  # noqa: E402
+from scorepipe.bbox_probe import (  # noqa: E402
+    discover_detection_image_sizes,
+    discover_detections,
+    discover_page_images,
+)
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
+from scorepipe.review_excerpt import check_source_hashes, sha256_file  # noqa: E402
 from scorepipe.corrections import (  # noqa: E402
     apply_corrections,
     load_corrections,
@@ -56,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     apply_group.add_argument("--corrections", help="facts.json or corrections JSON")
     apply.add_argument("--dry-run", action="store_true", help="validate and report changes without writing")
     apply.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
-    apply.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json for bbox detection check")
+    apply.add_argument("--dets-dir", help="directory of *_pNN.dets*.json for bbox detection check")
+    apply.add_argument("--pdf", help="optional source PDF for source_pdf_sha256 verification")
     apply.add_argument("--dpi", type=int, default=150)
     apply.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     apply.add_argument("-o", "--output", required=True)
@@ -65,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     accept_group.add_argument("--patches", help="notation patches JSON")
     accept_group.add_argument("--corrections", help="facts.json or corrections JSON")
     accept.add_argument("--musicxml", required=True)
+    accept.add_argument("--pdf", help="optional source PDF for source_pdf_sha256 verification")
     accept.add_argument("--indices", nargs="+", type=int, required=True)
     accept.add_argument("--reviewer", required=True)
     accept.add_argument("-o", "--output", required=True)
@@ -72,8 +79,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "accept":
         doc = Document.load(args.musicxml) if args.musicxml else None
+        xml_sha = sha256_file(args.musicxml) if args.musicxml else None
+        pdf_sha = sha256_file(args.pdf) if getattr(args, "pdf", None) else None
         if args.corrections:
             items, envelope = load_corrections(args.corrections)
+            if isinstance(envelope, dict):
+                hash_errors = check_source_hashes(envelope, pdf_sha256=pdf_sha, musicxml_sha256=xml_sha)
+                if hash_errors:
+                    for err in hash_errors:
+                        print(err)
+                    return 1
             for index in args.indices:
                 if not 0 <= index < len(items):
                     print(f"correction index out of range: {index}")
@@ -90,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.output}")
             return 0
         payload = load_patches(args.patches)
+        hash_errors = check_source_hashes(payload, pdf_sha256=pdf_sha, musicxml_sha256=xml_sha)
+        if hash_errors:
+            for err in hash_errors:
+                print(err)
+            return 1
         patches = payload.get("patches") or []
         for index in args.indices:
             if not 0 <= index < len(patches):
@@ -113,13 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "map":
         doc = Document.load(args.input)
         payload = make_map(doc)
+        payload["musicxml_sha256"] = sha256_file(args.input)
         Path(args.output).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"wrote {args.output}")
         return 0
 
     doc = Document.load(args.input)
+    xml_sha = sha256_file(args.input)
+    pdf_sha = sha256_file(args.pdf) if getattr(args, "pdf", None) else None
     if args.corrections:
-        items, _envelope = load_corrections(args.corrections)
+        items, envelope = load_corrections(args.corrections)
+        if isinstance(envelope, dict):
+            hash_errors = check_source_hashes(envelope, pdf_sha256=pdf_sha, musicxml_sha256=xml_sha)
+            if hash_errors:
+                for err in hash_errors:
+                    print(err)
+                return 1
         accepted = [item for item in items if item.get("status") == "accepted"]
         problems = validate_corrections(accepted, doc, require_acceptance=True)
         if problems:
@@ -145,6 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     payload = load_patches(args.patches)
+    hash_errors = check_source_hashes(payload, pdf_sha256=pdf_sha, musicxml_sha256=xml_sha)
+    if hash_errors:
+        for err in hash_errors:
+            print(err)
+        return 1
     problems = validate_patches(payload, doc, require_acceptance=True)
     if problems:
         for problem in problems:
@@ -152,8 +186,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     page_images = discover_page_images(args.images_dir) if args.images_dir else None
     detections = discover_detections(args.dets_dir) if args.dets_dir else None
+    det_sizes = discover_detection_image_sizes(args.dets_dir) if args.dets_dir else None
     bbox_warnings = validate_patch_bboxes(
-        payload, page_images=page_images, detections=detections, dpi=args.dpi
+        payload,
+        page_images=page_images,
+        detections=detections,
+        detection_image_sizes=det_sizes,
+        dpi=args.dpi,
     )
     for warning in bbox_warnings:
         print(f"warning: {warning}")

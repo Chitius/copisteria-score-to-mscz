@@ -5,6 +5,8 @@
   "type": "object",
   "required": ["patches"],
   "properties": {
+    "source_pdf_sha256": {"type": "string", "minLength": 1},
+    "musicxml_sha256": {"type": "string", "minLength": 1},
     "patches": {
       "type": "array",
       "items": {
