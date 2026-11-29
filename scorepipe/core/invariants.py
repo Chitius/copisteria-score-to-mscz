@@ -502,19 +502,16 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
         for number, measure in enumerate(doc.part_measures(part), start=1):
             divisions = doc.effective_divisions(measure, part)
             cursor = 0
-            previous = None
             starts_at: dict[tuple[str, float], set[str]] = {}
             for item in measure:
                 if item.tag in ("backup", "forward"):
                     text = item.findtext("duration")
                     val = int(text) if text is not None and text.strip().lstrip("-").isdigit() else 0
                     cursor += -val if item.tag == "backup" else val
-                    previous = None
                     continue
                 if item.tag == "note":
                     text = item.findtext("duration")
                     if text is not None and text.strip().isdigit() and item.find("chord") is None:
-                        previous = cursor
                         cursor += int(text)
                     continue
                 if item.tag != "direction":
