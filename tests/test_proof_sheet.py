@@ -310,7 +310,7 @@ def test_normal_spacing_is_left_alone():
 def test_collapse_blank_bands_respects_target_height():
     from PIL import Image, ImageDraw
 
-    root = workspace("collapse_target")
+    workspace("collapse_target")
     image = Image.new("RGB", (400, 1200), (255, 255, 255))
     draw = ImageDraw.Draw(image)
     for y in (100, 104, 108, 112, 116):
