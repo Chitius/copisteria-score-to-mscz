@@ -120,8 +120,9 @@ def _instructions(payload: dict) -> str:
 - `credits[].text` 保留原谱印刷字样（如 `"Composed by: ZUN"`、`"Arranged by: snekmuffin"`），可用可选字段 `"justify": "left" | "center" | "right"` 标注对齐侧；
 - `confidence` 是 0–1 的小数；
 - `measure` 从 1 开始，`beat` 从 0 开始；
-- `rit.`/`rall.`/`accel.`/`string.`/`allarg.` 这类渐慢/渐快术语，除 `text` 外必须加
-  `"gradual": "ritardando" | "rallentando" | "accelerando" | "stringendo" | "allargando"`，
+- `rit.`/`rall.`/`accel.`/`string.`/`allarg.`/`cal.`/`smorz.`/`sost.` 这类渐慢/渐快术语，除 `text` 外必须加
+  `"gradual"`，取值为 `ritardando | rallentando | accelerando | stringendo | allargando | calando |
+  lentando | morendo | precipitando | smorzando | sostenuto`（MuseScore 全集；缩写对应全称），
   否则只会被注入成纯文字 `StaffText`，不会变成真正的 `GradualTempoChange` 连线；
   跨度用 `length_measures`（默认 1）/ `length_fractions` 指定；
 - 印刷的意大利语速度词（`Vivace`、`Andante`、`Allegro` 等，谱面**没有**节拍器数字）必须写

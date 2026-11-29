@@ -7,10 +7,10 @@ The agent proposes an operation at musical anchors; the compiler writes standard
 MuseScore builds the real object. The agent never writes mscx ids or location fractions. The JSON
 shape is in `schemas/notation-patches.schema.json`.
 
-## Ottava (`8va` / `8vb`)
+## Ottava (`8va` / `8vb` / `15ma` / `15mb` / `22ma` / `22mb`)
 
-`8va` / `8vb` is compiled to MusicXML `<octave-shift>` directions; MuseScore turns them into an
-Ottava spanner.
+`subtype` is compiled to MusicXML `<octave-shift>` directions; MuseScore turns them into an
+Ottava spanner of the matching type.
 
 ```json
 {
@@ -38,7 +38,11 @@ MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches s
 sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated
 pitches shifted up so they sound an octave lower, `placement="below"`). Verified against MuseScore
 4.6 round-trip export/import: `type="down"` imports as `.mscx` `<subtype>8va</subtype>`, and
-`type="up"` imports as `<subtype>8vb</subtype>`.
+`type="up"` imports as `<subtype>8vb</subtype>`. The double- and triple-octave spellings follow the
+same rule with `size="15"` / `size="22"`: `15ma`/`22ma` are `type="down"` above the staff,
+`15mb`/`22mb` are `type="up"` below it. The 8va/8vb round trip was verified on MuseScore 4.6; the
+15/22 import has not been checked against a real render yet, so review the first score that uses
+one.
 
 ## Modes
 

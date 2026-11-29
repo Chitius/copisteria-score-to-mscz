@@ -84,7 +84,9 @@ preset `"instrument"` key from `schemas/facts.schema.json` or explicit `"sound"`
 `gradual` marks a printed `rit.`/`rall.`/`accel.`/`string.`/`allarg.` word. Without it the word is
 injected as plain staff text; with it the display pass `upgrade_gradual_texts` replaces the text
 with a real paired `GradualTempoChange` spanner (`beginText` keeps the printed word). Values:
-`ritardando`, `rallentando`, `accelerando`, `stringendo`, `allargando`. The spanner ends
+`ritardando`, `rallentando`, `accelerando`, `stringendo`, `allargando`, `calando`, `lentando`,
+`morendo`, `precipitando`, `smorzando`, `sostenuto` (MuseScore's full set; map the printed
+abbreviation — `cal.` → `calando`, `smorz.` → `smorzando`, `sost.` → `sostenuto`). The spanner ends
 `length_measures` measures after the fact measure (default 1); `length_fractions` (e.g. `-1/8`)
 moves the end backwards from that measure start. Quote the printed word exactly — the text match
 is literal, including italics.

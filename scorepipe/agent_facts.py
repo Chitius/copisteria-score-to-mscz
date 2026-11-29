@@ -18,7 +18,20 @@ CREDIT_TYPES = {"title", "subtitle", "composer", "arranger", "transcriber", "lyr
 CREDIT_JUSTIFY = {"left", "center", "right"}
 MARK_KEYS = ("text", "rehearsal", "tempo", "metronome", "tempo_word")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
-GRADUAL_TYPES = {"ritardando", "rallentando", "accelerando", "stringendo", "allargando"}
+#: MuseScore's GradualTempoChangeType values (``<tempoChangeType>``), all lowercase XML names.
+GRADUAL_TYPES = {
+    "ritardando",
+    "rallentando",
+    "accelerando",
+    "stringendo",
+    "allargando",
+    "calando",
+    "lentando",
+    "morendo",
+    "precipitando",
+    "smorzando",
+    "sostenuto",
+}
 
 
 def normalize_agent_facts(payload: dict) -> dict:

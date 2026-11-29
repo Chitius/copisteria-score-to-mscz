@@ -115,6 +115,34 @@ class NotationPatchesTest(unittest.TestCase):
         ]
         self.assertEqual(placements, ["below", "below"])
 
+    def test_double_and_triple_octave_lines_carry_their_size(self):
+        for subtype, way, size, placement in (
+            ("15ma", "down", "15", "above"),
+            ("15mb", "up", "15", "below"),
+            ("22ma", "down", "22", "above"),
+            ("22mb", "up", "22", "below"),
+        ):
+            with self.subTest(subtype=subtype):
+                doc = Document.load(TINY)
+                self.assertEqual(validate_patches(patch(subtype=subtype), doc), [])
+                apply_patches(doc, patch(subtype=subtype))
+                shifts = list(doc.root.iter("octave-shift"))
+                self.assertEqual([shift.get("type") for shift in shifts], [way, "stop"])
+                self.assertEqual(shifts[0].get("size"), size)
+                placements = [
+                    direction.get("placement")
+                    for direction in doc.root.iter("direction")
+                    if direction.find(".//octave-shift") is not None
+                ]
+                self.assertEqual(set(placements), {placement})
+
+    def test_ottava_verification_matches_the_subtype_size(self):
+        doc = Document.load(TINY)
+        apply_patches(doc, patch(subtype="15ma"))
+        self.assertEqual(verify_patches(doc, patch(subtype="15ma")), [])
+        # A 15ma start is not an 8va start.
+        self.assertTrue(verify_patches(doc, patch()))
+
     def test_end_must_not_be_before_start(self):
         bad = patch(start={"measure": 2, "beat": 1}, end={"measure": 2, "beat": 0})
         self.assertTrue(

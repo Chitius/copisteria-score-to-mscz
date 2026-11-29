@@ -68,6 +68,27 @@ class UpgradeGradualTest(unittest.TestCase):
         run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
+
+    def test_every_musescore_tempo_change_type_is_accepted(self):
+        from scorepipe.agent_facts import GRADUAL_TYPES, validate_agent_facts
+
+        self.assertEqual(
+            GRADUAL_TYPES,
+            {
+                "ritardando", "rallentando", "accelerando", "stringendo", "allargando",
+                "calando", "lentando", "morendo", "precipitando", "smorzando", "sostenuto",
+            },
+        )
+        fact = {
+            "measure": 1, "beat": 3, "text": "smorz.", "gradual": "smorzando",
+            "page": 1, "bbox": [0, 0, 10, 10], "evidence": "printed",
+        }
+        self.assertEqual(validate_agent_facts({"marks": [fact]}), [])
+        doc = MsxcDocument(ElementTree.fromstring(MSCX.replace("rit.", "smorz.")))
+        run_phase(doc, DISPLAY_PASSES, Context(facts={"marks": [fact]}), Phase.DISPLAY)
+        change = doc.root.find(".//GradualTempoChange")
+        self.assertEqual(change.findtext("tempoChangeType"), "smorzando")
+        self.assertEqual(change.findtext("beginText"), "smorz.")
         self.assertEqual(len(list(doc.root.iter("GradualTempoChange"))), 1)
 
 

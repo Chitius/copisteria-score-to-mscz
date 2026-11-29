@@ -10,8 +10,18 @@ from xml.etree import ElementTree
 from ..core.document import Document
 
 # MusicXML 4.0 spec (and MuseScore 4): octave-shift type indicates how written pitches are
-# shifted from sounding pitch -- 8va shifts notated pitches down ("down"), 8vb shifts up ("up").
-OTTAAVA_SUBTYPES = {"8va": "down", "8vb": "up"}
+# shifted from sounding pitch -- 8va/15ma/22ma shift notated pitches down ("down"), 8vb/15mb/22mb
+# shift up ("up").  The size is the interval in the octave-shift's ``size`` attribute; MuseScore
+# maps 8/15/22 onto its Ottava 8va..22mb types.
+OTTAAVA_SUBTYPES = {
+    "8va": "down",
+    "8vb": "up",
+    "15ma": "down",
+    "15mb": "up",
+    "22ma": "down",
+    "22mb": "up",
+}
+OTTAVA_SIZES = {"8va": 8, "8vb": 8, "15ma": 15, "15mb": 15, "22ma": 22, "22mb": 22}
 CLEF_SIGNS = {"G", "F", "C"}
 WEDGE_SUBTYPES = ("crescendo", "diminuendo")
 REPEAT_DIRECTIONS = ("forward", "backward")

@@ -59,7 +59,7 @@
           },
           "gradual": {
             "type": "string",
-            "enum": ["ritardando", "rallentando", "accelerando", "stringendo", "allargando"],
+            "enum": ["ritardando", "rallentando", "accelerando", "stringendo", "allargando", "calando", "lentando", "morendo", "precipitando", "smorzando", "sostenuto"],
             "description": "a gradual tempo word that becomes a GradualTempoChange spanner"
           },
           "length_measures": {"type": "integer", "minimum": 1},
