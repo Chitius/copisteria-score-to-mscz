@@ -41,6 +41,12 @@ from .xml_empty_staves import PAD_EMPTY_STAVES, PadEmptyStaves
 from .xml_facts import ApplyMarksFacts, INJECT_PASSES
 from .xml_forwards import NORMALIZE_FORWARDS, NORMALIZE_TUPLET_RESTS, NormalizeForwardDurations, NormalizeTupletRests
 from .xml_graces import NORMALIZE_GRACES, NormalizeGraceNotes
+from .xml_junk_voices import (
+    DROP_JUNK_VOICES,
+    STRIP_ORPHAN_TUPLET_MODIFIERS,
+    DropJunkVoices,
+    StripOrphanTupletModifiers,
+)
 from .xml_layers import REBUILD_VOICE_LAYERS, RebuildVoiceLayers
 from .xml_measures import FILL_PASS, FillShortMeasures
 from .xml_merge import MERGE_ALIGNED_VOICES, MergeAlignedVoices
@@ -69,8 +75,10 @@ STRUCTURAL_PASSES = (
         MARK_PICKUP,
         PAD_EMPTY_STAVES,
         REBUILD_VOICE_LAYERS,
+        STRIP_ORPHAN_TUPLET_MODIFIERS,
         MERGE_STAFF_VOICES,
         DROP_REDUNDANT_VOICES,
+        DROP_JUNK_VOICES,
         REBASE_MEASURES,
         MERGE_ALIGNED_VOICES,
         NORMALIZE_VOICES_PASS,
@@ -116,6 +124,8 @@ __all__ = [
     "DropRedundantClefs",
     "DropRedundantKeySignatures",
     "DropRedundantVoices",
+    "DropJunkVoices",
+    "StripOrphanTupletModifiers",
     "MarkPickup",
     "RebuildVoiceLayers",
     "PadEmptyStaves",

@@ -169,6 +169,42 @@ def redundant_voices():
     )
 
 
+def orphan_tuplet_modifier():
+    body = (
+        '<forward><duration>6</duration><voice>5</voice><staff>2</staff></forward>'
+        + note("C", octave=3, duration=6, voice="5", staff=2, note_type="eighth")
+        + note("E", octave=3, duration=12, voice="5", staff=2, note_type="quarter")
+        + note("G", octave=3, duration=24, voice="5", staff=2, note_type="half")
+        + "<backup><duration>48</duration></backup>"
+        + note(
+            "F",
+            octave=2,
+            duration=4,
+            voice="6",
+            staff=2,
+            note_type="eighth",
+            extra="<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>",
+        )
+        + note(duration=44, voice="6", staff=2, rest=True)
+    )
+    return build(
+        '<measure number="1"><attributes><divisions>12</divisions>'
+        "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        f"{body}</measure>"
+    )
+
+
+def junk_voices():
+    body = (
+        note("C", octave=3, duration=16, voice="1", staff=2, note_type="whole")
+        + "<backup><duration>16</duration></backup>"
+        + '<note><rest measure="yes"/><duration>16</duration><voice>2</voice><staff>2</staff></note>'
+        + note("C", octave=3, duration=2, voice="2", staff=2, note_type="eighth")
+        + note(duration=14, voice="2", staff=2, rest=True)
+    )
+    return build(measure(1, body) + measure(2, note("D", staff=2)))
+
+
 def overflow():
     return build(
         measure(1, note("C", duration=20))
@@ -196,12 +232,13 @@ def forward_crash():
 
 def tuplet_rest():
     return build(
-        measure(
-            1,
-            '<note><rest/><duration>1680</duration><voice>1</voice><type>16th</type>'
-            "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes>"
-            "<normal-type>16th</normal-type></time-modification></note>",
-        )
+        '<measure number="1"><attributes><divisions>10080</divisions>'
+        "<time><beats>1</beats><beat-type>4</beat-type></time></attributes>"
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>7560</duration><voice>1</voice><type>eighth</type><dot/></note>'
+        '<note><rest/><duration>1680</duration><voice>1</voice><type>16th</type>'
+        "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes>"
+        "<normal-type>16th</normal-type></time-modification></note>"
+        "</measure>"
     )
 
 
@@ -337,8 +374,10 @@ FACTORIES = {
     "mark_pickup": pickup,
     "pad_empty_staves": empty_staff,
     "rebuild_voice_layers": fragmented,
+    "strip_orphan_tuplet_modifiers": orphan_tuplet_modifier,
     "merge_staff_voices": two_voices,
     "drop_redundant_voices": redundant_voices,
+    "drop_junk_voices": junk_voices,
     "rebase_measures": overflow,
     "merge_aligned_voices": aligned,
     "normalize_voice_numbers": odd_voices,
@@ -405,6 +444,12 @@ CONTRACTS = {
     ),
     "drop_redundant_voices": PassContract(
         "drop_redundant_voices", allows_remove_notes=True, allows_voice_changes=True
+    ),
+    "strip_orphan_tuplet_modifiers": PassContract(
+        "strip_orphan_tuplet_modifiers", allows_move_onsets=True, allows_retime=True
+    ),
+    "drop_junk_voices": PassContract(
+        "drop_junk_voices", allows_remove_notes=True, allows_voice_changes=True
     ),
     "rebase_measures": PassContract(
         "rebase_measures",
