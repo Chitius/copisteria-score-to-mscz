@@ -33,6 +33,7 @@
    - 初始拍号交给 MuseScore 自己隐藏：`<time print-object="no">` 会被导成 `<TimeSig><visible>0</visible>`（实测 4.6.5）。**不要**为了"看起来没有拍号"删除 `<TimeSig>`——已移除的 `DropFirstTimeSignature` 就是这么毁掉原谱印刷的 4/4 的。
    - 速度记号文本统一走 `scorepipe.passes.tempo_text`：`q/e/h/w`（可带附点）在写入前展开成 `♩/♪/𝅗𝅥/𝅝`。`<words>` 会被 MuseScore 原样印刷，字母 `q` 会真的印在交付件上。
    - 意大利语速度词表（`TEMPO_WORDS`，含 MuseScore 面板约定 BPM）放在 `scorepipe/core/tempo_words.py`：注入 pass 和只读 verifier 共用，verifier 不得 import pass。速度词 mark 必须带 `tempo_word`，仅 `<words>` 在 MuseScore 里是 StaffText（Sekai v9 的 Vivace 事故）；显示层 `UpgradeTempoTexts` 对 `tempo_word` 只印词、**不**附加节拍器字形。
+   - `cresc. ----` 文字线（实测 4.6）：MusicXML 用 `<words>` + `<dashes type="start">`/`<dashes type="stop">`，MuseScore 会合成一条 `TextLine`；`<extend>` 导入时被**丢弃**，不要用。MuseScore 导出的 `.mscx` 不写 `<lineStyle>`，交付件重开会变成实线，所以显示层有 `apply_dashes_style` 补写 `<lineStyle>dashed</lineStyle>`。词表在 `scorepipe/core/line_words.py`；"只有 cresc. 没有线"是合法排版（lieder ground truth 就有），所以 `line-word-without-span` 系列是 **advisory**（进 report `analysis`，不进 verifier 列表），不要把它们加进 `VERIFIERS`/`MSCX_VERIFIERS`。
 
 ---
 
