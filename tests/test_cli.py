@@ -180,6 +180,120 @@ class CliTest(unittest.TestCase):
         self.assertEqual(main([str(source), "-o", str(default_out)]), 1)
         self.assertEqual(main([str(source), "-o", str(padded_out), "--pad-last-measure"]), 0)
 
+    def test_direction_patch_refreshes_verifiers(self):
+        work = self._work()
+        source = work / "conflict.musicxml"
+        source.write_text(
+            """
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <direction placement="above">
+        <direction-type><octave-shift type="down" size="8" number="1"/></direction-type>
+        <staff>2</staff>
+      </direction>
+      <direction placement="below">
+        <direction-type><pedal type="start" line="yes"/></direction-type>
+        <staff>2</staff>
+      </direction>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>1</voice><staff>2</staff></note>
+      <direction placement="above">
+        <direction-type><octave-shift type="stop" size="8" number="1"/></direction-type>
+        <staff>2</staff>
+      </direction>
+      <direction placement="below">
+        <direction-type><pedal type="stop" line="yes"/></direction-type>
+        <staff>2</staff>
+      </direction>
+    </measure>
+  </part>
+</score-partwise>
+""".strip(),
+            encoding="utf-8",
+        )
+        initial_report = work / "initial-report.json"
+        self.assertEqual(main([str(source), "--check", "--report", str(initial_report)]), 1)
+        self.assertTrue(
+            any(
+                v["code"] == "direction-conflict"
+                for v in json.loads(initial_report.read_text(encoding="utf-8"))["verifier"]
+            )
+        )
+
+        remove_patch = work / "remove-pedal.json"
+        remove_patch.write_text(
+            json.dumps(
+                {
+                    "patches": [
+                        {
+                            "op": "pedal",
+                            "mode": "remove",
+                            "status": "accepted",
+                            "staff": 2,
+                            "start": {"measure": 1, "beat": 0},
+                            "end": {"measure": 1, "beat": 4},
+                            "page": 1,
+                            "evidence": "misread 8vb as pedal",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        out_xml = work / "clean.musicxml"
+        out_report = work / "clean-report.json"
+        code = main(
+            [
+                str(source),
+                "--patches",
+                str(remove_patch),
+                "-o",
+                str(out_xml),
+                "--report",
+                str(out_report),
+            ]
+        )
+        self.assertEqual(code, 0)
+        report_payload = json.loads(out_report.read_text(encoding="utf-8"))
+        self.assertEqual(report_payload["verifier"], [])
+
+        add_patch = work / "add-pedal.json"
+        add_patch.write_text(
+            json.dumps(
+                {
+                    "patches": [
+                        {
+                            "op": "pedal",
+                            "mode": "add",
+                            "status": "accepted",
+                            "staff": 2,
+                            "start": {"measure": 1, "beat": 0},
+                            "end": {"measure": 1, "beat": 4},
+                            "page": 1,
+                            "evidence": "add conflicting pedal at same beat",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        bad_report = work / "bad-report.json"
+        bad_code = main(
+            [
+                str(out_xml),
+                "--patches",
+                str(add_patch),
+                "--check",
+                "--report",
+                str(bad_report),
+            ]
+        )
+        self.assertEqual(bad_code, 1)
+        bad_payload = json.loads(bad_report.read_text(encoding="utf-8"))
+        self.assertTrue(any(v["code"] == "direction-conflict" for v in bad_payload["verifier"]))
+
 
 if __name__ == "__main__":
     unittest.main()

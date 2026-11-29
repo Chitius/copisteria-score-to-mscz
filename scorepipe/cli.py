@@ -198,12 +198,14 @@ def main(argv: list[str] | None = None) -> int:
         verifiers=VERIFIERS,
         max_rounds=args.max_rounds,
     )
-    _print_report(report, args.trace)
-    if not args.mscz_out or args.check:
-        _write_report(report, args.report)
     if direction_payload and direction_payload["patches"]:
         changed = apply_patches(doc, direction_payload)
         print(f"patches: {changed} direction change(s)")
+        if changed:
+            report.verifier = [
+                violation for verifier in VERIFIERS for violation in verifier(doc, ctx)
+            ]
+    _print_report(report, args.trace)
     patch_failed = False
     if args.patches:
         patch_problems = verify_patches(doc, patches_payload)
@@ -223,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
             report.analysis.append(
                 {"phase": "corrections", "pass": "verify_corrections", "notes": correction_problems}
             )
+    if not args.mscz_out or args.check:
+        _write_report(report, args.report)
     if args.output and not args.check:
         doc.save(args.output)
     if args.compare_golden:
