@@ -24,12 +24,13 @@ def _position_credit(credit) -> None:
     if words is None or words.get("default-y"):
         return
     kind = (credit.findtext("credit-type") or "title").strip()
+    existing_justify = (words.get("justify") or "").strip().lower()
     if kind == "title":
         x, y, justify, size = A4_WIDTH // 2, A4_HEIGHT - 170, "center", "28"
     elif kind == "subtitle":
         x, y, justify, size = A4_WIDTH // 2, A4_HEIGHT - 260, "center", "16"
-    elif kind == "lyricist":
-        x, y, justify, size = A4_WIDTH - 150, A4_HEIGHT - 250, "right", "12"
+    elif existing_justify == "left" or kind == "lyricist":
+        x, y, justify, size = 150, A4_HEIGHT - 250, "left", "12"
     elif kind == "arranger":
         x, y, justify, size = A4_WIDTH - 150, A4_HEIGHT - 330, "right", "12"
     else:
@@ -42,27 +43,31 @@ def _position_credit(credit) -> None:
 
 
 def _join_role_credits(root, credits: list) -> None:
-    """Merge composer/arranger/transcriber credits into the first one, newline-separated."""
-    roles = [
-        credit
-        for credit in credits
-        if (credit.findtext("credit-type") or "").strip() in ("composer", "arranger", "transcriber")
-        and credit.find("credit-words") is not None
-    ]
-    if len(roles) < 2:
-        return
-    first = roles[0]
-    words = first.find("credit-words")
-    lines = []
-    for credit in roles:
-        text = (credit.find("credit-words").text or "").strip()
-        if text:
-            lines.append(text)
-    if not lines:
-        return
-    words.text = "\n".join(lines)
-    for credit in roles[1:]:
-        root.remove(credit)
+    """Merge same-side composer/arranger/transcriber credits, newline-separated."""
+    by_side: dict[str, list] = {}
+    for credit in credits:
+        if (credit.findtext("credit-type") or "").strip() not in ("composer", "arranger", "transcriber"):
+            continue
+        words = credit.find("credit-words")
+        if words is None:
+            continue
+        side = (words.get("justify") or "right").strip().lower()
+        by_side.setdefault(side, []).append(credit)
+    for roles in by_side.values():
+        if len(roles) < 2:
+            continue
+        first = roles[0]
+        words = first.find("credit-words")
+        lines = []
+        for credit in roles:
+            text = (credit.find("credit-words").text or "").strip()
+            if text:
+                lines.append(text)
+        if not lines:
+            continue
+        words.text = "\n".join(lines)
+        for credit in roles[1:]:
+            root.remove(credit)
 
 
 def copy_header(source: Path, page: Path, target: Path) -> list[tuple[str, str]]:

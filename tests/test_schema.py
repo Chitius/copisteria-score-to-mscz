@@ -14,7 +14,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     Draft202012Validator = None
 
-from scorepipe.agent_facts import CREDIT_TYPES, GRADUAL_TYPES, validate_agent_facts
+from scorepipe.agent_facts import CREDIT_JUSTIFY, CREDIT_TYPES, GRADUAL_TYPES, validate_agent_facts
 from scorepipe.instruments import INSTRUMENT_KEYS
 from scorepipe.notation_patches import (
     ARPEGGIO_DIRECTIONS,
@@ -56,6 +56,9 @@ class JsonSchemaContractTest(unittest.TestCase):
         props = schema["properties"]
         self.assertEqual(
             set(props["credits"]["items"]["properties"]["type"]["enum"]), CREDIT_TYPES
+        )
+        self.assertEqual(
+            set(props["credits"]["items"]["properties"]["justify"]["enum"]), CREDIT_JUSTIFY
         )
         self.assertEqual(
             set(props["marks"]["items"]["properties"]["gradual"]["enum"]), GRADUAL_TYPES

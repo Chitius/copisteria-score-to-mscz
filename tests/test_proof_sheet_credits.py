@@ -47,6 +47,36 @@ class CreditHeaderTest(unittest.TestCase):
             types = [credit.findtext("credit-type") for credit in root.findall("credit")]
             self.assertEqual(types, ["title", "subtitle", "composer"])
 
+    def test_left_justified_arranger_and_right_composer_stay_separate(self):
+        source_xml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <credit page="1"><credit-type>title</credit-type><credit-words>Title</credit-words></credit>
+          <credit page="1"><credit-type>arranger</credit-type><credit-words justify="left">Arranged by: snekmuffin</credit-words></credit>
+          <credit page="1"><credit-type>composer</credit-type><credit-words justify="right">Composed by: ZUN</credit-words></credit>
+          <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+          <part id="P1"><measure number="1"/></part>
+        </score-partwise>
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = work / "score.musicxml"
+            page = work / "page1.musicxml"
+            target = work / "with-title.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            page.write_text(PAGE, encoding="utf-8")
+            added = copy_header(source, page, target)
+            self.assertEqual(
+                added,
+                [
+                    ("title", "Title"),
+                    ("arranger", "Arranged by: snekmuffin"),
+                    ("composer", "Composed by: ZUN"),
+                ],
+            )
+            root = ElementTree.parse(target).getroot()
+            justifies = [credit.find("credit-words").get("justify") for credit in root.findall("credit")]
+            self.assertEqual(justifies, ["center", "left", "right"])
+
 
 if __name__ == "__main__":
     unittest.main()

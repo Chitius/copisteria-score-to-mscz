@@ -105,6 +105,7 @@ def _instructions(payload: dict) -> str:
 要求：
 
 - 每个 credit/mark/correction 必须有 `page`、`evidence`，以及 PDF 坐标 `bbox` 或裁图 `crop`；
+- `credits[].text` 保留原谱印刷字样（如 `"Composed by: ZUN"`、`"Arranged by: snekmuffin"`），可用可选字段 `"justify": "left" | "center" | "right"` 标注对齐侧；
 - `confidence` 是 0–1 的小数；
 - `measure` 从 1 开始，`beat` 从 0 开始；
 - `rit.`/`rall.`/`accel.`/`string.`/`allarg.` 这类渐慢/渐快术语，除 `text` 外必须加

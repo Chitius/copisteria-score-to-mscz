@@ -109,22 +109,33 @@ class AgentFactsTest(unittest.TestCase):
         self.assertEqual(len(merged["marks"]), 1)
         self.assertEqual(merged["producer"]["pages"], [1])
 
-    def test_agent_labels_are_stripped_from_credit_values(self):
+    def test_printed_credit_labels_are_preserved(self):
         data = payload(
             credits=[
-                {"type": "composer", "text": "Original Artist:TRUE", "page": 1,
+                {"type": "composer", "text": "Original Artist:TRUE", "justify": "right", "page": 1,
                  "bbox": [1, 2, 3, 4], "evidence": "credit"},
-                {"type": "arranger", "text": "Arranged by Someone", "page": 1,
+                {"type": "arranger", "text": "Arranged by Someone", "justify": "left", "page": 1,
                  "bbox": [1, 2, 3, 4], "evidence": "credit"},
                 {"type": "transcriber", "text": "Transcribed by Skzynic", "page": 1,
                  "bbox": [1, 2, 3, 4], "evidence": "credit"},
             ]
         )
         normalized = normalize_agent_facts(data)
+        self.assertEqual(validate_agent_facts(normalized), [])
         self.assertEqual(
             [credit["text"] for credit in normalized["credits"]],
-            ["TRUE", "Someone", "Skzynic"],
+            ["Original Artist:TRUE", "Arranged by Someone", "Transcribed by Skzynic"],
         )
+
+    def test_invalid_credit_justify_is_rejected(self):
+        data = payload(
+            credits=[
+                {"type": "arranger", "text": "Arranged by Someone", "justify": "top",
+                 "page": 1, "bbox": [1, 2, 3, 4], "evidence": "credit"},
+            ]
+        )
+        problems = validate_agent_facts(data)
+        self.assertTrue(any("justify" in problem for problem in problems))
 
     def test_legacy_unresolved_note_becomes_reason(self):
         data = payload(unresolved=[{"page": 1, "note": "too small"}])
@@ -139,7 +150,7 @@ class AgentFactsTest(unittest.TestCase):
                         credits=[
                             {
                                 "type": "composer",
-                                "text": "Original Artist:TRUE",
+                                "text": "  Original Artist:TRUE  ",
                                 "page": 1,
                                 "bbox": [1, 2, 3, 4],
                                 "evidence": "credit",
@@ -150,7 +161,7 @@ class AgentFactsTest(unittest.TestCase):
                 encoding="utf-8",
             )
             loaded = load_facts(path)
-        self.assertEqual(loaded["credits"][0]["text"], "TRUE")
+        self.assertEqual(loaded["credits"][0]["text"], "Original Artist:TRUE")
 
 
 if __name__ == "__main__":

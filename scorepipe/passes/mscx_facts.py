@@ -153,7 +153,7 @@ class ApplyCreditsDisplay:
         "composer": "composer",
         "arranger": "composer",
         "transcriber": "composer",
-        "lyricist": "lyricist",
+        "lyricist": "poet",
     }
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
@@ -170,25 +170,33 @@ class ApplyCreditsDisplay:
             text = (credit.get("text") or "").strip()
             if not text:
                 continue
-            style_name = self.STYLES.get((credit.get("type") or "title").strip(), "title")
+            credit_type = (credit.get("type") or "title").strip()
+            justify = (credit.get("justify") or "").strip().lower()
+            style_name = self.STYLES.get(credit_type, "title")
+            if justify == "left" and credit_type in ("composer", "arranger", "transcriber", "lyricist"):
+                style_name = "poet"
+            elif justify == "right" and credit_type == "lyricist":
+                style_name = "composer"
             existing = [
                 node
                 for node in doc.root.iter("Text")
                 if (node.findtext("text") or "").strip() == text
             ]
-            if style_name == "composer":
-                composer_texts = [
-                    node for node in doc.root.iter("Text") if node.findtext("style") == "composer"
+            if style_name in ("composer", "poet"):
+                same_side_texts = [
+                    node
+                    for node in doc.root.iter("Text")
+                    if node.findtext("style") == style_name and node not in existing
                 ]
-                if composer_texts:
-                    composer_target = composer_texts[0]
-                    target_text = composer_target.find("text")
+                if same_side_texts:
+                    side_target = same_side_texts[0]
+                    target_text = side_target.find("text")
                     if target_text is not None and text not in "".join(target_text.itertext()):
                         target_text.text = (target_text.text or "") + "\n" + text
                         added += 1
                     # Drop the separate imported credit Text that duplicated this line.
                     for node in existing:
-                        if node is composer_target:
+                        if node is side_target:
                             continue
                         parent = _parent_of(doc.root, node)
                         if parent is not None:

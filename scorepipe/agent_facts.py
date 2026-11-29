@@ -9,43 +9,23 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from pathlib import Path
 
 from .instruments import INSTRUMENT_KEYS
 
 CREDIT_TYPES = {"title", "subtitle", "composer", "arranger", "transcriber", "lyricist"}
+CREDIT_JUSTIFY = {"left", "center", "right"}
 MARK_KEYS = ("text", "rehearsal", "tempo", "metronome")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
 GRADUAL_TYPES = {"ritardando", "rallentando", "accelerando", "stringendo", "allargando"}
-_CREDIT_PREFIXES = {
-    "composer": (r"original\s+artist\s*:\s*", r"composer\s*:\s*", r"music\s+by\s*:?\s*"),
-    "arranger": (r"arranged\s+by\s*:?\s*", r"arranger\s*:\s*"),
-    "transcriber": (r"transcribed\s+by\s*:?\s*", r"transcriber\s*:\s*"),
-}
-
-
-def normalize_credit_text(credit_type: str, text: str) -> str:
-    """Drop the printed role label from an agent's credit value.
-
-    The page says ``Original Artist:TRUE``; the score credit should be ``TRUE``.  Keep the
-    original label in ``evidence``, not in the score.
-    """
-    value = (text or "").strip()
-    for pattern in _CREDIT_PREFIXES.get(credit_type, ()):
-        value = re.sub(pattern, "", value, flags=re.IGNORECASE).strip()
-    return value
 
 
 def normalize_agent_facts(payload: dict) -> dict:
-    """Normalize labels and legacy unresolved fields without inventing facts."""
+    """Normalize whitespace and legacy unresolved fields while preserving printed credit text."""
     normalized = copy.deepcopy(payload)
     for credit in normalized.get("credits") or []:
         if isinstance(credit, dict) and isinstance(credit.get("text"), str):
-            original = credit["text"]
-            credit["text"] = normalize_credit_text(credit.get("type") or "", credit["text"])
-            if credit["text"] != original and credit.get("evidence"):
-                credit["evidence"] = f"{credit['evidence']} (printed: {original})"
+            credit["text"] = credit["text"].strip()
     for item in normalized.get("unresolved") or []:
         if isinstance(item, dict) and not item.get("reason") and item.get("note"):
             item["reason"] = item["note"]
@@ -80,11 +60,18 @@ def validate_agent_facts(
 
     for index, credit in enumerate(payload.get("credits") or []):
         _common_evidence(credit, f"credits[{index}]", problems, page_count)
+        if not isinstance(credit, dict):
+            continue
         credit_type = credit.get("type")
         if credit_type is not None and credit_type not in CREDIT_TYPES:
             problems.append(f"credits[{index}]: unknown type {credit_type!r}")
         if not isinstance(credit.get("text"), str) or not credit["text"].strip():
             problems.append(f"credits[{index}]: text must be a non-empty string")
+        justify = credit.get("justify")
+        if justify is not None and justify not in CREDIT_JUSTIFY:
+            problems.append(
+                f"credits[{index}]: justify must be one of {sorted(CREDIT_JUSTIFY)}, got {justify!r}"
+            )
 
     for index, mark in enumerate(payload.get("marks") or []):
         prefix = f"marks[{index}]"

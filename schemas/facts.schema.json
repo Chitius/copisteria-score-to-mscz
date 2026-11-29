@@ -26,6 +26,7 @@
         "properties": {
           "type": {"type": "string", "enum": ["title", "subtitle", "composer", "arranger", "transcriber", "lyricist"]},
           "text": {"type": "string", "minLength": 1},
+          "justify": {"type": "string", "enum": ["left", "center", "right"]},
           "page": {"type": "integer", "minimum": 1},
           "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
           "bbox_space": {"type": "string", "enum": ["pdf-points", "image-px"]},

@@ -10,8 +10,8 @@ edits to the score; an inject pass applies them mechanically.
   "credits": [
     {"type": "title", "text": "Sincerely"},
     {"type": "subtitle", "text": "Violet Evergarden OP"},
-    {"type": "composer", "text": "TRUE"},
-    {"type": "arranger", "text": "Arranger"}
+    {"type": "composer", "text": "Original Artist: TRUE", "justify": "right"},
+    {"type": "arranger", "text": "Arranged by: Arranger", "justify": "left"}
   ],
   "marks": [
     {

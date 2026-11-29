@@ -28,25 +28,34 @@ class ApplyCreditsFacts:
         for credit in credits:
             text = (credit.get("text") or "").strip()
             credit_type = (credit.get("type") or "title").strip()
+            justify = (credit.get("justify") or "").strip()
             if not text:
                 continue
-            if _already_present(doc, credit_type, text):
+            existing = _find_existing(doc, credit_type, text)
+            if existing is not None:
+                words = existing.find("credit-words")
+                if justify and words is not None and words.get("justify") != justify:
+                    words.set("justify", justify)
+                    added += 1
                 continue
             element = ElementTree.Element("credit", {"page": str(credit.get("page") or 1)})
             ElementTree.SubElement(element, "credit-type").text = credit_type
-            ElementTree.SubElement(element, "credit-words").text = text
+            words = ElementTree.SubElement(element, "credit-words")
+            if justify:
+                words.set("justify", justify)
+            words.text = text
             _insert(doc, element)
             added += 1
         return PassResult(changed=added)
 
 
-def _already_present(doc: Document, credit_type: str, text: str) -> bool:
+def _find_existing(doc: Document, credit_type: str, text: str):
     for credit in doc.root.findall("credit"):
         if (credit.findtext("credit-type") or "") != credit_type:
             continue
         if (credit.findtext("credit-words") or "").strip() == text:
-            return True
-    return False
+            return credit
+    return None
 
 
 def _insert(doc: Document, element) -> None:

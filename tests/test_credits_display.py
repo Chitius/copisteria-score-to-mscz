@@ -80,6 +80,23 @@ class CreditsDisplayTest(unittest.TestCase):
         self.assertEqual(tags.index("VBox"), 0, tags)
         self.assertLess(tags.index("VBox"), tags.index("Measure"), tags)
 
+    def test_left_justified_arranger_uses_poet_slot_and_stays_separate(self):
+        facts = {
+            "credits": [
+                {"type": "title", "text": "The World is Made from Cuteness"},
+                {"type": "arranger", "text": "Arranged by: snekmuffin", "justify": "left"},
+                {"type": "composer", "text": "Composed by: ZUN", "justify": "right"},
+            ]
+        }
+        doc = MsxcDocument(ElementTree.fromstring(MSCX))
+        run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        styles = [box.findtext("Text/style") for box in doc.root.findall("Score/Staff/VBox")]
+        self.assertEqual(styles, ["title", "poet", "composer"])
+        self.assertEqual(doc.root.findtext(".//Text[style='poet']/text"), "Arranged by: snekmuffin")
+        self.assertEqual(doc.root.findtext(".//Text[style='composer']/text"), "Composed by: ZUN")
+        again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        self.assertEqual(again.changes, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
