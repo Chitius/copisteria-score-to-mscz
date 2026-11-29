@@ -30,6 +30,11 @@ def reconcile_scan_rows(
     * an **internal** barline is missing: there is no evidence for the boundary, so the widest cell
       is split and both halves are returned as inferred; the sheet does not tint them.
 
+    The widest-cell split is only taken when the reading pins it to one system, or when exactly one
+    system on the page has a cell wide enough to hide a barline.  When two or more systems could
+    hold the missing bar, nothing is split: picking the wrong one would shift every later cell by
+    one measure, so every cell from the first suspect system on is returned as inferred.
+
     Everything after the repair keeps its measured boundaries, so one missed barline no longer
     throws away the whole page.
     """
@@ -68,11 +73,22 @@ def reconcile_scan_rows(
         index = max(candidates, key=lambda item: targets[item] - len(result[item]))
         targets[index] -= 1
         total -= 1
+    ambiguous_from: int | None = None
     while total < expected:
-        index = _widest_splittable_row(result)
-        if index is None:
+        candidates = _splittable_rows(result)
+        if not candidates:
             break
-        targets[index] += 1
+        if len(candidates) > 1:
+            ambiguous_from = min(index for _, index in candidates)
+            suspects = ", ".join(
+                f"system {index + 1}" for _, index in sorted(candidates, key=lambda item: item[1])
+            )
+            notes.append(
+                f"{expected - total} missing measure(s) could belong to any of {suspects}; "
+                f"nothing was split and every cell from system {ambiguous_from + 1} on is left untinted"
+            )
+            break
+        targets[candidates[0][1]] += 1
         total += 1
 
     for index, row in enumerate(result):
@@ -89,6 +105,10 @@ def reconcile_scan_rows(
                 break
             inferred_by_row[index].update({position - 1, position})
             notes.append(f"system {index + 1}: split a wide cell at x={round(row[position][0])}")
+
+    if ambiguous_from is not None:
+        for index in range(ambiguous_from, len(result)):
+            inferred_by_row[index].update(range(len(result[index])))
 
     offsets: list[int] = []
     running = 0
@@ -123,17 +143,23 @@ def _append_tail(
     return True
 
 
-def _widest_splittable_row(rows: Sequence[list[tuple[int, int, int, int]]]) -> int | None:
-    best: tuple[float, int] | None = None
+def _splittable_rows(rows: Sequence[list[tuple[int, int, int, int]]]) -> list[tuple[float, int]]:
+    """Every system that could hide a missed barline, as ``(widest cell width, index)``.
+
+    A system qualifies when its widest cell is more than 1.5x the system's median width -- the
+    same test :func:`_split_widest` applies before it will cut.  One result means the missing bar
+    has a single home; several mean the page cannot say which one it is.
+    """
+    found: list[tuple[float, int]] = []
     for index, row in enumerate(rows):
         if len(row) < 2:
             continue
         widths = sorted(cell[2] - cell[0] for cell in row)
         median = widths[len(widths) // 2] or 1
         widest = max(cell[2] - cell[0] for cell in row)
-        if widest > median * 1.5 and (best is None or widest > best[0]):
-            best = (float(widest), index)
-    return best[1] if best else None
+        if widest > median * 1.5:
+            found.append((float(widest), index))
+    return found
 
 
 def _split_widest(row: list[tuple[int, int, int, int]]) -> int | None:

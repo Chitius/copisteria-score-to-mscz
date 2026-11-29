@@ -85,6 +85,44 @@ class ScanReconcileTest(unittest.TestCase):
         self.assertEqual([len(row) for row in repaired], [5])
         self.assertEqual(inferred, [2, 3])
 
+    def test_a_unique_suspect_system_is_split_even_when_it_is_not_the_first(self):
+        # System 1 is uniform; only system 2 has a cell wide enough to hide a barline.
+        rows = [
+            [(0, 0, 100, 100), (100, 0, 200, 100), (200, 0, 300, 100)],
+            [(0, 120, 100, 220), (100, 120, 400, 220), (400, 120, 500, 220)],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            reading = _reading(Path(tmp), [])
+            repaired, inferred, notes = reconcile_scan_rows(
+                rows, [(0, 100), (120, 220)], 7, reading, origin=(0, 0)
+            )
+        self.assertEqual([len(row) for row in repaired], [3, 4])
+        self.assertEqual(repaired[1][1][:3], (100, 120, 200))
+        self.assertEqual(repaired[1][2][:3], (200, 120, 400))
+        # Only the two halves of the split cell are inferred; system 1 stays trustworthy.
+        self.assertEqual(inferred, [4, 5])
+        self.assertTrue(any("split a wide cell" in note for note in notes))
+
+    def test_ambiguous_missing_barline_is_not_guessed(self):
+        # Systems 2 and 3 could each hide the missing bar and the reading names neither.
+        rows = [
+            [(0, 0, 100, 100), (100, 0, 200, 100), (200, 0, 300, 100)],
+            [(0, 120, 100, 220), (100, 120, 400, 220), (400, 120, 500, 220)],
+            [(0, 240, 100, 340), (100, 240, 400, 340), (400, 240, 500, 340)],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            reading = _reading(Path(tmp), [])
+            repaired, inferred, notes = reconcile_scan_rows(
+                rows, [(0, 100), (120, 220), (240, 340)], 10, reading, origin=(0, 0)
+            )
+        # Nothing is split, so the count stays short and the page reports a mismatch.
+        self.assertEqual([len(row) for row in repaired], [3, 3, 3])
+        self.assertTrue(all(len(row) == len(original) for row, original in zip(repaired, rows)))
+        # System 1 is still trustworthy; everything from the first suspect system on is not.
+        self.assertEqual(inferred, [3, 4, 5, 6, 7, 8])
+        self.assertTrue(any("any of system 2, system 3" in note for note in notes), notes)
+        self.assertFalse(any("split a wide cell" in note for note in notes))
+
     def test_no_change_when_the_count_already_matches(self):
         rows = [[(0, 0, 300, 100), (300, 0, 600, 100)]]
         with tempfile.TemporaryDirectory() as tmp:

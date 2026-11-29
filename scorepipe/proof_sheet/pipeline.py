@@ -106,7 +106,8 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
     if inferred:
         warnings.extend(split_notes)
         warnings.append(
-            f"{len(inferred)} scan cell(s) got an inferred boundary; they are left untinted"
+            f"{len(inferred)} scan cell(s) have an inferred or ambiguous boundary; "
+            f"they are left untinted"
         )
         report["scan_cells_inferred"] = inferred
     scan_cells = [cell for row in rows for cell in row]
