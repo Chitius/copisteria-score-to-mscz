@@ -343,6 +343,27 @@ class JsonSchemaContractTest(unittest.TestCase):
                     "crop": "crops/clef.png",
                     "evidence": "treble clef at m5",
                 },
+                {
+                    "op": "tuplet",
+                    "measure": 61,
+                    "staff": 1,
+                    "voice": "1",
+                    "start": {"measure": 61, "beat": 1.0, "pitch": "D5"},
+                    "end": {"measure": 61, "beat": 1.8333333333333333, "pitch": "D5"},
+                    "actual_notes": 3,
+                    "normal_notes": 2,
+                    "note_count": 3,
+                    "span_beats": 1,
+                    "notes": [
+                        {"pitch": "D5", "note_type": "eighth", "dots": 0, "duration": 4},
+                        {"pitch": "C#5", "note_type": "eighth", "dots": 1, "duration": 6},
+                        {"pitch": "D5", "note_type": "16th", "dots": 0, "duration": 2},
+                    ],
+                    "status": "accepted",
+                    "page": 3,
+                    "bbox": [1539, 2840, 2283, 3177],
+                    "evidence": "mixed-duration triplet",
+                },
             ]
         }
         errors = list(validator.iter_errors(payload))

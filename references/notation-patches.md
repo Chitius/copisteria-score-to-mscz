@@ -34,6 +34,12 @@ Ottava spanner.
 `end` must be at or after `start` (same-beat `start == end` is supported for single-chord `8va`/`8vb`
 marks). `page` and `bbox`/`crop` are required evidence fields.
 
+MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches shifted down so they
+sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated
+pitches shifted up so they sound an octave lower, `placement="below"`). Verified against MuseScore
+4.6 round-trip export/import: `type="down"` imports as `.mscx` `<subtype>8va</subtype>`, and
+`type="up"` imports as `<subtype>8vb</subtype>`.
+
 ## Modes
 
 `mode` is optional; the default is `add`.
@@ -79,8 +85,8 @@ redundant-clef pass can also drop a duplicate that follows. `status` must be `ac
 ## Tuplet rhythm corrections
 
 `tuplet` retimes an existing, complete run of pitched notes in one measure/staff/voice. It is for OMR
-runs whose notes exist but whose ratios or internal forward gaps are wrong. It never creates pitches,
-turns rests into notes, merges voices, crosses a barline, or nests tuplets.
+runs whose notes exist but whose ratios, written note types/dots, or internal forward gaps are wrong.
+It never creates pitches, turns rests into notes, merges voices, crosses a barline, or nests tuplets.
 
 ```json
 {
@@ -103,9 +109,24 @@ turns rests into notes, merges voices, crosses a barline, or nests tuplets.
 }
 ```
 
+For mixed-duration or mis-dotted tuplets (e.g. `eighth + dotted eighth + 16th` in a `3:2` triplet, or
+when OMR dropped a dot from one chord member), provide the optional per-onset `notes` array (length
+`note_count`), where each entry specifies `note_type`, optional `dots` (default `0`), optional
+`pitch` (anchor verification only — pitches are never rewritten), and optional `duration` (checked
+against `divisions * nominal * normal / actual`):
+
+```json
+"notes": [
+  {"pitch": "D5", "note_type": "eighth", "dots": 0},
+  {"pitch": "C#5", "note_type": "eighth", "dots": 1},
+  {"pitch": "D5", "note_type": "16th", "dots": 0}
+]
+```
+
 `actual_notes/normal_notes` define only the ratio. `note_count` independently counts base-note onsets;
-a chord counts once. `span_beats` is the source-backed sounding extent in quarter beats. These values
-must agree with the note types and dots, but the compiler must never infer a ratio from a bad bar length.
+a chord counts once. `span_beats` is the source-backed sounding extent in quarter beats. When `notes`
+is omitted, all chord members must already agree on written duration; when `notes` is given, all
+chord members at each position are normalized to that position's `note_type`, `dots`, and `<duration>`.
 `end` is the last included note's onset, not the exclusive end of the bracket.
 
 The patch must be explicitly `accepted` after reviewing the source evidence. Proposed or incomplete

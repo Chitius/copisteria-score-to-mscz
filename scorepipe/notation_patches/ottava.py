@@ -183,9 +183,9 @@ def list_octave_shifts(doc: Document, part_id: str | None = None) -> list[dict]:
 def _octave_direction(
     staff: str, kind: str, direction: str, number: str
 ) -> ElementTree.Element:
-    # 8vb is printed under the staff it lowers; keeping it "above" drew the bracket between the
-    # staves (measured on the First Step delivery).
-    placement = "below" if direction == "down" else "above"
+    # In MusicXML 4.0 (and MuseScore 4), 8vb uses type="up" and prints below the staff;
+    # 8va uses type="down" and prints above the staff.
+    placement = "below" if direction == "up" else "above"
     direction_element = ElementTree.Element("direction", {"placement": placement})
     direction_type = ElementTree.SubElement(direction_element, "direction-type")
     attributes = {"type": direction if kind == "start" else "stop", "number": number}

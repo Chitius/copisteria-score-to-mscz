@@ -63,6 +63,26 @@ def _validate_tuplet(
         problems.append(f"{prefix}: bbox or crop evidence is required")
     if not isinstance(patch.get("evidence"), str) or not patch["evidence"]:
         problems.append(f"{prefix}: evidence is required")
+    notes_spec = patch.get("notes")
+    if notes_spec is not None:
+        if not isinstance(notes_spec, list) or not notes_spec:
+            problems.append(f"{prefix}: notes must be a non-empty array")
+        else:
+            if _positive_integer(patch.get("note_count")) and len(notes_spec) != patch["note_count"]:
+                problems.append(f"{prefix}: notes length must match note_count")
+            for idx, item in enumerate(notes_spec):
+                if not isinstance(item, dict):
+                    problems.append(f"{prefix}: notes[{idx}] must be an object")
+                    continue
+                if item.get("note_type") not in NOTE_TYPE_BEATS:
+                    problems.append(f"{prefix}: notes[{idx}].note_type is invalid")
+                dots = item.get("dots", 0)
+                if isinstance(dots, bool) or not isinstance(dots, int) or not 0 <= dots <= 4:
+                    problems.append(f"{prefix}: notes[{idx}].dots must be an integer 0..4")
+                if "pitch" in item and (not isinstance(item.get("pitch"), str) or not item["pitch"]):
+                    problems.append(f"{prefix}: notes[{idx}].pitch must be a non-empty string")
+                if "duration" in item and not _positive_integer(item.get("duration")):
+                    problems.append(f"{prefix}: notes[{idx}].duration must be a positive integer")
     _part_id, part, part_problems = _resolve_patch_part(patch, doc, prefix)
     problems.extend(part_problems)
     if doc is None:
@@ -125,6 +145,7 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
     if len(selected_groups) != patch["note_count"]:
         problems.append(f"{prefix}: note_count does not match the number of onsets")
 
+    notes_spec = patch.get("notes")
     children = list(measure)
     start_index = children.index(selected_groups[0][0].element)
     end_index = children.index(selected_groups[-1][-1].element)
@@ -139,43 +160,78 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
             problems.append(f"{prefix}: segment must contain only pitched notes")
         if note.find("duration") is None:
             problems.append(f"{prefix}: every note must have a duration")
-        if note.find("type") is None:
+        if notes_spec is None and note.find("type") is None:
             problems.append(f"{prefix}: every note must have a type")
 
     _check_existing_tuplets(voice_events, selected_groups, prefix, problems)
     divisions = Fraction(str(active_divisions))
     actual = patch["actual_notes"]
     normal = patch["normal_notes"]
-    durations = []
+    specs: list[dict] = []
     total = Fraction(0)
-    for group in selected_groups:
-        group_durations = []
-        for event in group:
-            note = event.element
-            note_type = note.findtext("type")
-            if note_type not in NOTE_TYPE_BEATS:
-                if note_type is not None:
-                    problems.append(f"{prefix}: unsupported note type {note_type!r}")
+    if notes_spec is not None:
+        if len(notes_spec) != len(selected_groups):
+            problems.append(f"{prefix}: notes length does not match selected note groups")
+        else:
+            for idx, (group, item) in enumerate(zip(selected_groups, notes_spec)):
+                expected_pitch = item.get("pitch")
+                if expected_pitch is not None:
+                    group_pitches = {_pitch_name(ev.element) for ev in group}
+                    if expected_pitch not in group_pitches:
+                        problems.append(
+                            f"{prefix}: notes[{idx}].pitch {expected_pitch!r} does not match group pitches"
+                        )
+                note_type = item["note_type"]
+                dots = int(item.get("dots", 0))
+                nominal = NOTE_TYPE_BEATS[note_type] * (2 - Fraction(1, 2**dots))
+                duration = divisions * nominal * normal / actual
+                if duration.denominator != 1:
+                    problems.append(f"{prefix}: notes[{idx}] new duration is not an integer tick")
+                    tick_int = 0
+                else:
+                    tick_int = int(duration)
+                if "duration" in item and item["duration"] != tick_int:
+                    problems.append(
+                        f"{prefix}: notes[{idx}].duration ({item['duration']}) does not match computed ticks ({tick_int})"
+                    )
+                specs.append(
+                    {
+                        "tick": tick_int,
+                        "note_type": note_type,
+                        "dots": dots,
+                        "rewrite_type": True,
+                    }
+                )
+                total += duration / divisions
+    else:
+        for group in selected_groups:
+            group_durations = []
+            for event in group:
+                note = event.element
+                note_type = note.findtext("type")
+                if note_type not in NOTE_TYPE_BEATS:
+                    if note_type is not None:
+                        problems.append(f"{prefix}: unsupported note type {note_type!r}")
+                    continue
+                nominal = NOTE_TYPE_BEATS[note_type] * (2 - Fraction(1, 2 ** len(note.findall("dot"))))
+                duration = divisions * nominal * normal / actual
+                group_durations.append(duration)
+                if duration.denominator != 1:
+                    problems.append(f"{prefix}: new duration is not an integer tick")
+            if not group_durations:
+                specs.append({"tick": 0, "rewrite_type": False})
                 continue
-            nominal = NOTE_TYPE_BEATS[note_type] * (2 - Fraction(1, 2 ** len(note.findall("dot"))))
-            duration = divisions * nominal * normal / actual
-            group_durations.append(duration)
-            if duration.denominator != 1:
-                problems.append(f"{prefix}: new duration is not an integer tick")
-        if not group_durations:
-            durations.append(0)
-            continue
-        if any(duration != group_durations[0] for duration in group_durations[1:]):
-            problems.append(f"{prefix}: chord members must have the same nominal duration")
-        durations.append(int(group_durations[0]))
-        total += group_durations[0] / divisions
+            if any(duration != group_durations[0] for duration in group_durations[1:]):
+                problems.append(f"{prefix}: chord members must have the same nominal duration")
+            specs.append({"tick": int(group_durations[0]), "rewrite_type": False})
+            total += group_durations[0] / divisions
     if total != Fraction(str(patch["span_beats"])):
         problems.append(f"{prefix}: recomputed duration does not equal span_beats")
     plan = {
         "measure": measure,
         "groups": [[event.element for event in group] for group in selected_groups],
         "forwards": [child for child in segment if child.tag == "forward"],
-        "durations": durations,
+        "specs": specs,
         "actual": actual,
         "normal": normal,
         "start_index": start_index,
@@ -225,12 +281,34 @@ def _apply_tuplet(plan: dict) -> None:
             if notations is not None:
                 for tuplet in list(notations.findall("tuplet")):
                     notations.remove(tuplet)
-    for group, duration in zip(plan["groups"], plan["durations"]):
+                if len(notations) == 0:
+                    note.remove(notations)
+    for group, spec in zip(plan["groups"], plan["specs"]):
         for note in group:
-            note.find("duration").text = str(duration)
+            note.find("duration").text = str(spec["tick"])
+            if spec["rewrite_type"]:
+                _set_type_and_dots(note, spec["note_type"], spec["dots"])
             _set_time_modification(note, plan["actual"], plan["normal"])
     _append_tuplet(plan["groups"][0][0], "start")
     _append_tuplet(plan["groups"][-1][0], "stop")
+
+
+def _set_type_and_dots(note, note_type: str, dots: int) -> None:
+    for existing_dot in list(note.findall("dot")):
+        note.remove(existing_dot)
+    type_el = note.find("type")
+    if type_el is None:
+        type_el = ElementTree.Element("type")
+        children = list(note)
+        insert_at = len(children)
+        for idx, child in enumerate(children):
+            if child.tag in ("voice", "duration"):
+                insert_at = idx + 1
+        note.insert(insert_at, type_el)
+    type_el.text = note_type
+    type_index = list(note).index(type_el)
+    for offset in range(dots):
+        note.insert(type_index + 1 + offset, ElementTree.Element("dot"))
 
 
 def _verify_tuplet(doc: Document, patch: dict, prefix: str) -> list[str]:
@@ -297,10 +375,35 @@ def _verify_tuplet(doc: Document, patch: dict, prefix: str) -> list[str]:
     notations = [
         tuplet.get("type")
         for event in selected
-        if (tuplet := event.element.find("notations/tuplet")) is not None
+        for tuplet in event.element.findall("notations/tuplet")
     ]
     if "start" not in notations or "stop" not in notations:
         problems.append(f"{prefix}: tuplet start/stop bracket missing after pipeline")
+    notes_spec = patch.get("notes")
+    if isinstance(notes_spec, list):
+        selected_groups: list[list] = []
+        for event in selected:
+            if event.chord and selected_groups and abs(selected_groups[-1][0].onset - event.onset) < 1e-6:
+                selected_groups[-1].append(event)
+            elif not event.rest:
+                selected_groups.append([event])
+        if len(selected_groups) != len(notes_spec):
+            problems.append(
+                f"{prefix}: tuplet group count changed after pipeline "
+                f"({len(selected_groups)} vs {len(notes_spec)})"
+            )
+        else:
+            for idx, (group, item) in enumerate(zip(selected_groups, notes_spec)):
+                expected_type = item.get("note_type")
+                expected_dots = int(item.get("dots", 0))
+                if any(
+                    ev.element.findtext("type") != expected_type
+                    or len(ev.element.findall("dot")) != expected_dots
+                    for ev in group
+                ):
+                    problems.append(
+                        f"{prefix}: notes[{idx}] type/dots drifted after pipeline"
+                    )
     span = float(patch.get("span_beats") or 0)
     selected_duration = sum(
         event.duration for event in selected if not event.chord and not event.rest

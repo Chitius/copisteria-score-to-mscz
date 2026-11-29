@@ -9,7 +9,9 @@ from xml.etree import ElementTree
 
 from ..core.document import Document
 
-OTTAAVA_SUBTYPES = {"8va": "up", "8vb": "down"}
+# MusicXML 4.0 spec (and MuseScore 4): octave-shift type indicates how written pitches are
+# shifted from sounding pitch -- 8va shifts notated pitches down ("down"), 8vb shifts up ("up").
+OTTAAVA_SUBTYPES = {"8va": "down", "8vb": "up"}
 CLEF_SIGNS = {"G", "F", "C"}
 WEDGE_SUBTYPES = ("crescendo", "diminuendo")
 REPEAT_DIRECTIONS = ("forward", "backward")

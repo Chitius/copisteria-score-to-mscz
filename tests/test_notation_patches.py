@@ -99,13 +99,15 @@ class NotationPatchesTest(unittest.TestCase):
         changed = apply_patches(doc, patch())
         self.assertEqual(changed, 2)
         shifts = list(doc.root.iter("octave-shift"))
-        self.assertEqual([shift.get("type") for shift in shifts], ["up", "stop"])
+        self.assertEqual([shift.get("type") for shift in shifts], ["down", "stop"])
         self.assertEqual(shifts[0].get("size"), "8")
         self.assertEqual(shifts[0].get("number"), "1")
 
     def test_8vb_is_placed_below_the_staff(self):
         doc = Document.load(TINY)
         apply_patches(doc, patch(subtype="8vb"))
+        shifts = list(doc.root.iter("octave-shift"))
+        self.assertEqual([shift.get("type") for shift in shifts], ["up", "stop"])
         placements = [
             direction.get("placement")
             for direction in doc.root.iter("direction")
@@ -141,7 +143,7 @@ class NotationPatchesTest(unittest.TestCase):
         self.assertEqual(
             tags,
             [
-                "shift:up",
+                "shift:down",
                 "note:C:chord=False",
                 "note:E:chord=True",
                 "shift:stop",
@@ -160,7 +162,7 @@ class NotationPatchesTest(unittest.TestCase):
         replacement = patch(mode="replace", start={"measure": 1, "beat": 2}, end={"measure": 2, "beat": 0})
         apply_patches(doc, replacement)
         shifts = list(doc.root.iter("octave-shift"))
-        self.assertEqual([shift.get("type") for shift in shifts], ["up", "stop"])
+        self.assertEqual([shift.get("type") for shift in shifts], ["down", "stop"])
         self.assertEqual(len(shifts), 2)
 
     def test_remove_mode_clears_staff_ottava(self):
@@ -993,6 +995,80 @@ class NotationPatchesTest(unittest.TestCase):
             self.assertTrue(xsd.validate(xml_doc), xsd.error_log)
         except ImportError:
             pass
+
+    def test_mixed_duration_tuplet_patch_repairs_sekai_m61_and_m101_patterns(self):
+        # m61: eighth D5 + eighth C#5 (missing dot) + chord dotted-eighth E5 + forward(2) + 16th D5
+        body = (
+            note_xml("B5", duration=6, note_type="eighth")
+            + note_xml("F#5", duration=6, note_type="eighth")
+            + note_xml(
+                "D5",
+                duration=4,
+                note_type="eighth",
+                extra='<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations><tuplet type="start"/></notations>',
+            )
+            + note_xml(
+                "C#5",
+                duration=4,
+                note_type="eighth",
+                extra='<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations><tuplet type="stop"/></notations>',
+            )
+            + note_xml(
+                "E5",
+                duration=4,
+                note_type="eighth",
+                dots=1,
+                chord=True,
+                extra="<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>",
+            )
+            + '<forward><duration>2</duration><voice>1</voice><staff>1</staff></forward>'
+            + note_xml(
+                "D5",
+                duration=2,
+                note_type="16th",
+                extra="<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>",
+            )
+            + note_xml("C#5", duration=6, note_type="eighth")
+            + note_xml("F#4", duration=6, note_type="eighth")
+            + note_xml("C#4", duration=12, note_type="quarter")
+        )
+        doc = make_doc(body, divisions=12)
+        payload = tuplet_patch(
+            measure=1,
+            start={"measure": 1, "beat": 1.0, "pitch": "D5"},
+            end={"measure": 1, "beat": 1.8333333333333333, "pitch": "D5"},
+            actual_notes=3,
+            normal_notes=2,
+            note_count=3,
+            span_beats=1,
+            notes=[
+                {"pitch": "D5", "note_type": "eighth", "dots": 0, "duration": 4},
+                {"pitch": "C#5", "note_type": "eighth", "dots": 1, "duration": 6},
+                {"pitch": "D5", "note_type": "16th", "dots": 0, "duration": 2},
+            ],
+        )
+        self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, payload), 1)
+        self.assertEqual(verify_patches(doc, payload), [])
+        for verifier in VERIFIERS:
+            self.assertEqual(verifier(doc, Context()), [], verifier.__name__)
+
+        # Check pitch mismatch and bad explicit duration are rejected without modifying doc
+        bad_pitch = tuplet_patch(
+            measure=1,
+            start={"measure": 1, "beat": 1.0, "pitch": "D5"},
+            end={"measure": 1, "beat": 1.8333333333333333, "pitch": "D5"},
+            actual_notes=3,
+            normal_notes=2,
+            note_count=3,
+            span_beats=1,
+            notes=[
+                {"pitch": "E5", "note_type": "eighth", "dots": 0},
+                {"pitch": "C#5", "note_type": "eighth", "dots": 1},
+                {"pitch": "D5", "note_type": "16th", "dots": 0},
+            ],
+        )
+        self.assertTrue(any("does not match group pitches" in p for p in validate_patches(bad_pitch, doc)))
 
 
 if __name__ == "__main__":

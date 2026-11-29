@@ -363,6 +363,25 @@
             "normal_notes": {"type": "integer", "minimum": 1},
             "note_count": {"type": "integer", "minimum": 1},
             "span_beats": {"type": "number", "exclusiveMinimum": 0},
+            "notes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["note_type"],
+                "properties": {
+                  "pitch": {"type": "string", "minLength": 2},
+                  "note_type": {
+                    "enum": [
+                      "maxima", "long", "breve", "whole", "half", "quarter",
+                      "eighth", "16th", "32nd", "64th", "128th", "256th", "512th", "1024th"
+                    ]
+                  },
+                  "dots": {"type": "integer", "minimum": 0, "maximum": 4},
+                  "duration": {"type": "integer", "minimum": 1}
+                }
+              }
+            },
             "status": {"const": "accepted"}
           }
         }
