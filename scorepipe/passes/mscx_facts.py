@@ -6,7 +6,12 @@ from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
-from .tempo_text import looks_like_tempo_text, normalize_tempo_text
+from .tempo_text import (
+    TEMPO_WORDS,
+    canonical_tempo_word,
+    looks_like_tempo_text,
+    normalize_tempo_text,
+)
 
 METRONOME_SYMBOLS = {
     "whole": "metNoteWhole",
@@ -72,7 +77,10 @@ class UpgradeTempoTexts:
         phase=Phase.DISPLAY,
         kind=Kind.MECHANICAL,
         owns=("tempo-objects",),
-        description="a StaffText matching a tempo fact becomes a <Tempo> with a metronome glyph",
+        description=(
+            "a StaffText matching a tempo fact becomes a <Tempo>; a metronome fact also gets the "
+            "metronome glyph, a tempo word is printed as the word alone"
+        ),
         measure="tempo words still stored as plain staff text",
     )
 
@@ -84,10 +92,16 @@ class UpgradeTempoTexts:
             return PassResult()
         for fact in facts:
             tempo = fact.get("tempo")
-            raw_text = (fact.get("text") or "").strip()
+            tempo_word = canonical_tempo_word(fact.get("tempo_word") or "")
+            if tempo is None and tempo_word:
+                tempo = TEMPO_WORDS[tempo_word]
+            raw_text = (fact.get("text") or "").strip() or tempo_word or ""
             text = normalize_tempo_text(raw_text)
             if not tempo or not text:
                 continue
+            # A tempo word without a printed metronome mark: print the word alone.  Appending the
+            # palette BPM as a metronome glyph would put a number on the page the source never had.
+            word_only = bool(tempo_word) and not looks_like_tempo_text(text)
             # either spelling matches: the shorthand ("q = 72") or the printed glyph ("♩ = 72")
             accepted = {text, raw_text}
             number = int(fact.get("measure") or 0)
@@ -100,7 +114,7 @@ class UpgradeTempoTexts:
             # the metronome direction imported from MusicXML becomes its own Tempo with just the
             # glyph and a number; drop it, the real Tempo below carries the words and the glyph.
             # Deleting a node is a change even when no StaffText replacement follows.
-            for voice in measure.findall("voice"):
+            for voice in measure.findall("voice") if not word_only else []:
                 for node in list(voice.findall("Tempo")):
                     plain = _plain_text(node).strip()
                     if plain and not any(character.isalpha() for character in plain):
@@ -118,7 +132,7 @@ class UpgradeTempoTexts:
                         f"{float(tempo) / 60:.6f}".rstrip("0").rstrip(".")
                     )
                     text_element = ElementTree.SubElement(element, "text")
-                    if looks_like_tempo_text(text):
+                    if looks_like_tempo_text(text) or word_only:
                         text_element.text = text
                     else:
                         text_element.text = text + " "

@@ -12,10 +12,11 @@ import json
 from pathlib import Path
 
 from .instruments import INSTRUMENT_KEYS
+from .core.tempo_words import TEMPO_WORDS, canonical_tempo_word
 
 CREDIT_TYPES = {"title", "subtitle", "composer", "arranger", "transcriber", "lyricist"}
 CREDIT_JUSTIFY = {"left", "center", "right"}
-MARK_KEYS = ("text", "rehearsal", "tempo", "metronome")
+MARK_KEYS = ("text", "rehearsal", "tempo", "metronome", "tempo_word")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
 GRADUAL_TYPES = {"ritardando", "rallentando", "accelerando", "stringendo", "allargando"}
 
@@ -81,11 +82,23 @@ def validate_agent_facts(
         elif measure_count is not None and mark["measure"] > measure_count:
             problems.append(f"{prefix}: measure {mark['measure']} exceeds {measure_count}")
         if not any(mark.get(key) for key in MARK_KEYS):
-            problems.append(f"{prefix}: empty mark (text/rehearsal/tempo/metronome)")
+            problems.append(f"{prefix}: empty mark (text/rehearsal/tempo/metronome/tempo_word)")
         if mark.get("gradual") is not None and mark["gradual"] not in GRADUAL_TYPES:
             problems.append(
                 f"{prefix}: gradual must be one of {sorted(GRADUAL_TYPES)}, got {mark['gradual']!r}"
             )
+        tempo_word = mark.get("tempo_word")
+        if tempo_word is not None:
+            canonical = canonical_tempo_word(tempo_word) if isinstance(tempo_word, str) else None
+            if canonical is None:
+                problems.append(
+                    f"{prefix}: tempo_word must be one of {list(TEMPO_WORDS)}, got {tempo_word!r}"
+                )
+            elif tempo_word != canonical:
+                problems.append(
+                    f"{prefix}: tempo_word must use the palette spelling {canonical!r}, "
+                    f"got {tempo_word!r}"
+                )
         if mark.get("placement") not in (None, "above", "below"):
             problems.append(f"{prefix}: placement must be above/below")
         beat = mark.get("beat")

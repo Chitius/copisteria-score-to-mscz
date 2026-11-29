@@ -97,7 +97,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 
 文字层只是 producer，不是 ground truth。添加 facts 前读
 [`references/facts.md`](references/facts.md)。每条 credit/mark/part 必须有 `page`、`evidence` 和
-`bbox`/`crop`；`rit.`、`rall.`、`accel.` 等渐进速度术语还必须提供 `gradual`；多 `<part>` 乐谱可通过 `parts` 指定各声部名称、简称与乐器预设/GM 音色。
+`bbox`/`crop`；`rit.`、`rall.`、`accel.` 等渐进速度术语还必须提供 `gradual`；谱面没印节拍器数字的速度词（`Vivace`、`Andante`…）必须提供 `tempo_word`，否则在 MuseScore 里只是纯文字、没有速度效力；多 `<part>` 乐谱可通过 `parts` 指定各声部名称、简称与乐器预设/GM 音色。
 
 ```bash
 # 3.1 准备源页图与 manifest（含 pdf_sha256 / dpi / 像素尺寸）

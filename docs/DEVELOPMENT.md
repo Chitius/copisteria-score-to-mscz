@@ -136,12 +136,16 @@ Facts are JSON data, never direct edits:
     {"type": "composer", "text": "TRUE"}
   ],
   "marks": [
-    {"measure": 1, "beat": 0, "placement": "above", "text": "q = 72", "tempo": 72}
+    {"measure": 1, "beat": 0, "placement": "above", "text": "q = 72", "tempo": 72},
+    {"measure": 9, "beat": 0, "placement": "above", "text": "Allegro", "tempo_word": "Allegro"}
   ]
 }
 ```
 
-Tempo notation is written once with a `<sound tempo>`; arranger/transcriber credits append to the
+Tempo notation is written once with a `<sound tempo>`; a printed tempo word with no number carries
+`tempo_word` and gets MuseScore's palette BPM (`scorepipe/core/tempo_words.py`) so MuseScore imports
+it as a Tempo rather than staff text — the verifier code `tempo-word-as-text` catches the plain-text
+form. Arranger/transcriber credits append to the
 composer line. A PDF text layer can be used through the producers; a scanned PDF with no usable
 text layer still needs the agent/vision facts path.
 

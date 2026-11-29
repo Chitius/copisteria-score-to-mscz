@@ -27,7 +27,8 @@ edits to the score; an inject pass applies them mechanically.
       "beat": 0,
       "placement": "above",
       "rehearsal": "A",
-      "text": "Allegro"
+      "text": "Allegro",
+      "tempo_word": "Allegro"
     },
     {
       "measure": 75,
@@ -61,7 +62,20 @@ not duplicated as a metronome glyph. The beat-unit shorthand is expanded to the 
 before the text is written (`q = 72` → `♩ = 72`, `q. = 72` → `♩. = 72`; also `e`, `h`, `w`),
 because MuseScore prints a `<words>` text verbatim and a delivery would otherwise show a literal
 `q`. Text that already carries the glyph is left alone, and a tempo word beside the number
-(`Allegro q = 72`) keeps its words. For multi-`<part>` scores (experimental), `marks` accepts an
+(`Allegro q = 72`) keeps its words.
+
+`tempo_word` declares a printed Italian tempo word that has **no metronome number** (`Vivace`,
+`Andante`, …). Without it the word is plain `<words>`, which MuseScore imports as staff text — no
+tempo effect, wrong style (this shipped in Sekai delivery v9 and FirstStep). With it the word is
+written with a `<sound tempo>` and MuseScore makes it a real Tempo. The BPM is MuseScore's own
+Tempo-palette convention (`Grave` 35, `Largo` 50, `Lento` 52.5, `Larghetto` 63, `Adagio` 71,
+`Andante` 92, `Andantino` 94, `Moderato` 114, `Allegretto` 116, `Allegro` 144, `Vivace` 172,
+`Presto` 187, `Prestissimo` 200 quarter notes per minute) — not a reading of the page, and nothing
+is printed beyond the word itself. Optional `text` may add the words after it (`"tempo_word":
+"Andante", "text": "Andante Misterioso"`); an explicit numeric `tempo` on the same mark still wins.
+The verifier reports a tempo word stored as plain text as `tempo-word-as-text` (MusicXML) /
+`mscx-tempo-word-as-text` (display layer), so a mark missing `tempo_word` cannot slip through.
+For multi-`<part>` scores (experimental), `marks` accepts an
 optional `"part"` ID (defaults to the first part) and `parts` injects per-part `<part-name>`,
 `<part-abbreviation>`, `<instrument-sound>`, and GM `<midi-program>` / `<midi-channel>` (using a
 preset `"instrument"` key from `schemas/facts.schema.json` or explicit `"sound"` /

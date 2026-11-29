@@ -7,6 +7,7 @@ from fractions import Fraction
 from .invariants import Violation
 from .mscx import MsxcDocument, has_text, note_count
 from .pass_base import Context
+from .tempo_words import leading_tempo_word
 
 
 def hidden_non_measure_rests(doc: MsxcDocument, ctx: Context) -> list[Violation]:
@@ -259,6 +260,42 @@ def _primary_voice(measure):
     return voices[:1]
 
 
+def tempo_words_as_staff_text(doc: MsxcDocument, ctx: Context) -> list[Violation]:
+    """A tempo word the importer left as StaffText/SystemText is not a tempo in MuseScore.
+
+    The MusicXML-level twin is ``invariants.tempo_words_as_text``; this one sees the element
+    MuseScore really built, so it also catches a hand-edited or older mscx.  A ``<Tempo>`` in the
+    same measure starting with the same word means the word was upgraded and nothing is reported.
+    """
+    out: list[Violation] = []
+    for _staff, index, measure in doc.iter_measures():
+        tempo_words = {
+            word
+            for node in measure.iter("Tempo")
+            if (word := _plain_text(node)) is not None
+        }
+        for node in measure.iter():
+            if node.tag not in ("StaffText", "SystemText"):
+                continue
+            word = _plain_text(node)
+            if word is None or word in tempo_words:
+                continue
+            text_element = node.find("text")
+            text = "".join(text_element.itertext()).strip() if text_element is not None else ""
+            out.append(
+                Violation("mscx-tempo-word-as-text", index, f"'{text}' is a {node.tag}, not a Tempo")
+            )
+    return out
+
+
+def _plain_text(node) -> str | None:
+    """The tempo word a text-bearing node starts with, or ``None``."""
+    text_element = node.find("text")
+    if text_element is None:
+        return None
+    return leading_tempo_word("".join(text_element.itertext()))
+
+
 MSCX_VERIFIERS = (
     hidden_non_measure_rests,
     text_voice_rests,
@@ -267,4 +304,5 @@ MSCX_VERIFIERS = (
     empty_voices,
     measure_lengths,
     tuplet_lengths,
+    tempo_words_as_staff_text,
 )

@@ -10,7 +10,12 @@ from xml.etree import ElementTree
 
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
-from .tempo_text import looks_like_tempo_text, normalize_tempo_text
+from .tempo_text import (
+    TEMPO_WORDS,
+    canonical_tempo_word,
+    looks_like_tempo_text,
+    normalize_tempo_text,
+)
 
 
 class ApplyMarksFacts:
@@ -19,7 +24,10 @@ class ApplyMarksFacts:
         phase=Phase.INJECT,
         kind=Kind.MECHANICAL,
         owns=("text-directions",),
-        description="insert words/rehearsal/metronome directions from a facts file",
+        description=(
+            "insert words/rehearsal/metronome directions from a facts file; a tempo word gets "
+            "MuseScore's palette BPM"
+        ),
         measure="facts not yet present in the score",
     )
 
@@ -39,11 +47,19 @@ class ApplyMarksFacts:
             measure = measures[number - 1]
             divisions = doc.effective_divisions(measure, part)
             text = normalize_tempo_text((mark.get("text") or "").strip())
+            tempo_word = canonical_tempo_word(mark.get("tempo_word") or "")
+            if tempo_word and not text:
+                text = tempo_word
             beat_ticks = float(mark.get("beat") or 0) * divisions
             placement = mark.get("placement") or "above"
             rehearsal = (mark.get("rehearsal") or "").strip()
             metronome = mark.get("tempo") or mark.get("metronome")
             tempo_text = bool(metronome and text and looks_like_tempo_text(text))
+            # A tempo word carries MuseScore's palette BPM unless the fact gives a number.
+            if tempo_word:
+                word_tempo = metronome if metronome is not None else TEMPO_WORDS[tempo_word]
+            else:
+                word_tempo = None
             if rehearsal and not _has_rehearsal(measure, rehearsal):
                 direction = _direction(placement)
                 direction_type = ElementTree.SubElement(direction, "direction-type")
@@ -51,7 +67,12 @@ class ApplyMarksFacts:
                 _stamp(direction, beat_ticks)
                 _insert(measure, direction)
                 changed += 1
-            if text and not _has_words(measure, text):
+            if text and _has_words(measure, text):
+                # The words are already there (an earlier run, or the OMR wrote the word as plain
+                # text); a tempo word still needs its <sound tempo> to be a tempo at all.
+                if word_tempo is not None and _attach_tempo(measure, text, word_tempo):
+                    changed += 1
+            elif text:
                 direction = _direction(placement)
                 direction_type = ElementTree.SubElement(direction, "direction-type")
                 words = ElementTree.SubElement(direction_type, "words", _style_attributes(mark))
@@ -59,9 +80,11 @@ class ApplyMarksFacts:
                 _stamp(direction, beat_ticks)
                 if tempo_text:
                     ElementTree.SubElement(direction, "sound", {"tempo": str(metronome)})
+                elif word_tempo is not None:
+                    ElementTree.SubElement(direction, "sound", {"tempo": _number(word_tempo)})
                 _insert(measure, direction)
                 changed += 1
-            if metronome and not tempo_text and not _has_metronome(measure, metronome):
+            if metronome and not tempo_text and word_tempo is None and not _has_metronome(measure, metronome):
                 direction = _direction(placement)
                 direction_type = ElementTree.SubElement(direction, "direction-type")
                 metronome_element = ElementTree.SubElement(direction_type, "metronome")
@@ -107,6 +130,32 @@ def _has_metronome(measure: ElementTree.Element, per_minute) -> bool:
         if (sound.get("tempo") or "").strip() == str(per_minute):
             return True
     return False
+
+
+def _attach_tempo(measure: ElementTree.Element, text: str, bpm: float) -> bool:
+    """Give existing plain ``<words>`` carrying ``text`` the ``<sound tempo>`` that makes them a
+    tempo; True when at least one direction was upgraded.  Idempotent: a direction that already
+    has a tempo, or a printed ``<metronome>``, is left alone."""
+    changed = False
+    for direction in measure.findall("direction"):
+        words = direction.find("direction-type/words")
+        if words is None or (words.text or "").strip() != text:
+            continue
+        if direction.find("sound[@tempo]") is not None:
+            continue
+        if direction.find(".//metronome") is not None:
+            continue
+        ElementTree.SubElement(direction, "sound", {"tempo": _number(bpm)})
+        changed = True
+    return changed
+
+
+def _number(value) -> str:
+    """``172.0`` -> ``172``, ``52.5`` -> ``52.5``; user-given strings pass through unchanged."""
+    try:
+        return format(float(value), "g")
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _direction(placement: str) -> ElementTree.Element:

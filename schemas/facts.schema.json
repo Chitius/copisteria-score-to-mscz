@@ -52,6 +52,11 @@
           "rehearsal": {"type": "string"},
           "tempo": {"type": "number", "exclusiveMinimum": 0},
           "metronome": {"type": "number", "exclusiveMinimum": 0},
+          "tempo_word": {
+            "type": "string",
+            "enum": ["Grave", "Largo", "Lento", "Larghetto", "Adagio", "Andante", "Andantino", "Moderato", "Allegretto", "Allegro", "Vivace", "Presto", "Prestissimo"],
+            "description": "a printed Italian tempo word with no metronome number; it becomes a real tempo carrying MuseScore's palette BPM (not printed). Optional text may add words after it, e.g. 'Andante Misterioso'. An explicit tempo number still wins."
+          },
           "gradual": {
             "type": "string",
             "enum": ["ritardando", "rallentando", "accelerando", "stringendo", "allargando"],
@@ -74,7 +79,8 @@
           {"required": ["text"]},
           {"required": ["rehearsal"]},
           {"required": ["tempo"]},
-          {"required": ["metronome"]}
+          {"required": ["metronome"]},
+          {"required": ["tempo_word"]}
         ]
       }
     },

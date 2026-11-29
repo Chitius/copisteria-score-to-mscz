@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - optional dependency
     Draft202012Validator = None
 
 from scorepipe.agent_facts import CREDIT_JUSTIFY, CREDIT_TYPES, GRADUAL_TYPES, validate_agent_facts
+from scorepipe.core.tempo_words import TEMPO_WORDS
 from scorepipe.instruments import INSTRUMENT_KEYS
 from scorepipe.notation_patches import (
     ARPEGGIO_DIRECTIONS,
@@ -62,6 +63,9 @@ class JsonSchemaContractTest(unittest.TestCase):
         )
         self.assertEqual(
             set(props["marks"]["items"]["properties"]["gradual"]["enum"]), GRADUAL_TYPES
+        )
+        self.assertEqual(
+            set(props["marks"]["items"]["properties"]["tempo_word"]["enum"]), set(TEMPO_WORDS)
         )
         self.assertEqual(
             set(props["parts"]["items"]["properties"]["instrument"]["enum"]), set(INSTRUMENT_KEYS)
@@ -157,6 +161,15 @@ class JsonSchemaContractTest(unittest.TestCase):
                     "bbox": [50, 80, 120, 100],
                     "evidence": "rit. above m1",
                     "confidence": 0.95,
+                },
+                {
+                    "measure": 1,
+                    "beat": 0,
+                    "tempo_word": "Vivace",
+                    "page": 1,
+                    "bbox": [50, 60, 120, 78],
+                    "evidence": "bold tempo word above m1, no metronome mark printed",
+                    "confidence": 0.98,
                 }
             ],
             "parts": [

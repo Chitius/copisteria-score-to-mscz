@@ -124,6 +124,12 @@ def _instructions(payload: dict) -> str:
   `"gradual": "ritardando" | "rallentando" | "accelerando" | "stringendo" | "allargando"`，
   否则只会被注入成纯文字 `StaffText`，不会变成真正的 `GradualTempoChange` 连线；
   跨度用 `length_measures`（默认 1）/ `length_fractions` 指定；
+- 印刷的意大利语速度词（`Vivace`、`Andante`、`Allegro` 等，谱面**没有**节拍器数字）必须写
+  `"tempo_word": "<MuseScore 面板拼写>"`（Grave/Largo/Lento/Larghetto/Adagio/Andante/Andantino/
+  Moderato/Allegretto/Allegro/Vivace/Presto/Prestissimo），不要自己编 BPM；只写 `text` 会被注入成
+  纯文字 `StaffText`，在 MuseScore 里没有速度效力（verifier 会报 `tempo-word-as-text`）。
+  带附加词时用 `text` 补全（如 `"tempo_word": "Andante", "text": "Andante Misterioso"`）；
+  谱面若印了数字（`♩ = 78`），照常用 `text` + `tempo`；
 - 不存在的标记不要编造；看不清就放 `unresolved`；
 - 音高疑点只能放 `corrections`，不要写进 `marks`；默认 `status="proposed"`，不要自行声称已批准；
 - 每一页都要在 `producer.pages` 中声明；`merge --pages N` 默认要求全部页覆盖。

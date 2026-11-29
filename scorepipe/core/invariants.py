@@ -8,6 +8,7 @@ from fractions import Fraction
 from .document import Document
 from .musescore_ticks import duration_parts
 from .pass_base import Context
+from .tempo_words import leading_tempo_word
 
 _NOTE_TYPE_BEATS = {
     "maxima": Fraction(32),
@@ -579,6 +580,35 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+def tempo_words_as_text(doc: Document, ctx: Context) -> list[Violation]:
+    """A printed tempo word stored as plain ``<words>`` has no tempo in MuseScore.
+
+    MusicXML only makes words a tempo through ``<sound tempo>``; without it MuseScore imports
+    "Vivace" as staff text (Sekai delivery v9).  Any tempo in the same measure satisfies the
+    check: the inject pass writes a metronome fact as a separate ``<metronome>`` direction next to
+    the word, and the display pass fuses the two into one Tempo afterwards.
+    """
+    out: list[Violation] = []
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        if measure.find(".//sound[@tempo]") is not None or measure.find(".//metronome") is not None:
+            continue
+        for direction in measure.findall("direction"):
+            words = direction.find("direction-type/words")
+            if words is None:
+                continue
+            text = (words.text or "").strip()
+            if leading_tempo_word(text) is None:
+                continue
+            out.append(
+                Violation(
+                    "tempo-word-as-text",
+                    number,
+                    _prefix(doc, part_id, f"'{text}' is a tempo word stored as plain text"),
+                )
+            )
+    return out
+
+
 VERIFIERS = (
     duplicate_ties,
     redundant_time_signatures,
@@ -588,4 +618,5 @@ VERIFIERS = (
     part_measure_alignment,
     tuplet_structure,
     direction_conflicts,
+    tempo_words_as_text,
 )
