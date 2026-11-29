@@ -4,7 +4,13 @@ import unittest
 from xml.etree import ElementTree
 
 from scorepipe.core.document import Document
-from scorepipe.core.invariants import chord_semantics, measure_lengths, part_measure_alignment
+from scorepipe.core.invariants import (
+    chord_semantics,
+    direction_conflicts,
+    measure_lengths,
+    part_measure_alignment,
+    tuplet_structure,
+)
 from scorepipe.core.pass_base import Context
 
 BAD = """
@@ -88,6 +94,67 @@ class ChordSemanticsTest(unittest.TestCase):
         )
         violations = part_measure_alignment(Document(root), Context())
         self.assertEqual([v.code for v in violations], ["part-measure-mismatch"])
+
+    def test_tuplet_structure_flags_m61_style_defects_and_passes_valid_mixed_tuplet(self):
+        # Broken: chord dot mismatch, incomplete 2-note 3:2 bracket, forward adjacent, orphan tm
+        broken = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>12</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+            '<notations><tuplet type="start"/></notations></note>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+            '<notations><tuplet type="stop"/></notations></note>'
+            '<note><chord/><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type><dot/>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>'
+            '<forward><duration>2</duration><voice>1</voice><staff>1</staff></forward>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>16th</type>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>'
+            '<note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/></note>'
+            "</measure></part></score-partwise>"
+        )
+        details = [v.detail for v in tuplet_structure(Document(broken), Context())]
+        self.assertTrue(any("chord members disagree" in d for d in details))
+        self.assertTrue(any("forward adjacent to tuplet" in d for d in details))
+        self.assertTrue(any("tuplet bracket sums to" in d for d in details))
+        self.assertTrue(any("orphan time-modification" in d for d in details))
+
+        # Valid mixed-duration triplet: eighth (4) + dotted eighth chord (6) + 16th (2) = 12 ticks
+        clean = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>12</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+            '<notations><tuplet type="start"/></notations></note>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch><duration>6</duration><voice>1</voice><type>eighth</type><dot/>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>'
+            '<note><chord/><pitch><step>E</step><octave>5</octave></pitch><duration>6</duration><voice>1</voice><type>eighth</type><dot/>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>16th</type>'
+            '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+            '<notations><tuplet type="stop"/></notations></note>'
+            '<note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/></note>'
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(tuplet_structure(Document(clean), Context()), [])
+
+    def test_direction_conflicts_flags_octave_and_pedal_collision_or_unpaired(self):
+        root = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<direction placement="below"><direction-type><octave-shift type="up" size="8" number="1"/></direction-type><staff>2</staff></direction>'
+            '<direction placement="below"><direction-type><pedal type="start" number="1"/></direction-type><staff>2</staff></direction>'
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>5</voice><staff>2</staff></note>'
+            '<direction placement="below"><direction-type><pedal type="stop" number="1"/></direction-type><staff>2</staff></direction>'
+            "</measure></part></score-partwise>"
+        )
+        details = [v.detail for v in direction_conflicts(Document(root), Context())]
+        self.assertTrue(any("octave-shift and pedal start at the same onset" in d for d in details))
+        self.assertTrue(any("unclosed octave-shift start" in d for d in details))
 
 
 if __name__ == "__main__":

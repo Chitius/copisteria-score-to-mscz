@@ -3,9 +3,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from .document import Document
+from .musescore_ticks import duration_parts
 from .pass_base import Context
+
+_NOTE_TYPE_BEATS = {
+    "maxima": Fraction(32),
+    "long": Fraction(16),
+    "breve": Fraction(8),
+    "whole": Fraction(4),
+    "half": Fraction(2),
+    "quarter": Fraction(1),
+    "eighth": Fraction(1, 2),
+    "16th": Fraction(1, 4),
+    "32nd": Fraction(1, 8),
+    "64th": Fraction(1, 16),
+    "128th": Fraction(1, 32),
+    "256th": Fraction(1, 64),
+    "512th": Fraction(1, 128),
+    "1024th": Fraction(1, 256),
+}
 
 
 @dataclass(frozen=True)
@@ -190,6 +209,379 @@ def part_measure_alignment(doc: Document, ctx: Context) -> list[Violation]:
     return [Violation("part-measure-mismatch", None, f"parts disagree on measure count: {summary}")]
 
 
+def _tuplet_ratio(note) -> tuple[int, int] | None:
+    mod = note.find("time-modification")
+    if mod is None:
+        return None
+    try:
+        actual = int(mod.findtext("actual-notes") or 0)
+        normal = int(mod.findtext("normal-notes") or 0)
+    except ValueError:
+        return None
+    if actual <= 0 or normal <= 0:
+        return None
+    return actual, normal
+
+
+def _nominal_note_beats(note) -> Fraction | None:
+    note_type = (note.findtext("type") or "").strip()
+    base = _NOTE_TYPE_BEATS.get(note_type)
+    if base is None:
+        return None
+    dots = len(note.findall("dot"))
+    return base * (Fraction(2) - Fraction(1, 2**dots))
+
+
+def _is_dyadic_fraction(value: Fraction) -> bool:
+    den = value.denominator
+    return den > 0 and (den & (den - 1)) == 0
+
+
+def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
+    """Symbol-level tuplet/chord/rest checks that duration sums alone do not catch."""
+    out: list[Violation] = []
+    for part_id, part, number, measure in doc.iter_part_measures():
+        divisions = doc.effective_divisions(measure, part)
+        div_frac = Fraction(str(divisions))
+        streams: dict[tuple[str, str], list[tuple[str, object]]] = {}
+        last_key: dict[tuple[str, str], list] = {}
+        for item in measure:
+            if item.tag == "forward":
+                key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
+                dur_text = item.findtext("duration")
+                dur = int(dur_text) if dur_text and dur_text.strip().isdigit() else 0
+                streams.setdefault(key, []).append(("forward", dur))
+                last_key.pop(key, None)
+                continue
+            if item.tag == "backup":
+                last_key.clear()
+                continue
+            if item.tag != "note":
+                continue
+            if item.find("grace") is not None:
+                continue
+            key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
+            if item.find("chord") is not None and key in last_key:
+                last_key[key].append(item)
+            else:
+                group = [item]
+                streams.setdefault(key, []).append(("group", group))
+                last_key[key] = group
+
+        for (staff, voice), entries in sorted(streams.items()):
+            # 1. Chord members must agree on type/dots/time-modification.
+            for kind, payload in entries:
+                if kind != "group":
+                    continue
+                group = payload
+                if len(group) > 1:
+                    sigs = set()
+                    for note in group:
+                        t = note.findtext("type")
+                        d = len(note.findall("dot"))
+                        r = _tuplet_ratio(note)
+                        if t is not None or r is not None:
+                            sigs.add((t, d, r))
+                    if len(sigs) > 1:
+                        out.append(
+                            Violation(
+                                "tuplet-structure",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff} voice {voice}: chord members disagree on type/dots/time-modification",
+                                ),
+                            )
+                        )
+
+            # 2. Forward immediately adjacent to a tuplet/time-modification note.
+            for idx, (kind, payload) in enumerate(entries):
+                if kind != "forward":
+                    continue
+                neighbors = []
+                if idx > 0 and entries[idx - 1][0] == "group":
+                    neighbors.append(entries[idx - 1][1][0])
+                if idx + 1 < len(entries) and entries[idx + 1][0] == "group":
+                    neighbors.append(entries[idx + 1][1][0])
+                if any(
+                    n.find("time-modification") is not None or n.find("notations/tuplet") is not None
+                    for n in neighbors
+                ):
+                    out.append(
+                        Violation(
+                            "tuplet-structure",
+                            number,
+                            _prefix(doc, part_id, f"staff {staff} voice {voice}: forward adjacent to tuplet"),
+                        )
+                    )
+
+            # 3. Tuplet brackets and orphan time-modification runs.
+            open_brackets: list[dict] = []
+            outside_tm_run: list = []
+
+            def _flush_outside_run() -> None:
+                if not outside_tm_run:
+                    return
+                nominals = [_nominal_note_beats(g[0]) for g in outside_tm_run]
+                ratios = [_tuplet_ratio(g[0]) for g in outside_tm_run]
+                incomplete = len(outside_tm_run) == 1
+                if all(n is not None and r is not None for n, r in zip(nominals, ratios)):
+                    sounding = sum(n * r[1] / r[0] for n, r in zip(nominals, ratios))
+                    if not _is_dyadic_fraction(sounding):
+                        incomplete = True
+                else:
+                    incomplete = True
+                if incomplete:
+                    out.append(
+                        Violation(
+                            "tuplet-structure",
+                            number,
+                            _prefix(
+                                doc,
+                                part_id,
+                                f"staff {staff} voice {voice}: orphan time-modification outside tuplet bracket",
+                            ),
+                        )
+                    )
+                outside_tm_run.clear()
+
+            for kind, payload in entries:
+                if kind == "forward":
+                    _flush_outside_run()
+                    for br in open_brackets:
+                        br["has_forward"] = True
+                    continue
+                group = payload
+                base = group[0]
+                tuplets = base.findall("notations/tuplet")
+                starts = [t for t in tuplets if t.get("type") == "start"]
+                stops = [t for t in tuplets if t.get("type") == "stop"]
+                if starts:
+                    _flush_outside_run()
+                for t in starts:
+                    open_brackets.append(
+                        {
+                            "number": t.get("number") or "1",
+                            "groups": [],
+                            "has_forward": False,
+                        }
+                    )
+                if open_brackets:
+                    for br in open_brackets:
+                        br["groups"].append(group)
+                elif _tuplet_ratio(base) is not None:
+                    outside_tm_run.append(group)
+                else:
+                    _flush_outside_run()
+                    rest_el = base.find("rest")
+                    dur_text = base.findtext("duration")
+                    if (
+                        rest_el is not None
+                        and rest_el.get("measure") != "yes"
+                        and dur_text is not None
+                        and dur_text.strip().isdigit()
+                        and div_frac > 0
+                    ):
+                        whole = Fraction(int(dur_text), 1) / div_frac / 4
+                        if whole > 0 and duration_parts(whole) is None:
+                            out.append(
+                                Violation(
+                                    "tuplet-structure",
+                                    number,
+                                    _prefix(
+                                        doc,
+                                        part_id,
+                                        f"staff {staff} voice {voice}: unrepresentable rest duration {dur_text}/{divisions:g}",
+                                    ),
+                                )
+                            )
+
+                for t in stops:
+                    target_num = t.get("number") or "1"
+                    match_idx = next(
+                        (
+                            idx
+                            for idx in range(len(open_brackets) - 1, -1, -1)
+                            if open_brackets[idx]["number"] == target_num
+                        ),
+                        None,
+                    )
+                    if match_idx is None:
+                        out.append(
+                            Violation(
+                                "tuplet-structure",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff} voice {voice}: unmatched tuplet stop bracket",
+                                ),
+                            )
+                        )
+                        continue
+                    bracket = open_brackets.pop(match_idx)
+                    if bracket["has_forward"]:
+                        out.append(
+                            Violation(
+                                "tuplet-structure",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff} voice {voice}: forward inside tuplet bracket",
+                                ),
+                            )
+                        )
+                    b_groups = bracket["groups"]
+                    b_ratios = [_tuplet_ratio(g[0]) for g in b_groups]
+                    if any(r is None for r in b_ratios):
+                        out.append(
+                            Violation(
+                                "tuplet-structure",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff} voice {voice}: note inside tuplet bracket missing time-modification",
+                                ),
+                            )
+                        )
+                        continue
+                    b_nominals = [_nominal_note_beats(g[0]) for g in b_groups]
+                    if all(n is not None for n in b_nominals):
+                        sounding = sum(n * r[1] / r[0] for n, r in zip(b_nominals, b_ratios))
+                        if not _is_dyadic_fraction(sounding):
+                            out.append(
+                                Violation(
+                                    "tuplet-structure",
+                                    number,
+                                    _prefix(
+                                        doc,
+                                        part_id,
+                                        f"staff {staff} voice {voice}: tuplet bracket sums to {sounding} sounding beats",
+                                    ),
+                                )
+                            )
+                        else:
+                            written_ticks = sum(
+                                int(g[0].findtext("duration") or 0)
+                                for g in b_groups
+                                if (g[0].findtext("duration") or "").strip().isdigit()
+                            )
+                            if abs(float(sounding) - written_ticks / float(divisions)) > 1e-4:
+                                out.append(
+                                    Violation(
+                                        "tuplet-structure",
+                                        number,
+                                        _prefix(
+                                            doc,
+                                            part_id,
+                                            f"staff {staff} voice {voice}: tuplet bracket duration disagrees with note types",
+                                        ),
+                                    )
+                                )
+
+            _flush_outside_run()
+            if open_brackets:
+                out.append(
+                    Violation(
+                        "tuplet-structure",
+                        number,
+                        _prefix(doc, part_id, f"staff {staff} voice {voice}: unclosed tuplet start bracket"),
+                    )
+                )
+    return out
+
+
+def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
+    """Detect conflicting or unpaired octave-shift/pedal spanners."""
+    out: list[Violation] = []
+    for part_id, part in doc.iter_parts():
+        active: dict[tuple[str, str, str], int] = {}
+        for number, measure in enumerate(doc.part_measures(part), start=1):
+            divisions = doc.effective_divisions(measure, part)
+            cursor = 0
+            previous = None
+            starts_at: dict[tuple[str, float], set[str]] = {}
+            for item in measure:
+                if item.tag in ("backup", "forward"):
+                    text = item.findtext("duration")
+                    val = int(text) if text is not None and text.strip().lstrip("-").isdigit() else 0
+                    cursor += -val if item.tag == "backup" else val
+                    previous = None
+                    continue
+                if item.tag == "note":
+                    text = item.findtext("duration")
+                    if text is not None and text.strip().isdigit() and item.find("chord") is None:
+                        previous = cursor
+                        cursor += int(text)
+                    continue
+                if item.tag != "direction":
+                    continue
+                offset_text = item.findtext("offset")
+                offset = int(offset_text) if offset_text and offset_text.strip().lstrip("-").isdigit() else 0
+                onset = (cursor + offset) / divisions
+                staff = item.findtext("staff") or "1"
+                for kind_tag, start_types in (
+                    ("octave-shift", ("up", "down")),
+                    ("pedal", ("start",)),
+                ):
+                    el = item.find(f"direction-type/{kind_tag}")
+                    if el is None:
+                        continue
+                    t = el.get("type") or ""
+                    num = el.get("number") or "1"
+                    key = (staff, kind_tag, num)
+                    if t in start_types:
+                        if key in active:
+                            out.append(
+                                Violation(
+                                    "direction-conflict",
+                                    number,
+                                    _prefix(doc, part_id, f"staff {staff}: overlapping {kind_tag} start"),
+                                )
+                            )
+                        active[key] = number
+                        # Check same-beat octave-shift vs pedal co-occurrence on the same staff
+                        bucket_key = (staff, round(onset, 3))
+                        seen = starts_at.setdefault(bucket_key, set())
+                        seen.add(kind_tag)
+                        if seen == {"octave-shift", "pedal"}:
+                            out.append(
+                                Violation(
+                                    "direction-conflict",
+                                    number,
+                                    _prefix(
+                                        doc,
+                                        part_id,
+                                        f"staff {staff} at beat {onset:g}: octave-shift and pedal start at the same onset",
+                                    ),
+                                )
+                            )
+                    elif t == "stop":
+                        if key not in active:
+                            out.append(
+                                Violation(
+                                    "direction-conflict",
+                                    number,
+                                    _prefix(doc, part_id, f"staff {staff}: {kind_tag} stop without active start"),
+                                )
+                            )
+                        else:
+                            del active[key]
+        for (staff, kind_tag, _num), start_measure in sorted(active.items()):
+            if kind_tag == "octave-shift":
+                out.append(
+                    Violation(
+                        "direction-conflict",
+                        start_measure,
+                        _prefix(doc, part_id, f"staff {staff}: unclosed {kind_tag} start"),
+                    )
+                )
+    return out
+
+
 VERIFIERS = (
     duplicate_ties,
     redundant_time_signatures,
@@ -197,4 +589,6 @@ VERIFIERS = (
     chord_semantics,
     measure_lengths,
     part_measure_alignment,
+    tuplet_structure,
+    direction_conflicts,
 )
