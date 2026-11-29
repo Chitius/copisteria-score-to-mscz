@@ -274,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         if text:
             credits.append({"type": credit_type, "text": text})
     if credits:
-        order = {"title": 0, "subtitle": 1, "composer": 2, "arranger": 3, "transcriber": 3, "lyricist": 4}
+        order = {"title": 0, "subtitle": 1, "composer": 2, "arranger": 3, "transcriber": 3, "lyricist": 4, "translator": 4, "copyright": 5}
         credits.sort(key=lambda credit: order.get((credit.get("type") or "title").strip(), 5))
     if args.facts or credits or facts_payload.get("marks") or facts_payload.get("parts"):
         facts_path = outdir / "facts.json"

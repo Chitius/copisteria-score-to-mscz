@@ -25,7 +25,7 @@
         "required": ["type", "text"],
         "additionalProperties": true,
         "properties": {
-          "type": {"type": "string", "enum": ["title", "subtitle", "composer", "arranger", "transcriber", "lyricist"]},
+          "type": {"type": "string", "enum": ["title", "subtitle", "composer", "arranger", "transcriber", "lyricist", "translator", "copyright"]},
           "text": {"type": "string", "minLength": 1},
           "justify": {"type": "string", "enum": ["left", "center", "right"]},
           "page": {"type": "integer", "minimum": 1},

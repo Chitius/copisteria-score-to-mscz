@@ -168,6 +168,8 @@ class ApplyCreditsDisplay:
         "arranger": "composer",
         "transcriber": "composer",
         "lyricist": "poet",
+        "translator": "translator",
+        "copyright": "copyright",
     }
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:

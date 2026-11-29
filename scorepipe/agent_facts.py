@@ -15,7 +15,9 @@ from .instruments import INSTRUMENT_KEYS
 from .core.line_words import has_line_word
 from .core.tempo_words import TEMPO_WORDS, canonical_tempo_word
 
-CREDIT_TYPES = {"title", "subtitle", "composer", "arranger", "transcriber", "lyricist"}
+CREDIT_TYPES = {
+    "title", "subtitle", "composer", "arranger", "transcriber", "lyricist", "translator", "copyright",
+}
 CREDIT_JUSTIFY = {"left", "center", "right"}
 MARK_KEYS = ("text", "rehearsal", "tempo", "metronome", "tempo_word")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
@@ -87,6 +89,13 @@ def validate_agent_facts(
             problems.append(
                 f"credits[{index}]: justify must be one of {sorted(CREDIT_JUSTIFY)}, got {justify!r}"
             )
+        text = credit.get("text")
+        if isinstance(text, str) and text.strip().startswith(("©", "(c)", "(C)", "Copyright ")):
+            if credit_type != "copyright":
+                problems.append(
+                    f"credits[{index}]: a copyright line must use type \"copyright\", "
+                    f"got {credit_type!r} (credit-type-mismatch)"
+                )
 
     for index, mark in enumerate(payload.get("marks") or []):
         prefix = f"marks[{index}]"
