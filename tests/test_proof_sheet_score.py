@@ -139,6 +139,31 @@ class PaginatedScoreProofSheetTest(unittest.TestCase):
             self.assertEqual(page_breaks, [3])
             self.assertEqual(line_breaks, [2])
 
+    def test_prepare_paginated_mscz_injects_system_line_breaks_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _write_mscz(root / "score.mscz", 6, existing_break_at=3)
+            out = proof_sheet.prepare_paginated_mscz(
+                src,
+                [4, 2],
+                root / "paginated.mscz",
+                system_counts=[[2, 2], None],
+            )
+            archive = MsczArchive.open(out)
+            measures = archive.document.staves()[0].findall("Measure")
+            page_breaks = [
+                i + 1
+                for i, m in enumerate(measures)
+                if any((lb.findtext("subtype") or "").strip() == "page" for lb in m.findall("LayoutBreak"))
+            ]
+            line_breaks = [
+                i + 1
+                for i, m in enumerate(measures)
+                if any((lb.findtext("subtype") or "").strip() == "line" for lb in m.findall("LayoutBreak"))
+            ]
+            self.assertEqual(page_breaks, [4])
+            self.assertEqual(line_breaks, [2])
+
     def test_prepare_paginated_musicxml_sets_new_page_at_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -151,6 +176,30 @@ class PaginatedScoreProofSheetTest(unittest.TestCase):
                 if any(pr.get("new-page") == "yes" for pr in m.findall("print"))
             ]
             self.assertEqual(new_pages, [4, 6])
+
+    def test_prepare_paginated_musicxml_injects_new_system_at_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _write_musicxml(root / "score.musicxml", 7, existing_new_page_at=2)
+            out = proof_sheet.prepare_paginated_musicxml(
+                src,
+                [4, 3],
+                root / "paginated.musicxml",
+                system_counts=[[2, 2], [2, 1]],
+            )
+            measures = ElementTree.parse(str(out)).getroot().findall(".//measure")
+            new_pages = [
+                i + 1
+                for i, m in enumerate(measures)
+                if any(pr.get("new-page") == "yes" for pr in m.findall("print"))
+            ]
+            new_systems = [
+                i + 1
+                for i, m in enumerate(measures)
+                if any(pr.get("new-system") == "yes" for pr in m.findall("print"))
+            ]
+            self.assertEqual(new_pages, [5])
+            self.assertEqual(new_systems, [3, 7])
 
     def test_reconcile_page_measure_counts_handles_exact_dropped_tail_and_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -247,13 +247,19 @@ def detect_measures(
 
 
 def collapse_blank_bands(
-    image, *, min_fraction: float = BLANK_BAND_FRACTION, margin: int = 12
+    image,
+    *,
+    min_fraction: float = BLANK_BAND_FRACTION,
+    margin: int = 12,
+    target_height: int | None = None,
 ):
     """Remove page-layout gaps taller than ``min_fraction`` of the page height.
 
     A tall-page render spreads the systems over 30 inches, so the sheet was mostly white.  Removing
     the gaps (keeping a margin around the music) makes the two columns comparable at one glance
-    without touching the notation.
+    without touching the notation.  When ``target_height`` is given, trim only enough whitespace
+    proportionally so the left column matches the scan column's aspect ratio instead of bunching
+    at the top.
     """
     numpy = _numpy()
     from PIL import Image
@@ -262,6 +268,8 @@ def collapse_blank_bands(
     ink_rows = (gray < 200).any(axis=1)
     height = len(ink_rows)
     if height == 0 or not ink_rows.any():
+        return image, []
+    if target_height is not None and height <= target_height:
         return image, []
     runs: list[tuple[int, int]] = []
     start = None
@@ -273,12 +281,45 @@ def collapse_blank_bands(
             start = None
     if start is not None:
         runs.append((start, height))
-    removed = [(a, b) for a, b in runs if (b - a) > height * min_fraction]
-    if not removed:
+    candidates = [(a, b) for a, b in runs if (b - a) > height * min_fraction]
+    if not candidates:
         return image, []
+
     keep = numpy.ones(height, dtype=bool)
-    for a, b in removed:
-        keep[a + margin : b - margin] = False
+    if target_height is None:
+        removed = candidates
+        for a, b in removed:
+            keep[a + margin : b - margin] = False
+    else:
+        caps = [max(0, (b - a) - 2 * margin) for a, b in candidates]
+        total_cap = sum(caps)
+        if total_cap == 0:
+            return image, []
+        excess = height - target_height
+        if total_cap <= excess:
+            cuts = list(caps)
+        else:
+            cuts = [(excess * cap) // total_cap for cap in caps]
+            remainder = excess - sum(cuts)
+            order = sorted(
+                (i for i in range(len(candidates)) if cuts[i] < caps[i]),
+                key=lambda i: ((excess * caps[i]) % total_cap, caps[i]),
+                reverse=True,
+            )
+            for i in order[:remainder]:
+                cuts[i] += 1
+        removed = []
+        for (a, b), cut in zip(candidates, cuts):
+            if cut <= 0:
+                continue
+            pad = ((b - a) - cut) // 2
+            cut_from = a + pad
+            cut_to = cut_from + cut
+            keep[cut_from:cut_to] = False
+            removed.append((cut_from - margin, cut_to + margin))
+        if not removed:
+            return image, []
+
     rows = numpy.nonzero(keep)[0]
     segments: list[tuple[int, int]] = []
     segment_start = int(rows[0])

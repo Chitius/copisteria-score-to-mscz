@@ -155,6 +155,7 @@ def _render_left_column(
     expected_render: int,
     title_source: Path | None,
     prerendered: dict | None,
+    target_aspect: float | None = None,
 ):
     """Obtain the rendered panel(s) and measure cells for the left column."""
     from PIL import Image
@@ -203,18 +204,25 @@ def _render_left_column(
                 )
                 svg_pages = []
         svg_cells_by_panel: list[list[tuple[float, float, float, float]]] = []
+        svg_systems_total = 0
         svg_ok = bool(svg_pages)
         for index, path in enumerate(png_pages):
             raw = Image.open(path).convert("RGB")
             box = ink_crop_box(raw)
             panel = raw.crop(box)
-            panel, removed = collapse_blank_bands(panel)
+            target_h = (
+                max(1, round(panel.width * target_aspect))
+                if target_aspect is not None and len(png_pages) == 1
+                else None
+            )
+            panel, removed = collapse_blank_bands(panel, target_height=target_h)
             collapsed.extend(removed)
             panels.append(panel)
             if not svg_ok:
                 continue
             try:
                 geometry = parse_svg_measures(svg_pages[index])
+                svg_systems_total += len(geometry["systems"])
                 svg_cells_by_panel.append(svg_cells_to_panel(geometry, raw.size, box, removed))
             except Exception as error:  # noqa: BLE001 - fall back to the ink detector
                 warnings.append(
@@ -223,6 +231,8 @@ def _render_left_column(
                 svg_ok = False
         report["render_collapsed_bands"] = len(collapsed)
         report["render_source"] = "svg" if svg_ok else "ink"
+        if svg_ok:
+            report["render_systems"] = svg_systems_total
         if svg_ok:
             cells_by_panel = svg_cells_by_panel
             plain_total = sum(len(cells) for cells in cells_by_panel)
@@ -301,6 +311,7 @@ def build_sheet(
     ]
     report["measures"] = expected
     report["delivered_measures"] = expected_render
+    report["scan_systems"] = len(analysis.get("scan_counts") or ())
     report["render_mode"] = prerendered["render_mode"] if prerendered is not None else "raw-pages"
     if prerendered is not None:
         report["render_source_file"] = prerendered["source_path"]
@@ -325,6 +336,7 @@ def build_sheet(
         expected_render=expected_render,
         title_source=title_source,
         prerendered=prerendered,
+        target_aspect=scan_crop.height / scan_crop.width if scan_crop.width else None,
     )
     if left is None:
         left = scan_crop
@@ -375,6 +387,12 @@ def build_sheet(
             left_caption = f"delivered score \u00b7 MuseScore render of {prerendered['source_label']}"
         else:
             left_caption = f"repaired MusicXML \u00b7 MuseScore render of {prerendered['source_label']}"
+        if (
+            report.get("render_systems")
+            and report.get("scan_systems")
+            and report["render_systems"] != report["scan_systems"]
+        ):
+            left_caption += " (system breaks differ; compare by bar numbers)"
     else:
         left_caption = f"OMR result \u00b7 MuseScore re-engraving of {page.musicxml.name}"
     sheet = compose(
@@ -457,8 +475,22 @@ def review_sheets(
                     score_warnings.append(message + "; falling back to raw per-page MusicXML")
                 else:
                     score_warnings.extend(count_notes)
+                    page_system_counts = [
+                        analysis["scan_counts"]
+                        if (
+                            len(analysis["cells"]) == analysis["expected"]
+                            and analysis.get("scan_counts")
+                            and sum(analysis["scan_counts"]) == delivered_count
+                        )
+                        else None
+                        for (_, analysis), delivered_count in zip(analyses, reconciled)
+                    ]
                     rendered_list, render_notes = pkg.render_paginated_score(
-                        Path(score_path), reconciled, musescore, out_dir
+                        Path(score_path),
+                        reconciled,
+                        musescore,
+                        out_dir,
+                        system_counts=page_system_counts,
                     )
                     if count_notes and rendered_list:
                         rendered_list[-1]["warnings"] = (

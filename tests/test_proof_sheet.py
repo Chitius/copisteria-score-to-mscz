@@ -307,6 +307,31 @@ def test_normal_spacing_is_left_alone():
     assert collapsed.height >= 100, collapsed.height
 
 
+def test_collapse_blank_bands_respects_target_height():
+    from PIL import Image, ImageDraw
+
+    root = workspace("collapse_target")
+    image = Image.new("RGB", (400, 1200), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    for y in (100, 104, 108, 112, 116):
+        draw.line((40, y, 360, y), fill=(0, 0, 0), width=2)
+    for y in (1000, 1004, 1008, 1012, 1016):
+        draw.line((40, y, 360, y), fill=(0, 0, 0), width=2)
+    loaded = image.convert("RGB")
+
+    # Target taller than image -> untouched
+    untouched, removed_none = proof_sheet.collapse_blank_bands(loaded, target_height=1500)
+    assert removed_none == []
+    assert untouched.height == 1200
+
+    # Target of 700 -> trims proportionally to exact target_height and matches _collapsed_y
+    partial, removed_partial = proof_sheet.collapse_blank_bands(loaded, target_height=700)
+    assert partial.height == 700
+    assert removed_partial
+    assert proof_sheet._collapsed_y(1200, removed_partial) == 700
+    assert proof_sheet._collapsed_y(1000, removed_partial) < 1000
+
+
 def test_an_interior_sliver_is_merged_but_the_edges_are_not():
     cells = [
         (0, 0, 200, 30),

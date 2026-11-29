@@ -166,11 +166,26 @@ def _run_musescore(
     )
 
 
+def _strip_layout_breaks(measure, subtype: str) -> None:
+    for layout_break in list(measure.findall("LayoutBreak")):
+        if (layout_break.findtext("subtype") or "").strip() == subtype:
+            measure.remove(layout_break)
+
+
 def prepare_paginated_mscz(
-    mscz_path: Path, page_counts: Sequence[int], out_path: Path
+    mscz_path: Path,
+    page_counts: Sequence[int],
+    out_path: Path,
+    *,
+    system_counts: Sequence[Sequence[int] | None] | None = None,
 ) -> Path:
-    """Copy a delivered ``.mscz`` and force page breaks to match ``page_counts``."""
+    """Copy a delivered ``.mscz`` and force page (and optional system) breaks."""
     from ..core.mscz import MsczArchive
+
+    if system_counts is not None and len(system_counts) != len(page_counts):
+        raise ValueError(
+            f"system_counts length ({len(system_counts)}) != page_counts length ({len(page_counts)})"
+        )
 
     archive = MsczArchive.open(mscz_path)
     staves = archive.document.staves()
@@ -178,15 +193,33 @@ def prepare_paginated_mscz(
         raise ValueError(f"{mscz_path}: mscz has no staves with measures")
     for staff in staves:
         for measure in staff.findall("Measure"):
-            for layout_break in list(measure.findall("LayoutBreak")):
-                if (layout_break.findtext("subtype") or "").strip() == "page":
-                    measure.remove(layout_break)
+            _strip_layout_breaks(measure, "page")
     measures = staves[0].findall("Measure")
     expected = sum(page_counts)
     if len(measures) != expected:
         raise ValueError(
             f"{mscz_path}: expected {expected} measures for pagination, found {len(measures)}"
         )
+
+    if system_counts is not None:
+        running = 0
+        for page_index, count in enumerate(page_counts):
+            sys_counts = system_counts[page_index]
+            if sys_counts is not None and sum(sys_counts) == count:
+                for staff in staves:
+                    staff_measures = staff.findall("Measure")
+                    for measure in staff_measures[running : running + count]:
+                        _strip_layout_breaks(measure, "line")
+                sys_running = running
+                for sys_count in sys_counts[:-1]:
+                    sys_running += sys_count
+                    if 0 < sys_running <= len(measures):
+                        target = measures[sys_running - 1]
+                        layout_break = ElementTree.Element("LayoutBreak")
+                        ElementTree.SubElement(layout_break, "subtype").text = "line"
+                        target.insert(0, layout_break)
+            running += count
+
     running = 0
     for count in page_counts[:-1]:
         running += count
@@ -201,9 +234,18 @@ def prepare_paginated_mscz(
 
 
 def prepare_paginated_musicxml(
-    musicxml_path: Path, page_counts: Sequence[int], out_path: Path
+    musicxml_path: Path,
+    page_counts: Sequence[int],
+    out_path: Path,
+    *,
+    system_counts: Sequence[Sequence[int] | None] | None = None,
 ) -> Path:
-    """Copy a repaired MusicXML and insert ``<print new-page="yes"/>`` at scan page boundaries."""
+    """Copy a repaired MusicXML and insert ``<print new-page="yes"/>`` (and optional ``new-system``)."""
+    if system_counts is not None and len(system_counts) != len(page_counts):
+        raise ValueError(
+            f"system_counts length ({len(system_counts)}) != page_counts length ({len(page_counts)})"
+        )
+
     root = ElementTree.parse(str(musicxml_path)).getroot()
     parts = root.findall("part")
     if not parts:
@@ -220,6 +262,25 @@ def prepare_paginated_musicxml(
         for measure in measures:
             for print_node in measure.findall("print"):
                 print_node.attrib.pop("new-page", None)
+        if system_counts is not None:
+            running = 0
+            for page_index, count in enumerate(page_counts):
+                sys_counts = system_counts[page_index]
+                if sys_counts is not None and sum(sys_counts) == count:
+                    for measure in measures[running : running + count]:
+                        for print_node in measure.findall("print"):
+                            print_node.attrib.pop("new-system", None)
+                    sys_running = running
+                    for sys_count in sys_counts[:-1]:
+                        sys_running += sys_count
+                        if 0 < sys_running < len(measures):
+                            target = measures[sys_running]
+                            print_node = target.find("print")
+                            if print_node is None:
+                                print_node = ElementTree.Element("print")
+                                target.insert(0, print_node)
+                            print_node.set("new-system", "yes")
+                running += count
         running = 0
         for count in page_counts[:-1]:
             running += count
@@ -285,6 +346,8 @@ def render_paginated_score(
     page_counts: Sequence[int],
     musescore: str,
     out_dir: Path,
+    *,
+    system_counts: Sequence[Sequence[int] | None] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Render the delivered ``.mscz`` or ``.musicxml`` once, paginated to match the scan pages."""
     score_path = Path(score_path)
@@ -295,11 +358,13 @@ def render_paginated_score(
 
     is_mscz = score_path.suffix.lower() == ".mscz"
     if is_mscz:
-        paginated = prepare_paginated_mscz(score_path, page_counts, render_dir / "paginated.mscz")
+        paginated = prepare_paginated_mscz(
+            score_path, page_counts, render_dir / "paginated.mscz", system_counts=system_counts
+        )
         mode = "score-mscz"
     else:
         paginated = prepare_paginated_musicxml(
-            score_path, page_counts, render_dir / "paginated.musicxml"
+            score_path, page_counts, render_dir / "paginated.musicxml", system_counts=system_counts
         )
         mode = "score-musicxml"
 
