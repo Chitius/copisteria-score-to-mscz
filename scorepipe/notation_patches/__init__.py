@@ -30,7 +30,7 @@ from .common import (
     load_patches,
     score_map,
 )
-from .compiler import apply_patches, validate_patches, verify_patches
+from .compiler import apply_patches, validate_patch_bboxes, validate_patches, verify_patches
 from .dynamic import list_dynamics
 from .fermata import list_fermatas
 from .glissando import list_glissandos, remove_glissandos
@@ -80,6 +80,7 @@ __all__ = [
     "remove_pedals",
     "remove_wedges",
     "score_map",
+    "validate_patch_bboxes",
     "validate_patches",
     "verify_patches",
 ]

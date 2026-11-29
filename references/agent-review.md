@@ -17,9 +17,11 @@ source PDF page.
 
 For every page in `manifest.json`:
 
-1. Inspect the page at readable resolution; use crops for dense systems.
+1. Inspect the page at readable resolution; use `scripts/page_probe.py` (`crop`, `ruler`, `columns`,
+   `ink-bbox`, `notes`, `annotate`) to measure coordinates rather than eyeballing `bbox` values.
 2. Record only clearly visible credits, tempo/rehearsal/expression text. Each claim needs:
-   `page`, `evidence`, `bbox` or `crop`, and `confidence`.
+   `page`, `evidence`, `bbox` or `crop`, and `confidence`. Verify `bbox` against page ink via
+   `scripts/agent_facts.py validate` (no blank-space boxes).
 3. Put unclear text/marks in `unresolved`; do not guess.
 4. For pitch/rhythm suspicion, write a **correction proposal**, not a fact and not a score edit.
 5. For 8va/tuplet, write a **notation patch proposal** using musical anchors from

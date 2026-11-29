@@ -192,3 +192,23 @@ def verify_patches(doc: Document, payload: dict) -> list[str]:
         else:
             problems.append(f"{prefix}: unsupported op {op!r}")
     return problems
+
+
+def validate_patch_bboxes(
+    payload: dict,
+    *,
+    page_images: dict | None = None,
+    detections: dict | None = None,
+    dpi: int = 150,
+) -> list[str]:
+    """Warn when notation patch bboxes fall on blank space or miss OMR detections."""
+    from ..bbox_probe import check_bbox_alignment
+
+    if not page_images and not detections:
+        return []
+    items = [
+        (f"patches[{index}]", patch)
+        for index, patch in enumerate(payload.get("patches") or [])
+        if isinstance(patch, dict)
+    ]
+    return check_bbox_alignment(items, page_images=page_images, detections=detections, dpi=dpi)

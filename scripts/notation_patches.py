@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scorepipe.bbox_probe import discover_detections, discover_page_images  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.corrections import (  # noqa: E402
@@ -30,6 +31,7 @@ from scorepipe.notation_patches import (  # noqa: E402
     apply_patches,
     load_patches,
     score_map,
+    validate_patch_bboxes,
     validate_patches,
     verify_patches,
 )
@@ -53,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
     apply_group.add_argument("--patches", help="notation patches JSON")
     apply_group.add_argument("--corrections", help="facts.json or corrections JSON")
     apply.add_argument("--dry-run", action="store_true", help="validate and report changes without writing")
+    apply.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
+    apply.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json for bbox detection check")
+    apply.add_argument("--dpi", type=int, default=150)
+    apply.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     apply.add_argument("-o", "--output", required=True)
     accept = sub.add_parser("accept", help="promote proposed patches or corrections to accepted")
     accept_group = accept.add_mutually_exclusive_group(required=True)
@@ -143,6 +149,15 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         for problem in problems:
             print(problem)
+        return 1
+    page_images = discover_page_images(args.images_dir) if args.images_dir else None
+    detections = discover_detections(args.dets_dir) if args.dets_dir else None
+    bbox_warnings = validate_patch_bboxes(
+        payload, page_images=page_images, detections=detections, dpi=args.dpi
+    )
+    for warning in bbox_warnings:
+        print(f"warning: {warning}")
+    if args.strict_bbox and bbox_warnings:
         return 1
     if args.dry_run:
         preview = Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))

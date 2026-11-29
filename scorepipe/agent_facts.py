@@ -251,3 +251,23 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         merged["unresolved"].extend(part.get("unresolved") or [])
     merged["producer"]["pages"] = sorted(pages)
     return merged
+
+
+def validate_agent_facts_bboxes(
+    payload: dict,
+    *,
+    page_images: dict[int, Path] | None = None,
+    detections: dict[int, list[dict]] | None = None,
+    dpi: int = 150,
+) -> list[str]:
+    """Warn when visual fact/correction bboxes point to blank space or miss detections."""
+    from .bbox_probe import check_bbox_alignment
+
+    if not page_images and not detections:
+        return []
+    items: list[tuple[str, dict]] = []
+    for section in ("credits", "marks", "parts", "corrections"):
+        for index, item in enumerate(payload.get(section) or []):
+            if isinstance(item, dict):
+                items.append((f"{section}[{index}]", item))
+    return check_bbox_alignment(items, page_images=page_images, detections=detections, dpi=dpi)

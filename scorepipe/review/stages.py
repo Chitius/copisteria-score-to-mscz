@@ -10,10 +10,12 @@ from ..agent_facts import (
     merge_agent_facts,
     normalize_agent_facts,
     validate_agent_facts,
+    validate_agent_facts_bboxes,
 )
+from ..bbox_probe import discover_detections, discover_page_images
 from ..core.invariants import LENGTH_CODES
 from ..corrections import load_corrections, validate_corrections
-from ..notation_patches import load_patches, validate_patches
+from ..notation_patches import load_patches, validate_patch_bboxes, validate_patches
 from .helpers import (
     ReviewHooks,
     _format_accepted_finding,
@@ -161,6 +163,21 @@ def prepare_facts_and_gates(
         patch_problems = validate_patches(patch_payload, merged.document, require_acceptance=True)
         if patch_problems:
             blockers.extend(f"patch: {problem}" for problem in patch_problems)
+
+    page_images = discover_page_images(outdir / "pages")
+    if page_images:
+        dets_dir = getattr(merged, "pages", None)
+        det_parent = Path(dets_dir[0]).parent.parent / "pages" if dets_dir else None
+        detections = discover_detections(det_parent) if det_parent and det_parent.is_dir() else None
+        for warning in validate_agent_facts_bboxes(
+            facts, page_images=page_images, detections=detections
+        ):
+            findings.append(f"bbox warning (facts): {warning}")
+        if patch_payload is not None:
+            for warning in validate_patch_bboxes(
+                patch_payload, page_images=page_images, detections=detections
+            ):
+                findings.append(f"bbox warning (patches): {warning}")
 
     return {
         "facts": facts,

@@ -24,7 +24,9 @@ from scorepipe.agent_facts import (  # noqa: E402
     merge_agent_facts,
     normalize_agent_facts,
     validate_agent_facts,
+    validate_agent_facts_bboxes,
 )
+from scorepipe.bbox_probe import discover_detections, discover_page_images  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 
 harden_stdout()
@@ -116,6 +118,8 @@ def _instructions(payload: dict) -> str:
 ## 命令
 
 ```bash
+python scripts/page_probe.py ruler --pages-dir . --page 1 --bbox 0 0 1000 500 -o ruler.png
+python scripts/page_probe.py columns --pages-dir . --page 1 --bbox 0 300 2000 450
 python scripts/agent_facts.py validate --facts agent-page01.json --pages {payload['page_count']}
 python scripts/agent_facts.py merge --parts agent-page*.json -o facts.json
 python scripts/convert.py score.pdf --pages path/to/omr-pages --facts facts.json
@@ -160,13 +164,23 @@ def validate(args: argparse.Namespace) -> int:
     problems = validate_agent_facts(
         payload, page_count=args.pages, measure_count=args.measures
     )
+    images_dir = Path(args.images_dir) if args.images_dir else Path(args.facts).resolve().parent
+    page_images = discover_page_images(images_dir)
+    detections = discover_detections(args.dets_dir) if args.dets_dir else None
+    bbox_warnings = validate_agent_facts_bboxes(
+        payload, page_images=page_images, detections=detections, dpi=args.dpi
+    )
     for problem in problems:
         print(problem)
+    for warning in bbox_warnings:
+        print(f"warning: {warning}")
     print(f"agent facts: {len(payload.get('credits') or [])} credits, "
           f"{len(payload.get('marks') or [])} marks, "
           f"{len(payload.get('corrections') or [])} corrections, "
           f"{len(payload.get('unresolved') or [])} unresolved")
-    return 0 if not problems else 1
+    if problems or (args.strict_bbox and bbox_warnings):
+        return 1
+    return 0
 
 
 def expand_parts(values: list[str]) -> tuple[list[Path], list[str]]:
@@ -273,6 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--facts", required=True)
     check.add_argument("--pages", type=int)
     check.add_argument("--measures", type=int)
+    check.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
+    check.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json for bbox detection check")
+    check.add_argument("--dpi", type=int, default=150)
+    check.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     check.set_defaults(func=validate)
 
     combine = sub.add_parser("merge", help="merge page/part JSON files")

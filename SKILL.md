@@ -101,15 +101,17 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 
 ```bash
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
+python scripts/page_probe.py ruler --pages-dir review/facts --page 1 --bbox 0 0 1200 600 -o review/facts/ruler-p1.png
+python scripts/page_probe.py columns --pages-dir review/facts --page 1 --bbox 0 300 2000 450
 python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages 2
 python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --pages 2 \
   -o review/facts/facts.json
 ```
 
-`merge --pages N` 检查页覆盖，并另外写出 `facts-corrections.json` 和 `facts-report.json`。
+`merge --pages N` 检查页覆盖，并另外写出 `facts-corrections.json` 和 `facts-report.json`。`validate`（以及 `review.py`）会在存在页面图/检出框时自动对空框、越界或严重偏离墨迹的 `bbox` 报警；提交事实或 patch 前优先用 `scripts/page_probe.py`（`crop` / `ruler` / `columns` / `ink-bbox` / `notes` / `annotate` / `stack`）实测坐标。
 音高/八度/时值 `corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 
-`ottava`（8va/8vb，含单和弦同拍）、受限 `tuplet`、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）和 `parentheses`（括号音符/变音记号）使用音符锚点 patch，不用像素范围直接改谱：
+`ottava`（8va/8vb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）和 `parentheses`（括号音符/变音记号）使用音符锚点 patch，不用像素范围直接改谱：
 
 ```bash
 python scripts/notation_patches.py map --input out/score/score.musicxml -o review/score-map.json
@@ -168,8 +170,9 @@ Agent 是 producer，不是最终改谱者：
 
 ## 交付前验收
 
-- [ ] 所有阶段 `stable=true`，实际交付件 verifier 为空。
+- [ ] 所有阶段 `stable=true`，实际交付件 verifier 为空（含 `tuplet-structure`、`direction-conflict`）。
 - [ ] 页覆盖完整；`unresolved`、correction、override、`accepted_findings` 和已知 OMR 缺陷均已说明。
+- [ ] 所有 facts/patches 的 `bbox` 经 `page_probe.py` / 墨迹校验核对，无空框或越界报警。
 - [ ] `mechanical/` 与 reviewed 树均保留；发生截断时 `semantic/` 和截断报告齐全。
 - [ ] `score.musicxml`、`.mscz`、`score.pdf`、`review-sheets.pdf` 与报告均存在。
 - [ ] 对照图已打开检查，首尾、至少一个密集页和一个页缝已人工复核。

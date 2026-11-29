@@ -1,0 +1,284 @@
+"""Visual coordinate probing CLI for agent facts/patches verification.
+
+Subcommands:
+  crop      Crop a PDF-point (or image-px) region from a rendered page PNG.
+  ruler     Crop a band and draw a labeled PDF-point x-ruler on top.
+  columns   Scan horizontal ink runs in a band to locate small glyphs like '8'.
+  ink-bbox  Find the tight ink bounding box inside a search window.
+  notes     List OMR detections (dets_*.json) inside a coordinate band.
+  annotate  Overlay barLine/note/octave detections onto a page or cropped band.
+  stack     Stack a source page crop vertically above a delivered page crop.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scorepipe.bbox_probe import (  # noqa: E402
+    DEFAULT_DPI,
+    annotate_page,
+    crop_page,
+    ink_bbox,
+    query_detections,
+    render_ruler,
+    scan_ink_columns,
+    stack_crops,
+)
+from scorepipe.console import harden_stdout  # noqa: E402
+
+harden_stdout()
+
+
+def _resolve_page_image(args: argparse.Namespace) -> Path:
+    if getattr(args, "image", None):
+        path = Path(args.image)
+        if not path.is_file():
+            raise RuntimeError(f"page image not found: {path}")
+        return path
+    pages_dir = Path(args.pages_dir)
+    page = int(args.page)
+    for pattern in (f"page-{page}.png", f"source-{page}.png", f"source-{page:02d}.png", f"*_p{page:02d}.png"):
+        matches = sorted(pages_dir.glob(pattern))
+        if matches:
+            return matches[0]
+    raise RuntimeError(f"could not find page {page} image in {pages_dir}")
+
+
+def _resolve_dets(args: argparse.Namespace) -> Path:
+    if getattr(args, "dets", None):
+        path = Path(args.dets)
+        if not path.is_file():
+            raise RuntimeError(f"detections file not found: {path}")
+        return path
+    dets_dir = Path(args.dets_dir)
+    page = int(args.page)
+    matches = sorted(dets_dir.glob(f"*_p{page:02d}.dets_*.json")) or sorted(dets_dir.glob(f"*_p{page}.dets_*.json"))
+    if matches:
+        return matches[0]
+    raise RuntimeError(f"could not find detections JSON for page {page} in {dets_dir}")
+
+
+def _add_page_source_args(parser: argparse.ArgumentParser) -> None:
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--image", help="path to page PNG")
+    src.add_argument("--pages-dir", help="directory containing page-N.png / source-N.png")
+    parser.add_argument("--page", type=int, help="1-based page number (used with --pages-dir / --dets-dir)")
+    parser.add_argument("--dpi", type=float, default=DEFAULT_DPI, help="page PNG DPI (default: 150)")
+    parser.add_argument("--bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
+
+
+def _cmd_crop(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    out_img = crop_page(
+        image,
+        args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        zoom=args.zoom,
+    )
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _cmd_ruler(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    out_img = render_ruler(
+        image,
+        args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        step=args.step,
+        zoom=args.zoom,
+    )
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _cmd_columns(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    runs = scan_ink_columns(
+        image,
+        args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        threshold=args.threshold,
+        min_gap=args.min_gap,
+    )
+    if args.json:
+        print(json.dumps(runs, ensure_ascii=False, indent=2))
+    else:
+        for run in runs:
+            print(
+                f"x {run['x0']:7.1f} .. {run['x1']:7.1f}  "
+                f"(width {run['width']:5.1f})  center {run['center']:7.1f}  ink={run['ink_pixels']}"
+            )
+    return 0
+
+
+def _cmd_ink_bbox(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    found = ink_bbox(
+        image,
+        args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        threshold=args.threshold,
+    )
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=2))
+    elif found is None:
+        print("no ink")
+    else:
+        print(f"ink bbox {args.bbox_space}: {found['bbox']} (ink_ratio={found['ink_ratio']})")
+    return 0
+
+
+def _cmd_notes(args: argparse.Namespace) -> int:
+    dets = _resolve_dets(args)
+    rows = query_detections(
+        dets,
+        y0=args.y0,
+        y1=args.y1,
+        x0=args.x0,
+        x1=args.x1,
+        cls_prefix=None if args.cls_prefix == "all" else args.cls_prefix,
+    )
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+    else:
+        for row in rows:
+            print(
+                f"x={row['cx']:7.1f} y={row['cy']:7.1f} {row['cls']:<16} "
+                f"w={row['width']:5.1f} conf={row['conf']}"
+            )
+    return 0
+
+
+def _cmd_annotate(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    dets = _resolve_dets(args)
+    out_img = annotate_page(
+        image,
+        dets,
+        bbox=args.bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        zoom=args.zoom,
+        start_measure=args.start_measure,
+    )
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _cmd_stack(args: argparse.Namespace) -> int:
+    out_img = stack_crops(
+        args.src_image,
+        args.src_bbox,
+        args.dst_image,
+        args.dst_bbox,
+        src_dpi=args.src_dpi,
+        dst_dpi=args.dst_dpi,
+        width=args.width,
+    )
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_crop = sub.add_parser("crop", help="crop a coordinate box from a page PNG")
+    _add_page_source_args(p_crop)
+    p_crop.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_crop.add_argument("--zoom", type=float, default=1.0)
+    p_crop.add_argument("-o", "--output", required=True)
+    p_crop.set_defaults(func=_cmd_crop)
+
+    p_ruler = sub.add_parser("ruler", help="crop a band and overlay an x-ruler")
+    _add_page_source_args(p_ruler)
+    p_ruler.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ruler.add_argument("--step", type=float, default=50.0)
+    p_ruler.add_argument("--zoom", type=float, default=2.0)
+    p_ruler.add_argument("-o", "--output", required=True)
+    p_ruler.set_defaults(func=_cmd_ruler)
+
+    p_cols = sub.add_parser("columns", help="scan horizontal ink runs inside a band")
+    _add_page_source_args(p_cols)
+    p_cols.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_cols.add_argument("--threshold", type=int, default=128)
+    p_cols.add_argument("--min-gap", type=float, default=8.0)
+    p_cols.add_argument("--json", action="store_true")
+    p_cols.set_defaults(func=_cmd_columns)
+
+    p_ink = sub.add_parser("ink-bbox", help="report tight ink bbox inside a window")
+    _add_page_source_args(p_ink)
+    p_ink.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ink.add_argument("--threshold", type=int, default=128)
+    p_ink.add_argument("--json", action="store_true")
+    p_ink.set_defaults(func=_cmd_ink_bbox)
+
+    p_notes = sub.add_parser("notes", help="query OMR detection boxes in a coordinate band")
+    dets_src = p_notes.add_mutually_exclusive_group(required=True)
+    dets_src.add_argument("--dets", help="path to dets_*.json")
+    dets_src.add_argument("--dets-dir", help="directory containing *_pNN.dets_*.json")
+    p_notes.add_argument("--page", type=int)
+    p_notes.add_argument("--y0", type=float)
+    p_notes.add_argument("--y1", type=float)
+    p_notes.add_argument("--x0", type=float)
+    p_notes.add_argument("--x1", type=float)
+    p_notes.add_argument("--cls-prefix", default="note", help="class prefix filter or 'all'")
+    p_notes.add_argument("--json", action="store_true")
+    p_notes.set_defaults(func=_cmd_notes)
+
+    p_ann = sub.add_parser("annotate", help="overlay OMR detections onto a page or crop")
+    _add_page_source_args(p_ann)
+    ann_dets = p_ann.add_mutually_exclusive_group(required=True)
+    ann_dets.add_argument("--dets", help="path to dets_*.json")
+    ann_dets.add_argument("--dets-dir", help="directory containing *_pNN.dets_*.json")
+    p_ann.add_argument("--bbox", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ann.add_argument("--zoom", type=float, default=1.0)
+    p_ann.add_argument("--start-measure", type=int)
+    p_ann.add_argument("-o", "--output", required=True)
+    p_ann.set_defaults(func=_cmd_annotate)
+
+    p_stack = sub.add_parser("stack", help="stack source crop above rendered crop")
+    p_stack.add_argument("--src-image", required=True)
+    p_stack.add_argument("--src-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--dst-image", required=True)
+    p_stack.add_argument("--dst-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--src-dpi", type=float, default=DEFAULT_DPI)
+    p_stack.add_argument("--dst-dpi", type=float, default=200.0)
+    p_stack.add_argument("--width", type=int, default=1800)
+    p_stack.add_argument("-o", "--output", required=True)
+    p_stack.set_defaults(func=_cmd_stack)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except (RuntimeError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
