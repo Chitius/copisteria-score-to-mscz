@@ -41,7 +41,8 @@
 
 ## 实测踩坑备忘
 
-- **`.mscx` 拍号跨谱表继承**：MuseScore 通常只在顶谱表写 `<TimeSig>`。所有遍历 `.mscx` 小节并需要拍号的逻辑，**一律复用** `scorepipe.core.mscx_invariants.iter_measures_with_meter(doc)`，禁止手写 `meters.get(id(staff), Fraction(4, 4))`。
+- **`.mscx` 拍号跨谱表继承**：MuseScore 3 与手改文件通常只在顶谱表写 `<TimeSig>`（4.6.5 实测变拍时每个谱表都写，但两种形态都必须容忍）。所有遍历 `.mscx` 小节并需要拍号的逻辑，**一律复用** `scorepipe.core.mscx_invariants.iter_measures_with_meter(doc)`，禁止手写 `meters.get(id(staff), ...)`。它的规则：小节自己写了 `<TimeSig>` 就用它；从没写过的谱表跟随共享时间线；写过但共享时间线此后变过拍号的谱表以共享值为准（否则次谱表会永远停在旧拍号）。`musescore_ticks.element_written(element, measure)` 的 `measure` 是生效拍号（`Fraction(3, 4)`），`durationType=measure` 缺它时返回 `None`（未知），**不会**猜成一拍。
+- **`.mscx` 谱表节点**：真实文件里 `<Part><Staff>` 是乐器元数据节点（MuseScore 3 方言还带 `id="1"`），没有 `<Measure>`；取谱表一律用 `doc.staves()`，不要 `doc.root.iter("Staff")`。全小节休止的标准写法 `<Rest><durationType>measure</durationType><duration>3/4</duration>` 必须原样保留，不要重写成附点时值。
 - **MusicXML 有效拍号**：单点查询某小节生效拍号时用 `doc.effective_time_signature(measure)`，不要用 `doc.time_signature(measure) or (4.0, 4.0)`。
 - **MuseScore 多页导出排序**：超过 9 页时 MuseScore 输出 `-1.svg` .. `-10.svg`（不补零），必须用 `proof_sheet._page_sort_key` 数值排序，不能直接字典序 `sorted()`。
 - **循环变量作用域**：在 `page_restore.py` 等多段循环同函数里注意避免沿用上一段循环变量（如 `pitch` vs `start_pitch`）；处理 `direction` cursor 时务必覆盖 `note`、`backup`、`forward` 三类标签。

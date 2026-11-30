@@ -120,12 +120,21 @@ def normalize_explicit_durations(doc: MsxcDocument) -> tuple[int, list[str]]:
     it equals a legal note value (with up to two dots) it is converted to
     ``durationType``/``dots``; otherwise it is kept verbatim and stale type/dot
     children are removed so MuseScore reads the exact fraction.
+
+    A whole-measure rest (``<durationType>measure</durationType>``) is left exactly as it is.
+    MuseScore writes the bar length into its ``<duration>`` (measured: ``3/4`` in 3/4, ``1/2``
+    in 2/4, ``5/8`` in 5/8, ``96/128``), and the rest draws itself from the metre.  Rewriting it
+    turned the standard measure rest into a dotted half (3/4) or stripped its ``durationType``
+    entirely (5/4), which is a *different symbol* on the page, not a shorter rest.
     """
     changed = 0
     for _staff, _index, measure in doc.iter_measures():
         for voice in measure.findall("voice"):
             for element in list(voice):
                 if element.tag not in ("Chord", "Rest"):
+                    continue
+                if element.findtext("durationType") == "measure":
+                    # The bar length in <duration> is MuseScore's own standard spelling.
                     continue
                 explicit = element.findtext("duration")
                 if explicit:

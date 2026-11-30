@@ -104,7 +104,8 @@ def signature_timeline(doc: MsxcDocument) -> list[tuple[int, Fraction]]:
     """The first staff that declares time signatures, as `(measure_index, metre)` events.
 
     MuseScore prints the signature on the top staff of a system; the others inherit it.  This is
-    the timeline a staff without its own signature has to follow.
+    the timeline a staff without its own signature has to follow (the *shared* timeline of
+    :func:`iter_measures_with_meter`).
     """
     for staff in doc.staves():
         events: list[tuple[int, Fraction]] = []
@@ -132,23 +133,59 @@ def meter_at(events: list[tuple[int, Fraction]], index: int) -> Fraction:
     return meter
 
 
-def iter_measures_with_meter(doc: MsxcDocument):
-    """Yield ``(staff, index, measure, meter)`` with shared-timeline fallback.
+def measure_time_signature(measure) -> Fraction | None:
+    """The signature ``measure`` writes itself, as a whole-note fraction, or ``None``.
 
-    MuseScore writes the time signature on the top staff only; a staff without its own
-    ``<TimeSig>`` inherits the first staff's signature timeline.  Once a staff declares a
-    signature of its own, it tracks its own metre from that measure onward.
+    The first ``<TimeSig>`` wins: that is the one :func:`measure_expected_fraction` reads, so the
+    two helpers cannot disagree about a measure that carries more than one signature node.
     """
-    fallback = signature_timeline(doc)
-    meters: dict[int, Fraction] = {}
+    node = next(measure.iter("TimeSig"), None)
+    if node is None:
+        return None
+    try:
+        return Fraction(int(node.findtext("sigN") or 4), int(node.findtext("sigD") or 4))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def iter_measures_with_meter(doc: MsxcDocument):
+    """Yield ``(staff, index, measure, meter)`` following MuseScore's signature timeline.
+
+    Rule
+    ----
+    1. A measure that writes its own ``<TimeSig>`` uses that signature, on every staff; it also
+       becomes that staff's *own* signature from this measure on.
+    2. A staff that never wrote a signature follows the shared timeline
+       (:func:`signature_timeline`, the first staff that declares signatures), so a metre change
+       printed on the top staff is seen by every staff.
+    3. A staff that wrote a signature earlier keeps using it -- **unless the shared timeline
+       changed after that signature was written**.  Then the shared value wins and is adopted by
+       the staff.  Without that fallback a lower staff that wrote 4/4 in m1 would stay in 4/4 for
+       the whole score while the top staff moves to 3/4 in m5.  A staff whose own signature the
+       shared timeline never contradicted keeps it, so a genuinely different (local) signature
+       survives instead of being overwritten by the top staff's metre.
+    """
+    shared = signature_timeline(doc)
+    own: dict[object, tuple[int, Fraction]] = {}
     for staff, index, measure in doc.iter_measures():
-        meter = meters[id(staff)] if id(staff) in meters else meter_at(fallback, index)
-        for time in measure.iter("TimeSig"):
-            try:
-                meter = Fraction(int(time.findtext("sigN") or 4), int(time.findtext("sigD") or 4))
-                meters[id(staff)] = meter
-            except (ValueError, ZeroDivisionError):
-                pass
+        declared = measure_time_signature(measure)
+        if declared is not None:
+            meter = declared
+            own[staff] = (index, declared)
+        else:
+            shared_now = meter_at(shared, index)
+            remembered = own.get(staff)
+            if remembered is None:
+                meter = shared_now
+            else:
+                written_at, value = remembered
+                if value == shared_now or shared_now == meter_at(shared, written_at):
+                    meter = value
+                else:
+                    # The staff's own signature is stale: the shared timeline moved on after it
+                    # was written and this staff never re-declared the change.
+                    meter = shared_now
+                    own[staff] = (index, shared_now)
         yield staff, index, measure, meter
 
 

@@ -220,7 +220,7 @@ def normalize_tuplets(voice: ElementTree.Element, measure: Fraction) -> tuple[in
             edits += 1
             continue
         if delta > 0:
-            changed, remaining = _trim_tuplet(voice, span, delta)
+            changed, remaining = _trim_tuplet(voice, span, delta, measure)
             edits += changed
             if remaining > 0:
                 return 0, f"tuplet at {float(span.start):g} still {float(remaining):g} too long"
@@ -317,8 +317,24 @@ def _remove_tuplet_markers(voice: ElementTree.Element, node: ElementTree.Element
     voice.remove(children[start])
 
 
-def _trim_tuplet(voice: ElementTree.Element, span: TupletSpan, excess: Fraction) -> tuple[int, Fraction]:
-    """Remove/shorten direct tail elements of a tuplet; return (edits, remaining)."""
+def _trim_tuplet(
+    voice: ElementTree.Element,
+    span: TupletSpan,
+    excess: Fraction,
+    measure: Fraction,
+) -> tuple[int, Fraction]:
+    """Remove/shorten direct tail elements of a tuplet; return (edits, remaining).
+
+    ``excess`` is measured in the tuplet's own *written* unit.  A nested tuplet contributes its
+    **nominal** (sounding) span to the parent's written total (``voice_timeline`` adds
+    ``span.nominal`` when the child opens), so a nested tuplet can only be removed whole when
+    ``span.nominal <= excess`` and the excess shrinks by ``nominal``, not by ``written``: using
+    ``written`` (which is always larger, ``base * actualNotes``) removed too little and the
+    parent stayed overfull.
+
+    Grace chords are skipped: they consume no time, so they can never absorb the excess, and
+    removing one deletes a note from the score without shortening the bar.
+    """
     bounds = _tuplet_bounds(voice, span.node)
     if bounds is None:
         return 0, excess
@@ -334,24 +350,29 @@ def _trim_tuplet(voice: ElementTree.Element, span: TupletSpan, excess: Fraction)
             index -= 1
             continue
         if child.tag == "Tuplet":
-            # A nested tuplet can only be removed whole.
+            # A nested tuplet can only be removed whole, and it eats `nominal` of the parent.
             child_span = _span_for_node(span, child)
             if child_span is None:
                 break
-            if child_span.written <= excess:
+            if child_span.nominal <= excess:
                 child_bounds = _tuplet_bounds(voice, child)
                 if child_bounds is None:
                     break
                 for position in range(child_bounds[0], child_bounds[1] + 1):
                     voice.remove(children[position])
-                excess -= child_span.written
+                excess -= child_span.nominal
                 edited += 1
                 children = list(voice)
                 index = min(index, len(children) - 1)
                 continue
             break
         if child.tag in ("Chord", "Rest") and _is_direct_child(span, child):
-            written = element_written(child) or Fraction(0)
+            if is_grace(child):
+                index -= 1
+                continue
+            written = element_written(child, measure)
+            if written is None:
+                break
             if written <= excess:
                 voice.remove(child)
                 excess -= written
@@ -465,7 +486,7 @@ def make_voice_exact(
 
     working = copy.deepcopy(voice)
     if timeline.end > expected:
-        changed, remaining = _trim_tail(working, timeline.end - expected, log)
+        changed, remaining = _trim_tail(working, timeline.end - expected, log, expected)
         if remaining > 0:
             return 0, f"cannot remove {float(remaining):g} whole notes from the tail"
     else:
@@ -502,8 +523,14 @@ def _trim_tail(
     voice: ElementTree.Element,
     excess: Fraction,
     log: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] | None = None,
+    measure: Fraction | None = None,
 ) -> tuple[int, Fraction]:
-    """Trim depth-0 Chord/Rest tails; never cut through a tuplet."""
+    """Trim depth-0 Chord/Rest tails; never cut through a tuplet.
+
+    ``measure`` is the metre in force: a whole-measure rest has no duration of its own and can
+    only be measured against it (see :func:`element_written`).  An element whose written length
+    cannot be determined stops the walk instead of being deleted as if it were zero.
+    """
     children = list(voice)
     depths = _depths(voice)
     item_indices = [
@@ -530,7 +557,9 @@ def _trim_tail(
     while index > last_chord and excess > 0:
         child = children[index]
         if child.tag == "Rest" and depths[index] == 0:
-            written = element_written(child) or Fraction(0)
+            written = element_written(child, measure)
+            if written is None:
+                break
             if written <= excess:
                 voice.remove(child)
                 if log is not None:
@@ -566,7 +595,9 @@ def _trim_tail(
             # Removing a grace note would not shorten the bar.
             index -= 1
             continue
-        written = element_written(child) or Fraction(0)
+        written = element_written(child, measure)
+        if written is None:
+            break
         if written <= excess:
             voice.remove(child)
             if log is not None:

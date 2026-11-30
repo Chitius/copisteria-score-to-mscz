@@ -184,9 +184,14 @@ def tuplet_nominal(tuplet: ElementTree.Element) -> Fraction:
     return tuplet_base(tuplet) * normal
 
 
-def element_ticks(element: ElementTree.Element) -> int:
-    """Written ticks for one Chord/Rest (``durationType``+dots or ``duration``)."""
-    written = element_written(element)
+def element_ticks(element: ElementTree.Element, measure: Fraction | None = None) -> int:
+    """Written ticks for one Chord/Rest (``durationType``+dots or ``duration``).
+
+    ``measure`` is the metre in force; it is required for a whole-measure rest (see
+    :func:`element_written`).  An unmeasurable element reports ``-1`` (MuseScore's invalid tick
+    sentinel) instead of a guessed length.
+    """
+    written = element_written(element, measure)
     if written is None:
         return -1
     return fraction_ticks(written)
@@ -207,52 +212,67 @@ def is_grace(element: ElementTree.Element) -> bool:
 def element_written(element: ElementTree.Element, measure: Fraction | None = None) -> Fraction | None:
     """Written duration of a Chord/Rest in whole notes.
 
-    MuseScore's reader is **order sensitive**: ``<duration>`` sets ticks
-    directly, ``<durationType>`` sets ticks from the type plus the dots seen *so
-    far*, and a later ``<dots>`` only changes the layout/dot count.  The mscx
-    writer therefore emits ``<dots>`` before ``<durationType>``.  Reading in
-    order here is what makes a malformed ``durationType``/``dots`` pair visible
-    instead of silently over-crediting the note.
+    MuseScore's reader is **order sensitive** for ``durationType``/``dots``: ``<durationType>``
+    sets ticks from the type plus the dots seen *so far*, and a later ``<dots>`` only changes the
+    layout/dot count.  The mscx writer therefore emits ``<dots>`` before ``<durationType>``.
+    Reading them in order here is what makes a malformed ``durationType``/``dots`` pair visible
+    instead of silently over-crediting the note.  An explicit ``<duration>`` is authoritative
+    whatever its position (``rw/read500/tread.cpp`` prefers it over the type), so it wins.
 
-    A grace chord is always zero: its ``durationType`` describes the slash/appoggiatura
-    glyph, not time in the bar.
+    ``measure`` is the **metre in force** as a whole-note fraction (``Fraction(3, 4)`` for 3/4),
+    not the measure element.  It is required for ``<durationType>measure</durationType>``: that
+    element has no duration of its own, it means "the whole bar".  Without that context this
+    function returns ``None`` -- *unknown*, never a fabricated length.  Before this rule a bare
+    measure rest fell through to the quarter-note default and was reported as 480 ticks (one
+    beat), which silently corrupted every caller that trims or measures voices.
+
+    A grace chord is always zero: its ``durationType`` describes the slash/appoggiatura glyph,
+    not time in the bar.  An unknown *note* value falls back to a quarter, which is exactly what
+    MuseScore's ``TDuration`` default does for a type it cannot parse.
     """
     if is_grace(element):
         return Fraction(0)
     if element.tag not in ("Chord", "Rest"):
         return measure
-    ticks: Fraction | None = None
+    explicit: Fraction | None = None
+    typed: Fraction | None = None
+    needs_metre = False
     dots = 0
     saw_type = False
     for child in element:
         if child.tag == "duration":
             try:
-                ticks = Fraction(child.text or "")
+                explicit = Fraction(child.text or "")
             except (ValueError, ZeroDivisionError):
                 pass
         elif child.tag == "durationType":
             saw_type = True
             name = (child.text or "").strip()
-            if name == "measure" and measure is not None:
-                ticks = measure
+            if name == "measure":
+                needs_metre = True
+                typed = measure
             else:
-                base = BASE_WHOLE.get(name, Fraction(1, 4))
-                ticks = base * _dot_multiplier(dots)
+                needs_metre = False
+                typed = BASE_WHOLE.get(name, Fraction(1, 4)) * _dot_multiplier(dots)
         elif child.tag == "dots":
             try:
                 dots = int(child.text or 0)
             except (TypeError, ValueError):
                 dots = 0
-    if ticks is not None:
-        return ticks
+    if explicit is not None:
+        return explicit
+    if typed is not None:
+        return typed
+    if needs_metre:
+        # `<durationType>measure</durationType>` without a metre: the length is unknown, and a
+        # default would be a lie the callers cannot detect.
+        return None
     if not saw_type:
-        # A Rest created by the reader starts as a measure rest; a Chord starts
-        # as a quarter note.
-        if element.tag == "Rest" and measure is not None:
-            return measure
+        # A Rest created by the reader starts as a measure rest; a Chord starts as a quarter note.
         if element.tag == "Chord":
             return Fraction(1, 4)
-    return measure
+        return measure
+    return None
 
 
 @dataclass(frozen=True)

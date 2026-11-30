@@ -66,7 +66,14 @@ class SplitChordFragments:
 
 
 def _staff(doc: MsxcDocument, staff_id: str):
-    for staff in doc.root.iter("Staff"):
+    """The score staff with ``staff_id``, skipping the ``<Part><Staff>`` metadata nodes.
+
+    ``MsxcDocument.staves()`` keeps only nodes with ``<Measure>`` children.  Iterating
+    ``doc.root.iter("Staff")`` hits the ``<Part><Staff>`` instrument node MuseScore writes
+    first (no measures) and, in the MuseScore 3 dialect, that node even carries
+    ``id="1"`` -- which made this pass return the metadata node and silently do nothing.
+    """
+    for staff in doc.staves():
         if staff.get("id") == staff_id:
             return staff
     return None

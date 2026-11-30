@@ -6,6 +6,7 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument, has_text, note_count
+from ..core.mscx_invariants import iter_measures_with_meter
 from ..core.musescore_ticks import (
     element_written,
     measure_expected_fraction,
@@ -128,7 +129,7 @@ class DropSecondaryVoiceRests:
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
         changed = 0
-        for _staff, _index, measure in doc.iter_measures():
+        for _staff, _index, measure, meter in iter_measures_with_meter(doc):
             voices = doc.voices(measure)
             if len(voices) < 2:
                 continue
@@ -140,7 +141,7 @@ class DropSecondaryVoiceRests:
                     continue
                 if not voice.findall("Chord"):
                     continue
-                changed += _hide_secondary_rests(voice, measure_expected_fraction(measure))
+                changed += _hide_secondary_rests(voice, measure_expected_fraction(measure, meter))
         return PassResult(changed=changed)
 
 
@@ -201,14 +202,15 @@ class NormalizeRangeSpanners:
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
         changed = 0
-        for _staff, _index, measure in doc.iter_measures():
+        for _staff, _index, measure, meter in iter_measures_with_meter(doc):
             voices = doc.voices(measure)
             if len(voices) < 2:
                 continue
             primary = next((voice for voice in voices if voice.findall("Chord")), None)
             if primary is None:
                 continue
-            targets = _anchor_map(primary, measure_expected_fraction(measure))
+            expected = measure_expected_fraction(measure, meter)
+            targets = _anchor_map(primary, expected)
             for voice in voices:
                 if voice is primary or has_text(voice):
                     continue
@@ -219,9 +221,7 @@ class NormalizeRangeSpanners:
                     anchor = _next_anchor(voice, spanner)
                     if anchor is None:
                         continue
-                    target = targets.get(
-                        round(_anchor_tick(voice, anchor, measure_expected_fraction(measure)), 4)
-                    )
+                    target = targets.get(round(_anchor_tick(voice, anchor, expected), 4))
                     if target is None:
                         continue
                     voice.remove(spanner)
@@ -313,12 +313,25 @@ class HidePickupLeadingRest:
     )
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
-        staff = next((s for s in doc.root.iter("Staff") if s.get("id") == "1"), None)
+        # ``doc.staves()`` only returns nodes that carry ``<Measure>`` children.  Walking
+        # ``doc.root.iter("Staff")`` instead hits the ``<Part><Staff>`` *instrument metadata*
+        # node MuseScore writes before the score staves (it has no measures), and the pass then
+        # no-ops silently on a real .mscx.
+        staves = doc.staves()
+        staff = next((s for s in staves if s.get("id") == "1"), staves[0] if staves else None)
         if staff is None:
             return PassResult()
         measure = staff.find("Measure")
         if measure is None:
             return PassResult()
+        meter = next(
+            (
+                measure_meter
+                for _owner, _index, candidate, measure_meter in iter_measures_with_meter(doc)
+                if candidate is measure
+            ),
+            None,
+        )
         changed = 0
         for voice in measure.findall("voice"):
             children = list(voice)
@@ -328,7 +341,7 @@ class HidePickupLeadingRest:
             first_chord = next((child for child in children if child.tag == "Chord"), None)
             if first_chord is None or children.index(rest) > children.index(first_chord):
                 continue
-            if _rest_beats(rest, measure_expected_fraction(measure)) < 2.0:
+            if _rest_beats(rest, measure_expected_fraction(measure, meter)) < 2.0:
                 continue
             if rest.find("pickupPadding") is None:
                 marker = ElementTree.Element("pickupPadding")
@@ -361,19 +374,17 @@ def compact_secondary_padding(doc) -> int:
     it at the same position preserves every chord onset, including existing location
     gaps and tuplet-scaled padding. Realigning the whole voice from its final tick
     would instead move every note in that voice.
+
+    The metre comes from :func:`iter_measures_with_meter`, never from a hand-rolled
+    per-staff ``meters`` table: MuseScore usually writes ``<TimeSig>`` only on the top
+    staff, so a table keyed by staff id leaves the lower staves on a stale signature and
+    every ``voice_timeline`` in this function would measure the wrong bar.
     """
     from ..core.musescore_ticks import voice_timeline
 
     changed = 0
-    meters = {}
-    for staff, index, measure in doc.iter_measures():
-        meter = meters.get(id(staff), Fraction(1))
-        for time in measure.iter("TimeSig"):
-            try:
-                meter = Fraction(int(time.findtext("sigN") or 4), int(time.findtext("sigD") or 4))
-            except (ValueError, ZeroDivisionError):
-                pass
-        meters[id(staff)] = meter
+    for _staff, _index, measure, meter in iter_measures_with_meter(doc):
+        expected = measure_expected_fraction(measure, meter)
         voices = measure.findall("voice")
         primary = next((voice for voice in voices if voice.findall("Chord")), None)
         if primary is not None:
@@ -390,7 +401,7 @@ def compact_secondary_padding(doc) -> int:
             pads = [rest for rest in voice.findall("Rest") if rest.find("padding") is not None]
             if not pads:
                 continue
-            timeline = voice_timeline(voice, meter)
+            timeline = voice_timeline(voice, expected)
             sounding = {id(item.element): item.actual for item in timeline.items}
             for pad in pads:
                 duration = sounding.get(id(pad))
