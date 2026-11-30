@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scorepipe.producers import resolve
-from scorepipe.producers.pdf import PdfTextProducer, assign_measures, extract_words
+from scorepipe.producers.pdf import (
+    PDFTOTEXT_ENV,
+    PdfTextProducer,
+    assign_measures,
+    extract_words,
+    find_pdftotext,
+)
 
 
 def make_pdf(path: Path, text: str, x: int = 100, y: int = 700) -> None:
@@ -78,6 +86,27 @@ class PdfProducerTest(unittest.TestCase):
 
     def test_resolve_returns_a_pdf_producer(self):
         self.assertIsInstance(resolve("x.pdf", layout={"pages": []}), PdfTextProducer)
+
+    def test_extract_words_requests_utf8_encoding(self):
+        completed = mock.Mock(returncode=0, stdout="<html><body></body></html>", stderr="")
+        with mock.patch("scorepipe.producers.pdf.subprocess.run", return_value=completed) as run:
+            extract_words("score.pdf", "pdftotext")
+        self.assertEqual(
+            run.call_args.args[0],
+            ["pdftotext", "-bbox", "-enc", "UTF-8", "score.pdf", "-"],
+        )
+
+    def test_environment_variable_beats_which(self):
+        env_binary = r"C:\poppler\bin\pdftotext.exe"
+        which_binary = r"C:\other\pdftotext.exe"
+        with mock.patch.dict(os.environ, {PDFTOTEXT_ENV: env_binary}):
+            with mock.patch("scorepipe.producers.pdf.shutil.which", return_value=which_binary) as which:
+                self.assertEqual(find_pdftotext(), env_binary)
+        which.assert_not_called()
+
+    def test_explicit_path_beats_environment_variable(self):
+        with mock.patch.dict(os.environ, {PDFTOTEXT_ENV: "from-env"}):
+            self.assertEqual(find_pdftotext("explicit-pdftotext"), "explicit-pdftotext")
 
 
 if __name__ == "__main__":

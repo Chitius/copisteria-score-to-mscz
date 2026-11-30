@@ -12,6 +12,7 @@ word's text alone.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,22 +20,28 @@ from xml.etree import ElementTree
 
 from .base import FactSet
 
+#: Environment variable holding a ``pdftotext`` path when no explicit one is passed.
+PDFTOTEXT_ENV = "SCOREPIPE_PDFTOTEXT"
+
 
 def find_pdftotext(explicit: str | None = None) -> str:
     if explicit:
         return explicit
+    from_env = os.environ.get(PDFTOTEXT_ENV)
+    if from_env:
+        return from_env
     found = shutil.which("pdftotext")
     if found:
         return found
     raise RuntimeError(
-        "pdftotext not found: install poppler or pass its path / set SCOREPIPE_PDFTOTEXT"
+        f"pdftotext not found: install poppler or pass its path / set {PDFTOTEXT_ENV}"
     )
 
 
 def extract_words(pdf: str | Path, pdftotext: str | None = None) -> list[dict]:
     binary = find_pdftotext(pdftotext)
     completed = subprocess.run(
-        [binary, "-bbox", str(pdf), "-"],
+        [binary, "-bbox", "-enc", "UTF-8", str(pdf), "-"],
         capture_output=True,
         text=True,
         encoding="utf-8",
