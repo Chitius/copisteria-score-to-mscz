@@ -22,8 +22,8 @@ after them.  A pedal line is accepted only when the stroke starts right after a 
 the glyph's ``<use>`` baseline lies within :data:`PEDAL_TIE` points of the stroke, and the stroke
 is not on a staff line.  Measured with every word of twelve real pages treated as a ``Ped.``
 anchor: 0 false positives in 6821; all seven hooked, continued and plain pedal lines of five
-MuseScore 4 mock files were found.  MuseScore 3 pedal lines have not been seen yet (the local
-MuseScore 3 score has none), so a miss there is reported unresolved, never guessed.
+MuseScore 4 mock files were found.  MuseScore 3 pedal lines are still unverified (no MuseScore 3
+sample has been examined yet), so a miss there is reported unresolved, never guessed.
 """
 
 from __future__ import annotations

@@ -20,10 +20,10 @@ A non-zero exit means the file is not importable, even if `xmllint` says it vali
   it a plain grid rest and removes the time-modification.
 - **A grace note MuseScore will not keep as a grace.** MuseScore 4.6 imports `<grace/>` +
   `<type>eighth</type>` as a *real* eighth note, and a tie between two grace notes as a real note
-  too, so the bar grows by the grace's written value (Gurenge m111/m112, +0.5 beat each). Its own
-  export writes acciaccaturas as 16th graces; `normalize_grace_notes` rewrites the type and
-  `reconcile_tie_slurs` drops grace-to-grace ties. Symptoms: `mscx-measure-length` in bars that
-  the MusicXML verifier calls clean.
+  too, so the bar grows by the grace's written value (one measured score, m111/m112, +0.5 beat
+  each). Its own export writes acciaccaturas as 16th graces; `normalize_grace_notes` rewrites the
+  type and `reconcile_tie_slurs` drops grace-to-grace ties. Symptoms: `mscx-measure-length` in bars
+  that the MusicXML verifier calls clean.
 - A missing `id` on `<part>` is invalid and can also terminate the import; check the skeleton when
   bisecting.
 
@@ -33,7 +33,7 @@ Make prefixes of the score (`first 8`, `16`, `32`, ... measures), import each, a
 failing prefix. Then dump that measure and remove one construct at a time (forward, backup, tuplet
 rest, chord member). Keep the failing prefix as a regression fixture.
 
-This is how the 前前前世 10-page file was isolated to m16/m84 (`forward`) and m115 (tuplet rest).
+This is how a 10-page file was isolated to m16/m84 (`forward`) and m115 (tuplet rest).
 
 ### After the crash is fixed
 

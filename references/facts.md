@@ -66,7 +66,7 @@ because MuseScore prints a `<words>` text verbatim and a delivery would otherwis
 
 `tempo_word` declares a printed Italian tempo word that has **no metronome number** (`Vivace`,
 `Andante`, …). Without it the word is plain `<words>`, which MuseScore imports as staff text — no
-tempo effect, wrong style (this shipped in Sekai delivery v9 and FirstStep). With it the word is
+tempo effect, wrong style (an earlier delivery shipped exactly that). With it the word is
 written with a `<sound tempo>` and MuseScore makes it a real Tempo. The BPM is MuseScore's own
 Tempo-palette convention (`Grave` 35, `Largo` 50, `Lento` 52.5, `Larghetto` 63, `Adagio` 71,
 `Andante` 92, `Andantino` 94, `Moderato` 114, `Allegretto` 116, `Allegro` 144, `Vivace` 172,

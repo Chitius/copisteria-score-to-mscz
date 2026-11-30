@@ -74,8 +74,9 @@ pedal line is accepted only when the stroke is tied to the `Ped.` glyph's baseli
 staff — measured 0 false positives with every word of twelve real pages treated as a `Ped.`.
 `UNRESOLVED` rows (anchors without exactly one line, a `Ped.` with no line — the asterisk style,
 pedal lines of an export the probe does not know, e.g. MuseScore 3) must be reviewed by eye.
-Measured: Gurenge 27/27 brackets, MuseScore 4 exports 3/3 ottavas and 7/7 pedal lines, Suzume's
-`cresc.` lines matched as `line-word` and never mistaken for ottavas.
+Measured: 27/27 brackets on a 10-page vector export, MuseScore 4 exports 3/3 ottavas and 7/7
+pedal lines, and another score's `cresc.` lines matched as `line-word` and never mistaken for
+ottavas.
 
 ## Coordinate-space, credit, and provenance discipline
 
@@ -84,7 +85,7 @@ Measured: Gurenge 27/27 brackets, MuseScore 4 exports 3/3 ottavas and 7/7 pedal 
   `work/pages/*.png`), you **must** declare `"bbox_space": "image-px"` on that item; never mix the
   two silently.
 - **Printed credits**: Preserve printed role prefixes verbatim in `credits[].text` (e.g.
-  `"Composed by: ZUN"`, `"Arranged by: snekmuffin"`), and set `"justify": "left" | "center" | "right"`
+  `"Composed by: ZUN"`, `"Arranged by: <arranger>"`), and set `"justify": "left" | "center" | "right"`
   to match the page layout (left-aligned credits land in MuseScore's `poet` slot, separate from
   right-aligned `composer`).
 - **Source hashes**: Always record `producer.pdf_sha256` on facts and `source_pdf_sha256` +
