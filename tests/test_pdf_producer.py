@@ -35,12 +35,7 @@ def make_pdf(path: Path, text: str, x: int = 100, y: int = 700) -> None:
 
 
 def pdftotext_path() -> str | None:
-    found = shutil.which("pdftotext")
-    if found:
-        return found
-    # typical poppler install shipped with TeX Live on Windows
-    candidate = Path(r"S:\ProgramFiles\texlive\2024\bin\windows\pdftotext.exe")
-    return str(candidate) if candidate.is_file() else None
+    return shutil.which("pdftotext")
 
 
 class PdfProducerTest(unittest.TestCase):

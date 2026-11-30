@@ -62,9 +62,8 @@ def _find_repo(explicit: str | None) -> Path | None:
     for base in (here, here.parent, here.parent.parent):
         candidates.extend(
             [
-                base / "copisteria_src" / "copisteria-main",
                 base / "copisteria",
-                base / "musicxml_skill_dev" / "copisteria_src" / "copisteria-main",
+                base / "copisteria-main",
             ]
         )
     for candidate in candidates:

@@ -15,6 +15,12 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scorepipe.discovery import find_musescore  # noqa: E402
+
 
 def extract_mxl(source: Path, destination: Path) -> Path:
     """Extract the root MusicXML from a compressed MusicXML ``.mxl`` container."""
@@ -31,12 +37,13 @@ def extract_mxl(source: Path, destination: Path) -> Path:
 
 
 def render_pdf(musicxml: Path, pdf: Path, musescore: Path | None) -> None:
-    executable = musescore or Path(r"S:\Program Files\MuseScore 4\bin\MuseScore4.exe")
-    if not executable.exists():
-        raise FileNotFoundError(f"MuseScore not found: {executable}")
+    executable = find_musescore(str(musescore) if musescore else None)
+    if executable is None:
+        hint = f" (not found: {musescore})" if musescore else ""
+        raise RuntimeError(f"MuseScore 4 not found{hint}; pass --musescore or set MUSESCORE_EXE")
     pdf.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        [str(executable), "-f", "-o", str(pdf), str(musicxml)],
+        [executable, "-f", "-o", str(pdf), str(musicxml)],
         check=False,
         capture_output=True,
         text=True,

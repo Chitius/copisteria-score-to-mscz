@@ -1,8 +1,8 @@
 """Locate external tools without hard-coding one machine's install paths.
 
-The skill runs on more than one workstation: MuseScore may live on ``C:``, ``S:`` or in a
-portable directory.  Discovery therefore looks at, in order: an explicit path, the environment,
-``PATH``, the Windows ``App Paths`` registry, and every fixed drive's ``Program Files``.
+The skill runs on more than one workstation: MuseScore may live on any drive or in a portable
+directory.  Discovery therefore looks at, in order: an explicit path, the environment, ``PATH``,
+the Windows ``App Paths`` registry, and -- on Windows only -- every drive's ``Program Files``.
 """
 
 from __future__ import annotations
@@ -57,8 +57,11 @@ def _drive_candidates() -> list[str]:
         value = os.environ.get(variable)
         if value:
             roots.append(Path(value))
-    for letter in string.ascii_uppercase:
-        roots.append(Path(f"{letter}:\\Program Files"))
+    if os.name == "nt":
+        # Unmapped drive letters only mean something on Windows; elsewhere this would just
+        # manufacture 26 meaningless relative paths.
+        for letter in string.ascii_uppercase:
+            roots.append(Path(f"{letter}:\\Program Files"))
     candidates = [str(root / WINDOWS_RELATIVE) for root in roots]
     candidates.extend(
         [
