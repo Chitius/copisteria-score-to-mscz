@@ -67,7 +67,23 @@ def make_map(doc: Document) -> dict:
     return score_map(doc)
 
 
+def _load(path: str) -> Document:
+    """Load MusicXML, turning an unreadable file into an operator-facing error."""
+    try:
+        return Document.load(path)
+    except (ElementTree.ParseError, OSError) as error:
+        raise RuntimeError(f"cannot read {path}: not a valid MusicXML file ({error})") from None
+
+
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except RuntimeError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Map/apply constrained notation patches and corrections")
     sub = parser.add_subparsers(dest="command", required=True)
     mapping = sub.add_parser("map", help="write note anchors for an agent")
@@ -82,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     apply.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
     apply.add_argument("--dets-dir", help="directory of *_pNN.dets*.json for bbox detection check")
     apply.add_argument("--pdf", help="optional source PDF for source_pdf_sha256 verification")
-    apply.add_argument("--dpi", type=int, default=150)
+    apply.add_argument("--dpi", type=float, default=None,
+                       help="page PNG DPI for pdf-points bboxes (default: infer from the PNG, else 150)")
     apply.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     apply.add_argument("-o", "--output", required=True)
     accept = sub.add_parser("accept", help="promote proposed patches or corrections to accepted")
@@ -101,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         if duplicates:
             print("duplicate index: " + ", ".join(str(index) for index in duplicates))
             return 1
-        doc = Document.load(args.musicxml) if args.musicxml else None
+        doc = _load(args.musicxml) if args.musicxml else None
         xml_sha = sha256_file(args.musicxml) if args.musicxml else None
         pdf_sha = sha256_file(args.pdf) if getattr(args, "pdf", None) else None
         if args.corrections:
@@ -159,14 +176,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "map":
-        doc = Document.load(args.input)
+        doc = _load(args.input)
         payload = make_map(doc)
         payload["musicxml_sha256"] = sha256_file(args.input)
         Path(args.output).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"wrote {args.output}")
         return 0
 
-    doc = Document.load(args.input)
+    doc = _load(args.input)
     xml_sha = sha256_file(args.input)
     pdf_sha = sha256_file(args.pdf) if getattr(args, "pdf", None) else None
     if args.corrections:

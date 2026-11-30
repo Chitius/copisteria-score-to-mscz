@@ -357,5 +357,30 @@ class PatchesAcceptSubsetTest(_TempCase):
         self.assertNotEqual(raised.exception.code, 0)
 
 
+class UnreadableMusicXmlTest(_TempCase):
+    """A truncated score is an operator error, not a traceback."""
+
+    def test_map_reports_an_unreadable_file_and_exits_one(self):
+        work = self._tmp()
+        broken = work / "broken.musicxml"
+        broken.write_text("<?xml version=\"1.0\"?><score-partwise>", encoding="utf-8")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = patch_script.main(["map", "--input", str(broken), "-o", str(work / "map.json")])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read", stderr.getvalue())
+        self.assertIn(str(broken), stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+        self.assertFalse((work / "map.json").exists())
+
+    def test_apply_dpi_defaults_to_inference(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as raised:
+                patch_script.main(["apply", "--help"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("infer", stdout.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
