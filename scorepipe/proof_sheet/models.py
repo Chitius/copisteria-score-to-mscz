@@ -17,7 +17,36 @@ DETECT_WIDTH = 1500
 TALL_PAGE_HEIGHT = 30.0
 # MuseScore's SVG export writes exact barlines as ``<polyline class="BarLine">``; both staves of a
 # grand staff emit their own segment, so the system is the union of the overlapping segments.
-SVG_BARLINE = re.compile(r'<polyline class="BarLine"[^>]*?points="([^"]*)"')
+# The *order* of the attributes is the writer's business (a re-saved or hand-edited SVG may put
+# ``points`` before ``class``, single-quote the values, or add another class token), so the
+# elements are matched structurally and their attributes read by name.
+_POLYLINE = re.compile(r"<polyline\b[^>]*>", re.DOTALL)
+_ATTRIBUTE = re.compile(r"""([A-Za-z_:][-\w:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+class _SvgBarLine:
+    """The ``points`` of every ``<polyline class="BarLine">`` in an SVG, in document order.
+
+    Keeps the ``.findall(text)`` spelling the SVG reader uses, but no longer depends on the
+    export writing ``class`` before ``points`` in double quotes.
+    """
+
+    def findall(self, text: str) -> list[str]:
+        found: list[str] = []
+        for tag in _POLYLINE.findall(text):
+            attributes = {
+                name: double if double != "" else single
+                for name, double, single in _ATTRIBUTE.findall(tag)
+            }
+            if "BarLine" not in (attributes.get("class") or "").split():
+                continue
+            points = attributes.get("points")
+            if points:
+                found.append(points)
+        return found
+
+
+SVG_BARLINE = _SvgBarLine()
 SVG_VIEWBOX = re.compile(r'viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"')
 SVG_X_TOLERANCE = 8.0  # a double barline is two elements a few units apart
 SVG_MIN_CELL = 12.0  # narrower than this is a sliver, not a measure

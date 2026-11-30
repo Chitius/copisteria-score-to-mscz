@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from pathlib import Path
 from xml.etree import ElementTree
 
 from .base import FactSet
+from ..core.process import POPPLER_TIMEOUT, run_tool
 
 #: Environment variable holding a ``pdftotext`` path when no explicit one is passed.
 PDFTOTEXT_ENV = "SCOREPIPE_PDFTOTEXT"
@@ -40,12 +40,10 @@ def find_pdftotext(explicit: str | None = None) -> str:
 
 def extract_words(pdf: str | Path, pdftotext: str | None = None) -> list[dict]:
     binary = find_pdftotext(pdftotext)
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-bbox", "-enc", "UTF-8", str(pdf), "-"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdftotext",
     )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")

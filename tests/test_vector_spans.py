@@ -351,7 +351,7 @@ class PageSvgTest(unittest.TestCase):
 
     def test_the_svg_is_clean_when_the_binary_writes_to_stdout_and_stderr(self):
         fake_run, calls = self._fake_pdftocairo()
-        with patch("scorepipe.vector_spans.subprocess.run", side_effect=fake_run):
+        with patch("subprocess.run", side_effect=fake_run):
             svg = page_svg("score.pdf", 3, pdftocairo="pdftocairo")
         self.assertEqual(svg, "<svg>real</svg>")
         args, kwargs = calls[0]
@@ -361,7 +361,7 @@ class PageSvgTest(unittest.TestCase):
 
     def test_a_failed_run_raises_a_runtime_error_like_page_bbox(self):
         fake_run, _ = self._fake_pdftocairo(returncode=1, stderr="Syntax Error: broken pdf", svg=None)
-        with patch("scorepipe.vector_spans.subprocess.run", side_effect=fake_run):
+        with patch("subprocess.run", side_effect=fake_run):
             with self.assertRaisesRegex(RuntimeError, "pdftocairo failed: Syntax Error"):
                 page_svg("score.pdf", 1, pdftocairo="pdftocairo")
 

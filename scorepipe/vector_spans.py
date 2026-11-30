@@ -32,12 +32,12 @@ import collections
 import html
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .core.line_words import has_line_word, is_gradual_word
+from .core.process import run_tool
 
 #: The line starts this many points right of the anchor.  True matches sit at 2.3-2.6 pt on both
 #: MuseScore generations; 15 pt let systems that share a left margin pair with each other's lines.
@@ -162,10 +162,10 @@ def find_tool(name: str, explicit: str | None = None, env: str | None = None) ->
 
 def page_bbox(pdf: str | Path, page: int, pdftotext: str | None = None) -> str:
     binary = find_tool("pdftotext", pdftotext)
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-f", str(page), "-l", str(page), "-bbox", "-enc", "UTF-8", str(pdf), "-"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=PROBE_TIMEOUT,
+        what="pdftotext",
     )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")
@@ -176,10 +176,10 @@ def page_svg(pdf: str | Path, page: int, pdftocairo: str | None = None) -> str:
     binary = find_tool("pdftocairo", pdftocairo)
     with tempfile.TemporaryDirectory() as tmp:
         stem = Path(tmp) / "page"
-        completed = subprocess.run(
+        completed = run_tool(
             [binary, "-svg", "-f", str(page), "-l", str(page), str(pdf), str(stem)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=PROBE_TIMEOUT,
+            what="pdftocairo",
         )
         if completed.returncode != 0:
             raise RuntimeError(f"pdftocairo failed: {(completed.stderr or '').strip()[:500]}")

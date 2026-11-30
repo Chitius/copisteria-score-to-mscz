@@ -103,7 +103,7 @@ class RebaseMeasures:
                         measure.remove(element)
                         moved += 1
             for measure in measures:
-                _shrink_backups(measure)
+                _shrink_backups(doc, measure)
         return PassResult(changed=moved)
 
 
@@ -160,26 +160,24 @@ def _max_voice(measure, staff: str) -> int:
     return max(used, default=0)
 
 
-def _shrink_backups(measure) -> None:
+def _shrink_backups(doc: Document, measure) -> None:
     """After removing overflow notes, the block's closing backup must match what is left.
 
     Only shorten: a backup may legitimately be shorter than the block before it (the OMR writes
     a partial rewind for an overlapping rest, e.g. one scan, m16 backup 4 after 28 ticks). Rewriting
     such a backup to the block length moved that rest to the barline.
+
+    The block length is the cursor distance between the child after the previous backup and the
+    backup itself -- the same :func:`scorepipe.core.document.measure_slots` walk that gives every
+    note its onset, so a ``<forward>`` or a ``<chord/>`` member is counted exactly once.
     """
     children = list(measure)
+    slots = doc.measure_slots(measure)
     start = 0
     for index, child in enumerate(children):
         if child.tag != "backup":
             continue
-        end = 0
-        for item in children[start:index]:
-            if item.tag == "note" and item.find("chord") is not None:
-                continue
-            if item.tag in ("note", "forward", "rest"):
-                text = item.findtext("duration")
-                if text is not None:
-                    end += int(text)
+        end = int(round(slots[index][1] - slots[start][1]))
         duration = child.find("duration")
         if duration is not None:
             current = int(duration.text or 0)
@@ -285,7 +283,7 @@ class DropOverflowRests:
                             changed += 1
                             touched = True
                 if touched:
-                    _shrink_backups(measure)
+                    _shrink_backups(doc, measure)
         return PassResult(changed=changed)
 
 

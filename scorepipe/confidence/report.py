@@ -135,7 +135,8 @@ def build_page(
     tokens = data.get("tokens") or {}
     changes = {int(entry["sym"]): entry for entry in data.get("changes") or []}
 
-    page = Image.open(job.page).convert("RGB")
+    with Image.open(job.page) as opened:
+        page = opened.convert("RGB")
     width, height = page.size
 
     rows: list[dict] = []

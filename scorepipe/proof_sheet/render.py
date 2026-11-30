@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Sequence
 from xml.etree import ElementTree
 
+from ..core.page_order import page_sort_key as _page_sort_key
+from ..core.process import MUSESCORE_TIMEOUT, POPPLER_TIMEOUT, run_tool
 from .models import A4_HEIGHT, A4_WIDTH, RENDER_DPI, TALL_PAGE_HEIGHT
 from .svg import parse_svg_measures
 
@@ -126,16 +128,6 @@ def copy_header(source: Path, page: Path, target: Path) -> list[tuple[str, str]]
     return added
 
 
-def _page_sort_key(path: Path) -> tuple[int, str]:
-    """Sort MuseScore/pdftoppm page outputs numerically (``-1``, ``-2``, ..., ``-10``)."""
-    stem = path.stem
-    if "-" in stem:
-        suffix = stem.rsplit("-", 1)[1]
-        if suffix.isdigit():
-            return int(suffix), path.name
-    return 0, path.name
-
-
 def _write_tall_style(out_dir: Path) -> Path:
     style = out_dir / "onepage.mss"
     style.write_text(
@@ -157,12 +149,10 @@ def _run_musescore(
     if tall:
         style = _write_tall_style(out_dir)
         extra = ["-S", str(style)]
-    return subprocess.run(
+    return run_tool(
         [musescore, "-f", *extra, "-o", str(target), str(source)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=MUSESCORE_TIMEOUT,
+        what="MuseScore page render",
     )
 
 
@@ -457,12 +447,10 @@ def _render(musicxml: Path, musescore: str, out_dir: Path, *, tall: bool) -> lis
     rasterize = shutil.which("pdftoppm")
     if not rasterize:
         raise RuntimeError("pdftoppm is required to rasterise the render")
-    raster = subprocess.run(
+    raster = run_tool(
         [rasterize, "-r", str(RENDER_DPI), "-png", str(pdf), str(prefix)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdftoppm",
     )
     pages = sorted(out_dir.glob(f"{prefix.name}-*.png"), key=_page_sort_key)
     if raster.returncode != 0 or not pages:

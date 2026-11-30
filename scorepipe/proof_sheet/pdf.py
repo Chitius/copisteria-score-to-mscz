@@ -441,7 +441,10 @@ def write_sheet_pdf(
         path = Path(image)
         if not path.is_file():
             continue
-        opened.append(Image.open(path).convert("RGB"))
+        with Image.open(path) as page_image:
+            # ``convert`` builds an independent image, so the file handle can close here even
+            # though the page is pasted into the PDF much later.
+            opened.append(page_image.convert("RGB"))
     if not opened:
         return None
     out_path.parent.mkdir(parents=True, exist_ok=True)

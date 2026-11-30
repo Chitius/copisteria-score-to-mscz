@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from fractions import Fraction
 from pathlib import Path
 from xml.etree import ElementTree
 
 from ..core.document import Document
+from ..core.document import measure_slots
+from ..core.note_values import NOTE_TYPE_BEATS as NOTE_TYPE_BEATS
 
 # MusicXML 4.0 spec (and MuseScore 4): octave-shift type indicates how written pitches are
 # shifted from sounding pitch -- 8va/15ma shift notated pitches down ("down"), 8vb/15mb shift
@@ -15,12 +16,15 @@ from ..core.document import Document
 # 8/15 onto its Ottava 8va..15mb types.  22ma/22mb (size 22) are deliberately absent: MuseScore
 # 4.6 logs "unknown octave-shift size" and drops the whole spanner on import (measured on 4.6.5;
 # 4.7 adds it), so a delivered score would print the notes two octaves off with no bracket.
-OTTAAVA_SUBTYPES = {
+OTTAVA_SUBTYPES = {
     "8va": "down",
     "8vb": "up",
     "15ma": "down",
     "15mb": "up",
 }
+#: Deprecated misspelling (double ``A``) kept for one release: ``tests/test_schema.py`` and any
+#: external patch tooling still import it.  Use :data:`OTTAVA_SUBTYPES`.
+OTTAAVA_SUBTYPES = OTTAVA_SUBTYPES
 OTTAVA_SIZES = {"8va": 8, "8vb": 8, "15ma": 15, "15mb": 15}
 #: Subtypes that exist in MusicXML but not in this pipeline, with the reason.
 UNSUPPORTED_OTTAVA_SUBTYPES = {
@@ -91,22 +95,6 @@ DYNAMIC_MARKS = (
     "pf",
     "sfzp",
 )
-NOTE_TYPE_BEATS = {
-    "maxima": Fraction(32),
-    "long": Fraction(16),
-    "breve": Fraction(8),
-    "whole": Fraction(4),
-    "half": Fraction(2),
-    "quarter": Fraction(1),
-    "eighth": Fraction(1, 2),
-    "16th": Fraction(1, 4),
-    "32nd": Fraction(1, 8),
-    "64th": Fraction(1, 16),
-    "128th": Fraction(1, 32),
-    "256th": Fraction(1, 64),
-    "512th": Fraction(1, 128),
-    "1024th": Fraction(1, 256),
-}
 
 
 def _part_score_map(doc: Document, part: ElementTree.Element) -> list[dict]:
@@ -217,38 +205,13 @@ def _duration_ticks(element) -> int:
 
 
 def _measure_slots(measure) -> list[tuple[int, float, str, str, bool]]:
-    """``(index, onset in ticks, tag, staff, is-chord)`` for every child of one measure.
+    """Deprecated spelling kept for the patch modules: ``Document.measure_slots`` is the walk.
 
-    The cursor walk is the same one :meth:`scorepipe.core.document.Document.events` performs, so
-    an element's onset here is exactly the onset a MusicXML reader assigns to it: ``backup`` and
-    ``forward`` move the cursor, ``<chord/>`` members keep the onset of the note they belong to.
+    The cursor traversal lives in :func:`scorepipe.core.document.measure_slots` so a direction
+    patch, ``Document.events`` and ``rebase_measures`` cannot drift apart; this wrapper keeps
+    the existing ``from .common import _measure_slots`` imports working.
     """
-    slots: list[tuple[int, float, str, str, bool]] = []
-    cursor = 0.0
-    previous = None
-    for index, child in enumerate(measure):
-        if child.tag in ("backup", "forward"):
-            slots.append((index, float(cursor), child.tag, "", False))
-            value = _duration_ticks(child)
-            cursor += -value if child.tag == "backup" else value
-            previous = None
-            continue
-        if child.tag != "note":
-            slots.append((index, float(cursor), child.tag, "", False))
-            previous = None
-            continue
-        text = child.findtext("duration")
-        if text is None:
-            slots.append((index, float(cursor), child.tag, child.findtext("staff") or "1", False))
-            previous = None
-            continue
-        chord = child.find("chord") is not None
-        onset = previous if chord and previous is not None else cursor
-        slots.append((index, float(onset), "note", child.findtext("staff") or "1", chord))
-        if not chord:
-            cursor += _duration_ticks(child)
-        previous = onset
-    return slots
+    return measure_slots(measure)
 
 
 def _right_barline_index(children) -> int:

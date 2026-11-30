@@ -62,7 +62,8 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
         "outputs": {},
     }
 
-    scan_full = Image.open(page.scan).convert("RGB")
+    with Image.open(page.scan) as opened:
+        scan_full = opened.convert("RGB")
     # Detect on the cropped page: the title block would otherwise register as a system and shift
     # every measure number.  The detection cache is in page coordinates, so shift it by the crop.
     box = ink_crop_box(scan_full)
@@ -208,7 +209,8 @@ def _render_left_column(
         svg_systems_total = 0
         svg_ok = bool(svg_pages)
         for index, path in enumerate(png_pages):
-            raw = Image.open(path).convert("RGB")
+            with Image.open(path) as opened:
+                raw = opened.convert("RGB")
             box = ink_crop_box(raw)
             panel = raw.crop(box)
             target_h = (

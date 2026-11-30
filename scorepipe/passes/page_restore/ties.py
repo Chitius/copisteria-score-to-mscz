@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 from ...core.document import Document
 from ...core.pairing import Endpoint, pair_endpoints
 from ...core.pass_base import Context, Kind, PassResult, PassSpec, Phase
-from .common import PageRestoreMixin, _merged_index, _offsets, _page_events
+from .common import PageRestoreMixin, _merged_index, _offsets, _page_events, page_root
 
 
 class RestorePageTies(PageRestoreMixin):
@@ -29,7 +29,7 @@ class RestorePageTies(PageRestoreMixin):
         page_chords: dict[tuple, dict[str, set[float]]] = {}
         endpoints: list[Endpoint] = []
         for page_index, path in enumerate(model.pages):
-            root = ElementTree.parse(str(path)).getroot()
+            root = page_root(model, path)
             events = _page_events(root)
             for part_id, measure_index, staff, _voice, onset, duration, pitch, _element in events:
                 if pitch is not None:

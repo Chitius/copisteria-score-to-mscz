@@ -7,7 +7,14 @@ from xml.etree import ElementTree
 from ...core.document import Document
 from ...core.pairing import Endpoint, pair_endpoints
 from ...core.pass_base import Context, Kind, PassResult, PassSpec, Phase
-from .common import PageRestoreMixin, _merged_index, _offsets, _page_events, _pitch_name
+from .common import (
+    PageRestoreMixin,
+    _merged_index,
+    _offsets,
+    _page_events,
+    _pitch_name,
+    page_root,
+)
 from .ties import _has_tie
 
 MAX_SLUR_BARS = 6
@@ -31,7 +38,7 @@ class RestorePageSlurs(PageRestoreMixin):
         offsets = _offsets(model)
         endpoints: list[Endpoint] = []
         for page_index, path in enumerate(model.pages):
-            root = ElementTree.parse(str(path)).getroot()
+            root = page_root(model, path)
             for part_id, measure_index, staff, _voice, onset, _duration, pitch, element in _page_events(root):
                 global_measure = offsets[page_index] + measure_index
                 for slur in element.findall("notations/slur"):

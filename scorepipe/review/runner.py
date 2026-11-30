@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 from ..loader import load_pages
@@ -42,7 +41,7 @@ def run_review(
     page_dir = Path(args.pages).resolve()
     outdir = Path(args.outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
-    pdf_sha256 = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    pdf_sha256 = sha256_file(pdf)
     facts_dir = Path(args.facts_dir).resolve() if args.facts_dir else outdir / "facts"
 
     page_count = hooks.pdf_pages(pdf)

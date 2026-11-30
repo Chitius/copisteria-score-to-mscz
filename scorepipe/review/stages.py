@@ -16,7 +16,7 @@ from ..bbox_probe import discover_detection_image_sizes, discover_detections, di
 from ..core.invariants import LENGTH_CODES
 from ..corrections import load_corrections, validate_corrections
 from ..notation_patches import load_patches, validate_patch_bboxes, validate_patches
-from ..review_excerpt import check_source_hashes
+from ..review_excerpt import check_source_hashes, sha256_file
 from .helpers import (
     ReviewHooks,
     _format_accepted_finding,
@@ -428,6 +428,37 @@ def run_reviewed_pipeline(
     return reviewed_exit, reviewed_only_overfull, reviewed_all_accepted
 
 
+def _reusable_render(
+    forced_dir: Path, forced_pdf: Path | None, forced_render_exit: int | None, delivered_pdf: Path
+) -> Path | None:
+    """The forced copy's already-rasterised pages, or ``None`` when they must be redrawn.
+
+    Reuse is only sound while the two PDFs are the *same bytes*: the promoted ``score.pdf`` is
+    copied from ``forced_dir``, so the files are compared with a digest (a cheap 1-2 MB read)
+    instead of trusting the copy.  Any doubt -- a failed forced render, a missing page, a
+    different PDF -- falls back to a real rasterisation.
+    """
+    rendered = forced_dir / "rendered"
+    if forced_render_exit != 0 or forced_pdf is None:
+        return None
+    if not rendered.is_dir() or next(rendered.glob("source-*.png"), None) is None:
+        return None
+    if not forced_pdf.is_file() or not delivered_pdf.is_file():
+        return None
+    if sha256_file(forced_pdf) != sha256_file(delivered_pdf):
+        return None
+    return rendered
+
+
+def _copy_rendered_pages(source: Path, target: Path) -> int:
+    """Copy a rendered page directory; return how many page images it holds."""
+    if target.exists():
+        shutil.rmtree(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, target)
+    return len(list(target.glob("source-*.png")))
+
+
 def run_forced_truncation(
     args,
     *,
@@ -617,9 +648,21 @@ def run_forced_truncation(
         report["pipeline_exit"] = forced_exit
         report["render_exit"] = forced_render_exit
         if not args.no_pdf and (outdir / "score.pdf").is_file():
+            rendered_dir = outdir / "rendered"
+            reusable = _reusable_render(
+                forced_dir, forced_pdf, forced_render_exit, outdir / "score.pdf"
+            )
             try:
-                report["rendered_after"] = hooks.render_pages(outdir / "score.pdf", outdir / "rendered")
-            except RuntimeError as exc:
+                if reusable is not None:
+                    # The delivered ``score.pdf`` is the forced PDF copied byte for byte, and its
+                    # pages were rasterised a moment ago into ``forced-truncation/rendered``: copy
+                    # them instead of running pdftoppm over the same bytes again.
+                    report["rendered_after"] = _copy_rendered_pages(reusable, rendered_dir)
+                else:
+                    report["rendered_after"] = hooks.render_pages(
+                        outdir / "score.pdf", rendered_dir
+                    )
+            except (OSError, RuntimeError) as exc:
                 report["render_error"] = str(exc)
                 report["ready"] = False
                 report["blockers"].append(f"rendered pages failed: {exc}")

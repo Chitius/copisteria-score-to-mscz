@@ -89,7 +89,7 @@ class PdfProducerTest(unittest.TestCase):
 
     def test_extract_words_requests_utf8_encoding(self):
         completed = mock.Mock(returncode=0, stdout="<html><body></body></html>", stderr="")
-        with mock.patch("scorepipe.producers.pdf.subprocess.run", return_value=completed) as run:
+        with mock.patch("subprocess.run", return_value=completed) as run:
             extract_words("score.pdf", "pdftotext")
         self.assertEqual(
             run.call_args.args[0],

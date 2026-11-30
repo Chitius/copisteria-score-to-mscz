@@ -4,25 +4,39 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ..core.env import default_env_file, load_env
 from ..core.invariants import LENGTH_CODES
+from ..core.process import (
+    ENV_PROBE_TIMEOUT,
+    POPPLER_TIMEOUT,
+    budget_for,
+    command_label,
+    run_tool,
+)
+from ..copisteria import pdf_page_count
 from ..mscz_export import find_musescore
 
 
 def _run(command: list[str], cwd: Path) -> int:
+    """Run one child of the review loop; its exit code is the result, never an exception.
+
+    Three kinds of process pass through here -- ``scorepipe.cli``, MuseScore and
+    ``review_sheet.py`` -- and each gets the budget :func:`scorepipe.core.process.budget_for`
+    documents for it.  A timeout or an unstartable binary is still a failed run of this
+    *stage*, not of the review, so it is raised as the ``RuntimeError`` the callers already
+    turn into a blocker.
+    """
     print("+ " + " ".join(str(part) for part in command))
-    completed = subprocess.run(
+    completed = run_tool(
         [str(part) for part in command],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=budget_for(command, default=ENV_PROBE_TIMEOUT),
+        what=command_label(command),
+        cwd=cwd,
     )
     output = (completed.stdout or "") + (completed.stderr or "")
     if output.strip():
@@ -31,23 +45,16 @@ def _run(command: list[str], cwd: Path) -> int:
 
 
 def _pdf_pages(pdf: Path) -> int | None:
-    binary = shutil.which("pdfinfo")
-    if not binary:
+    """PDF page count, or ``None`` when poppler cannot tell us (advisory, never a gate).
+
+    The pdfinfo parsing lives in :func:`scorepipe.copisteria.pdf_page_count`; this wrapper only
+    turns its "install poppler" ``RuntimeError`` into the missing answer the review loops expect,
+    so a workstation without poppler degrades to "page coverage unknown" instead of aborting.
+    """
+    try:
+        return pdf_page_count(pdf)
+    except RuntimeError:
         return None
-    completed = subprocess.run(
-        [binary, str(pdf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    for line in completed.stdout.splitlines():
-        if line.lower().startswith("pages:"):
-            try:
-                return int(line.split(":", 1)[1].strip())
-            except ValueError:
-                return None
-    return None
 
 
 def _parts(facts_dir: Path) -> list[Path]:
@@ -61,12 +68,10 @@ def _render_pages(pdf: Path, outdir: Path) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     for old in outdir.glob("source-*.png"):
         old.unlink()
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-png", "-r", "150", str(pdf), str(outdir / "source")],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdftoppm",
     )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftoppm failed: {(completed.stderr or '').strip()[:400]}")
@@ -79,24 +84,13 @@ def _write(path: Path, payload) -> None:
 
 
 def _default_env_file(root: Path) -> Path | None:
-    """``env.local.json`` beside the caller, else beside the repository."""
-    for candidate in (Path.cwd() / "env.local.json", root / "env.local.json"):
-        if candidate.is_file():
-            return candidate
-    return None
+    """``env.local.json`` beside the caller, else beside the repository (``scorepipe.core.env``)."""
+    return default_env_file(root)
 
 
 def _load_config(path: str | Path | None) -> dict:
-    if not path:
-        return {}
-    source = Path(path)
-    if not source.is_file():
-        return {}
-    try:
-        payload = json.loads(source.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+    """Read an env file through the shared contract (missing/unreadable means "no defaults")."""
+    return load_env(path)
 
 
 def _timing(report_path: Path) -> dict:

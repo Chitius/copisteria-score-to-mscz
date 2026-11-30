@@ -38,6 +38,15 @@ class MsxcDocument:
             str(destination), encoding="UTF-8", xml_declaration=True
         )
 
+    def invalidate(self) -> None:
+        """No-op: this IR derives nothing, kept so both documents answer the same protocol.
+
+        :class:`scorepipe.core.document.Document` caches the per-part divisions/meter timelines
+        and the pass manager drops them after every pass; the display tree has no derived state,
+        so ``run_phase`` can invalidate whichever document it was given without asking which IR
+        it is.
+        """
+
     def state_hash(self) -> str:
         return hashlib.sha1(ElementTree.tostring(self.root)).hexdigest()
 

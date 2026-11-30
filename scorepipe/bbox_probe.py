@@ -110,7 +110,8 @@ def crop_page(
 ):
     from PIL import Image
 
-    im = Image.open(image_path).convert("RGB")
+    with Image.open(image_path) as opened:
+        im = opened.convert("RGB")
     dpi = resolve_dpi(dpi, image_path, bbox_space)
     box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if box[2] <= box[0] or box[3] <= box[1]:
@@ -170,7 +171,8 @@ def render_grid(
         crop = crop_page(image_path, bbox, bbox_space=bbox_space, dpi=dpi, zoom=zoom)
         x0, y0, x1, y1 = (float(v) for v in bbox)
     else:
-        im = Image.open(image_path).convert("RGB")
+        with Image.open(image_path) as opened:
+            im = opened.convert("RGB")
         x0, y0 = 0.0, 0.0
         x1, y1 = im.width / unit_scale, im.height / unit_scale
         crop = (
@@ -214,7 +216,8 @@ def scan_ink_columns(
     import numpy as np
     from PIL import Image
 
-    im = Image.open(image_path).convert("L")
+    with Image.open(image_path) as opened:
+        im = opened.convert("L")
     dpi = resolve_dpi(dpi, image_path, bbox_space)
     px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
@@ -268,7 +271,8 @@ def ink_bbox(
     import numpy as np
     from PIL import Image
 
-    im = Image.open(image_path).convert("L")
+    with Image.open(image_path) as opened:
+        im = opened.convert("L")
     dpi = resolve_dpi(dpi, image_path, bbox_space)
     px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
@@ -352,7 +356,8 @@ def annotate_page(
     from PIL import Image, ImageDraw
 
     dets = load_detections(dets_path)
-    im = Image.open(image_path).convert("RGB")
+    with Image.open(image_path) as opened:
+        im = opened.convert("RGB")
     # ``xyxy`` from copisteria is in *page-image pixels* -- the OMR input PNG, i.e. the PDF page
     # rasterised at the dpi copisteria extracted it with (2480x3509 for A4 at 300 dpi), not PDF
     # points.  So the overlay works in image pixels; ``px_per_pt`` is needed only to bring a
@@ -496,7 +501,8 @@ def check_bbox_alignment(
         px_box: tuple[int, int, int, int] | None = None
         if page_images and page in page_images and Path(page_images[page]).is_file():
             if page not in cached_gray:
-                im = Image.open(page_images[page]).convert("L")
+                with Image.open(page_images[page]) as opened:
+                    im = opened.convert("L")
                 cached_sizes[page] = (im.width, im.height)
                 cached_gray[page] = np.asarray(im, dtype=np.uint8)
             arr = cached_gray[page]

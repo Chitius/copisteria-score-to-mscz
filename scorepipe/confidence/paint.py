@@ -136,7 +136,8 @@ def _compose(rendered: Path, annotated) -> object:
     """Put the render beside the painted scan, scaled to a common height."""
     from PIL import Image, ImageDraw
 
-    left = Image.open(rendered).convert("RGB")
+    with Image.open(rendered) as opened:
+        left = opened.convert("RGB")
     right = annotated
     target = max(left.height, right.height)
     left = _fit_height(left, target)

@@ -23,6 +23,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .core.process import (
+    ENV_PROBE_TIMEOUT,
+    OMR_TIMEOUT,
+    PDFINFO_TIMEOUT,
+    POPPLER_TIMEOUT,
+    run_tool,
+)
+
 RENDER_DPI = 300
 #: Long-side ceiling for an extracted page: 4200 px is A4 at ~360 dpi, so an A4 page keeps the
 #: requested dpi and an oversized page is rendered smaller instead of exploding into pixels.
@@ -30,67 +38,88 @@ MAX_LONG_SIDE = 4200
 #: Hard pixel ceiling for the raster handed to Pillow/OpenCV (A4 at 300 dpi is 8.7 MP).
 MAX_PAGE_PIXELS = 40_000_000
 
+_PDFINFO_PAGES = re.compile(r"^Pages:\s+(\d+)", re.MULTILINE)
+_PDFINFO_SIZE = re.compile(r"^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts", re.MULTILINE)
+_PDFINFO_ROTATION = re.compile(r"^Page\s+(\d+)\s+rot:\s+(-?\d+)", re.MULTILINE)
 
-def pdf_page_count(pdf: Path) -> int:
+
+def _pdfinfo(
+    pdf: Path, first: int | None = None, last: int | None = None
+) -> subprocess.CompletedProcess | None:
+    """One ``pdfinfo`` run; ``None`` when the binary is missing.
+
+    ``pdfinfo -f N -l M`` prints ``Pages: <total>`` *and* one ``size``/``rot`` line per page, so
+    a single call answers "how many pages", "how big is each one" and "is each one rotated".
+    The same command used to be run three times per extraction -- twice with an identical argv.
+    """
     binary = shutil.which("pdfinfo")
     if not binary:
+        return None
+    args = [binary]
+    if first is not None and last is not None:
+        args.extend(["-f", str(first), "-l", str(last)])
+    args.append(str(pdf))
+    return run_tool(args, timeout=PDFINFO_TIMEOUT, what="pdfinfo")
+
+
+def pdf_page_layout(
+    pdf: Path, first: int, last: int
+) -> tuple[dict[int, int], dict[int, tuple[float, float]]]:
+    """Per-page rotation and PDF-point size in **one** ``pdfinfo`` call.
+
+    Empty maps when ``pdfinfo`` is missing or fails: page rotation and size are hints for the
+    raster, never a reason to abort an extraction.
+    """
+    completed = _pdfinfo(pdf, first, last)
+    if completed is None or completed.returncode != 0:
+        return {}, {}
+    rotations = {
+        int(number): int(angle) % 360
+        for number, angle in _PDFINFO_ROTATION.findall(completed.stdout)
+    }
+    sizes = {
+        int(number): (float(width), float(height))
+        for number, width, height in _PDFINFO_SIZE.findall(completed.stdout)
+    }
+    return rotations, sizes
+
+
+def pdf_page_count(pdf: Path) -> int:
+    completed = _pdfinfo(pdf)
+    if completed is None:
         raise RuntimeError("pdfinfo not found; install poppler to extract pages from a PDF")
-    completed = subprocess.run(
-        [binary, str(pdf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
     if completed.returncode != 0:
-        raise RuntimeError(f"pdfinfo failed ({completed.returncode}): {(completed.stderr or '').strip()[:300]}")
-    match = re.search(r"^Pages:\s+(\d+)", completed.stdout, re.MULTILINE)
+        raise RuntimeError(
+            f"pdfinfo failed ({completed.returncode}): {(completed.stderr or '').strip()[:300]}"
+        )
+    match = _PDFINFO_PAGES.search(completed.stdout)
     if not match:
         raise RuntimeError(f"could not read page count from pdfinfo output for {pdf}")
     return int(match.group(1))
 
 
-def pdf_page_rotations(pdf: Path, first: int, last: int) -> dict[int, int]:
-    binary = shutil.which("pdfinfo")
-    if not binary:
-        return {}
-    completed = subprocess.run(
-        [binary, "-f", str(first), "-l", str(last), str(pdf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if completed.returncode != 0:
-        return {}
-    return {
-        int(number): int(angle) % 360
-        for number, angle in re.findall(r"^Page\s+(\d+)\s+rot:\s+(-?\d+)", completed.stdout, re.MULTILINE)
-    }
+def pdf_page_rotations(
+    pdf: Path,
+    first: int,
+    last: int,
+    *,
+    layout: tuple[dict[int, int], dict[int, tuple[float, float]]] | None = None,
+) -> dict[int, int]:
+    """Page ``/Rotate`` angles; ``layout`` is an already-read :func:`pdf_page_layout` result."""
+    rotations = layout[0] if layout is not None else pdf_page_layout(pdf, first, last)[0]
+    return rotations
 
 
-def pdf_page_sizes(pdf: Path, first: int, last: int) -> dict[int, tuple[float, float]]:
-    """Page width/height in PDF points; empty when ``pdfinfo`` is missing or fails."""
-    binary = shutil.which("pdfinfo")
-    if not binary:
-        return {}
-    completed = subprocess.run(
-        [binary, "-f", str(first), "-l", str(last), str(pdf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if completed.returncode != 0:
-        return {}
-    return {
-        int(number): (float(width), float(height))
-        for number, width, height in re.findall(
-            r"^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts",
-            completed.stdout,
-            re.MULTILINE,
-        )
-    }
+def pdf_page_sizes(
+    pdf: Path,
+    first: int,
+    last: int,
+    *,
+    layout: tuple[dict[int, int], dict[int, tuple[float, float]]] | None = None,
+) -> dict[int, tuple[float, float]]:
+    """Page width/height in PDF points; ``layout`` is an already-read :func:`pdf_page_layout`."""
+    sizes = layout[1] if layout is not None else pdf_page_layout(pdf, first, last)[1]
+    return sizes
 
 
 def page_render_dpi(width: float, height: float, requested: int = RENDER_DPI) -> int:
@@ -182,12 +211,10 @@ def _run_pdfimages(pdf: Path, number: int, prefix: Path) -> list[Path]:
     binary = shutil.which("pdfimages")
     if not binary:
         return []
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-png", "-f", str(number), "-l", str(number), str(pdf), str(prefix)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdfimages",
     )
     parts = sorted(prefix.parent.glob(f"{prefix.name}-*.png"))
     if completed.returncode == 0 and len(parts) == 1:
@@ -201,7 +228,7 @@ def _run_pdftoppm(pdf: Path, number: int, prefix: Path, dpi: int) -> list[Path]:
     binary = shutil.which("pdftoppm")
     if not binary:
         raise RuntimeError("pdftoppm not found; install poppler to render PDF pages")
-    completed = subprocess.run(
+    completed = run_tool(
         [
             binary,
             "-r",
@@ -215,10 +242,8 @@ def _run_pdftoppm(pdf: Path, number: int, prefix: Path, dpi: int) -> list[Path]:
             str(pdf),
             str(prefix),
         ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdftoppm",
     )
     parts = sorted(prefix.parent.glob(f"{prefix.name}-*.png"))
     if completed.returncode != 0 or not parts:
@@ -274,8 +299,9 @@ def extract_pdf_pages(
 
     total = pdf_page_count(pdf_path)
     first, last = parse_page_range(page_range, total)
-    rotations = pdf_page_rotations(pdf_path, first, last)
-    sizes = pdf_page_sizes(pdf_path, first, last)
+    layout = pdf_page_layout(pdf_path, first, last)
+    rotations = pdf_page_rotations(pdf_path, first, last, layout=layout)
+    sizes = pdf_page_sizes(pdf_path, first, last, layout=layout)
     prefix_stem = safe_page_stem(pdf_path)
     width = max(2, len(str(last)))
 
@@ -312,12 +338,10 @@ def extract_pdf_pages(
 
 
 def check_copisteria_import(interpreter: str) -> None:
-    completed = subprocess.run(
+    completed = run_tool(
         [interpreter, "-c", "import copisteria"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=ENV_PROBE_TIMEOUT,
+        what="copisteria import probe",
     )
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()
@@ -376,13 +400,11 @@ def run_copisteria(
         omr_python, page_paths, raw_dir, detector=detector, device=device
     )
     print("+ " + " ".join(command))
-    completed = subprocess.run(
+    completed = run_tool(
         command,
-        cwd=str(repo_path),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=OMR_TIMEOUT,
+        what="copisteria.pipeline",
+        cwd=repo_path,
     )
     output = (completed.stdout or "") + (completed.stderr or "")
     if output.strip():

@@ -2,10 +2,39 @@
 
 from __future__ import annotations
 
+from typing import Any
 from xml.etree import ElementTree
 
 from ...core.document import Document
 from ...core.pass_base import Context
+
+#: Attribute the parsed page trees are cached under on the :class:`MergedPages` model.
+_PAGE_ROOTS = "_page_restore_roots"
+
+
+def page_root(model: Any, path) -> ElementTree.Element:
+    """The parsed page MusicXML for ``path``, parsed once per model.
+
+    Every page-restoration pass walks the same page files, and the structural fixpoint runs
+    several rounds: without a cache a 10-page score is re-read 6 passes x 4 rounds = 240 times
+    for one repair.  The trees are **read-only here** -- a pass that needs a page element in
+    the merged score copies it (``ElementTree.fromstring(tostring(mark))``) -- so sharing one
+    tree between passes is safe.  A model that refuses attributes (a frozen stand-in) simply
+    gets an un-cached parse, which is the old behaviour.
+    """
+    cache = getattr(model, _PAGE_ROOTS, None)
+    if cache is None:
+        cache = {}
+        try:
+            setattr(model, _PAGE_ROOTS, cache)
+        except AttributeError:
+            return ElementTree.parse(str(path)).getroot()
+    key = str(path)
+    root = cache.get(key)
+    if root is None:
+        root = ElementTree.parse(key).getroot()
+        cache[key] = root
+    return root
 
 
 def _offsets(pages) -> list[int]:

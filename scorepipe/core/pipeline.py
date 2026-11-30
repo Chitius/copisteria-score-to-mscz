@@ -39,6 +39,19 @@ class RunReport:
         return sum(phase.changes for phase in self.phases)
 
 
+def _invalidate(doc) -> None:
+    """Drop a document's derived caches after a pass edited it.
+
+    Both IRs answer ``invalidate()``: :class:`scorepipe.core.document.Document` drops its
+    per-part divisions/meter timelines, :class:`scorepipe.core.mscx.MsxcDocument` derives
+    nothing and its method is a documented no-op.  The ``getattr`` keeps hand-rolled document
+    doubles (tests, one-off scripts) usable; a real document always has the method.
+    """
+    invalidate = getattr(doc, "invalidate", None)
+    if invalidate is not None:
+        invalidate()
+
+
 def run_phase(
     doc: Document,
     passes: list[Pass],
@@ -48,22 +61,35 @@ def run_phase(
     trace: list[TraceEntry] | None = None,
     analysis: list[dict] | None = None,
 ) -> PhaseReport:
-    """Run a pass set to a fixed point: a full round with no change and no hash move."""
+    """Run a pass set to a fixed point: a full round with no change and no hash move.
+
+    The round-start hash is carried from one step to the next (the previous ``hash_after`` is
+    the next ``hash_before``): a pass is the only writer inside this loop, so re-serialising
+    the whole score just to learn what the previous step already computed doubled the cost of
+    every pass.  Serialising a 105-measure score takes ~40 ms and the structural fixpoint runs
+    36 passes over three rounds, so this was the single largest cost of a repair run.
+
+    ``doc.invalidate()`` after every pass drops the per-part divisions/meter timelines: a pass
+    may add, remove or re-attribute measures, and the caches must not outlive that.
+    """
     report = PhaseReport(phase=phase.value)
     if trace is None:
         trace = []
+    state_hash = doc.state_hash()
     for round_number in range(1, max_rounds + 1):
         report.rounds = round_number
-        before = doc.state_hash()
+        before = state_hash
         round_changes = 0
         for one_pass in passes:
             if one_pass.spec.phase != phase:
                 continue
             if one_pass.spec.kind is not Kind.MECHANICAL:
                 continue
-            hash_before = doc.state_hash()
+            hash_before = state_hash
             result: PassResult = one_pass.run(doc, ctx)
+            _invalidate(doc)
             hash_after = doc.state_hash()
+            state_hash = hash_after
             round_changes += result.changed
             if result.changed:
                 trace.append(
@@ -78,21 +104,25 @@ def run_phase(
                     )
                 )
         report.changes += round_changes
-        if round_changes == 0 and doc.state_hash() == before:
+        # The last pass already produced this hash; hashing again only proves that nothing
+        # changed between two instructions of this loop.
+        if round_changes == 0 and state_hash == before:
             report.stable = True
             break
     # analysis passes run once, after the mechanical loop, and are never allowed to mutate
     for one_pass in passes:
         if one_pass.spec.kind is not Kind.ANALYSIS or one_pass.spec.phase != phase:
             continue
-        before = doc.state_hash()
+        before = state_hash
         result = one_pass.run(doc, ctx)
+        _invalidate(doc)
+        state_hash = doc.state_hash()
         entry = {
             "phase": phase.value,
             "pass": one_pass.spec.name,
             "notes": result.notes,
         }
-        if doc.state_hash() != before:
+        if state_hash != before:
             entry["mutated"] = True
         if analysis is not None:
             analysis.append(entry)

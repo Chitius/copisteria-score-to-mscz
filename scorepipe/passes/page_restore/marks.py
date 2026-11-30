@@ -14,6 +14,7 @@ from .common import (
     _page_events,
     _page_parts,
     _pitch_name,
+    page_root,
 )
 
 
@@ -71,7 +72,7 @@ def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassRe
     desired: list[dict] = []
     xpath = f"direction-type/{direction_tag}"
     for page_index, path in enumerate(model.pages):
-        root = ElementTree.parse(str(path)).getroot()
+        root = page_root(model, path)
         fallback_divisions = float(root.findtext(".//divisions") or 10080)
         for part_id, part in _page_parts(root):
             divisions = float(part.findtext(".//divisions") or fallback_divisions)
@@ -191,7 +192,7 @@ class RestorePageArpeggios(PageRestoreMixin):
         # the mark (one scan, m1 F6 after voice protection) loses it.
         page_marks: dict[tuple, tuple[ElementTree.Element, set[str]]] = {}
         for page_index, path in enumerate(model.pages):
-            root = ElementTree.parse(str(path)).getroot()
+            root = page_root(model, path)
             for part_id, measure_index, staff, _voice, onset, _duration, pitch, element in _page_events(root):
                 marks = element.findall("notations/arpeggiate") + element.findall(
                     "notations/non-arpeggiate"
@@ -301,7 +302,7 @@ class RestorePageArticulations(PageRestoreMixin):
         offsets = _offsets(model)
         restored = 0
         for page_index, path in enumerate(model.pages):
-            root = ElementTree.parse(str(path)).getroot()
+            root = page_root(model, path)
             for part_id, measure_index, staff, _voice, onset, _duration, pitch, element in _page_events(root):
                 global_measure = offsets[page_index] + measure_index
                 for mark in element.findall("notations/articulations/*"):

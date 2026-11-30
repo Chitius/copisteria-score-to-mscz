@@ -24,11 +24,115 @@ class Event:
         return self.onset + self.duration
 
 
+#: ``(child index, onset in ticks, tag, staff, is-chord)`` -- see :func:`measure_slots`.
+MeasureSlot = tuple[int, float, str, str, bool]
+
+
+def measure_slots(measure: ElementTree.Element) -> list[MeasureSlot]:
+    """``(index, onset in ticks, tag, staff, is-chord)`` for every child of one measure.
+
+    The cursor walk is *the* reading order of a MusicXML measure: ``backup`` and ``forward``
+    move the cursor, a ``<chord/>`` member keeps the onset of the chord it belongs to, and
+    ``<attributes>``/``<direction>``/``<barline>`` sit at the cursor without moving it.  Every
+    consumer (``Document.events``, notation patches, ``rebase_measures``) shares this one
+    implementation, so an element's onset is the same number everywhere -- a second copy of
+    the walk is exactly how a direction ends up a duration late.
+    """
+    slots: list[MeasureSlot] = []
+    cursor = 0.0
+    previous = None
+    for index, child in enumerate(measure):
+        if child.tag in ("backup", "forward"):
+            slots.append((index, float(cursor), child.tag, "", False))
+            value = _duration_ticks(child)
+            cursor += -value if child.tag == "backup" else value
+            previous = None
+            continue
+        if child.tag != "note":
+            slots.append((index, float(cursor), child.tag, "", False))
+            previous = None
+            continue
+        text = child.findtext("duration")
+        if text is None:
+            slots.append((index, float(cursor), child.tag, child.findtext("staff") or "1", False))
+            previous = None
+            continue
+        chord = child.find("chord") is not None
+        onset = previous if chord and previous is not None else cursor
+        slots.append((index, float(onset), "note", child.findtext("staff") or "1", chord))
+        if not chord:
+            cursor += _duration_ticks(child)
+        previous = onset
+    return slots
+
+
+def _duration_ticks(element: ElementTree.Element) -> int:
+    text = element.findtext("duration")
+    try:
+        return int(text) if text is not None else 0
+    except ValueError:
+        return 0
+
+
+def _positive_float(text: str | None) -> float | None:
+    """``"480"`` -> ``480.0``; text that is not a positive number -> ``None``."""
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+@dataclass(frozen=True)
+class MeasureState:
+    """The ``<divisions>`` and meter in force at one measure of one part."""
+
+    part_id: str
+    part: ElementTree.Element
+    index: int
+    measure: ElementTree.Element
+    divisions: float
+    meter: tuple[float, float]
+
+
+class _PartTimeline:
+    """Divisions and meter at every measure of one part, from a single walk.
+
+    MusicXML only writes ``<attributes><divisions>`` and ``<time>`` where the value *changes*,
+    so the value in force at a measure is the last declaration at or before it.  Building the
+    whole part once turns "scan from measure 1" (what fifteen passes used to do for every
+    measure) into one array lookup.
+    """
+
+    __slots__ = ("divisions", "meters", "positions")
+
+    def __init__(self, document: "Document", part: ElementTree.Element) -> None:
+        self.positions: dict[ElementTree.Element, int] = {}
+        self.divisions: list[float] = []
+        self.meters: list[tuple[float, float]] = []
+        divisions = document.divisions(part)
+        meter = (4.0, 4.0)
+        for position, measure in enumerate(part.findall("measure")):
+            declared = _positive_float(measure.findtext("attributes/divisions"))
+            if declared is not None:
+                divisions = declared
+            declared_meter = document.time_signature(measure)
+            if declared_meter is not None:
+                meter = declared_meter
+            self.divisions.append(divisions)
+            self.meters.append(meter)
+            self.positions[measure] = position
+
+
 class Document:
     """A parsed score. The root element is the single source of truth."""
 
     def __init__(self, root: ElementTree.Element):
         self.root = root
+        self._timelines: dict[ElementTree.Element, _PartTimeline] = {}
+        self._owners: dict[ElementTree.Element, ElementTree.Element] | None = None
 
     # -- loading / saving -------------------------------------------------
     @classmethod
@@ -41,6 +145,18 @@ class Document:
         ElementTree.ElementTree(self.root).write(
             str(destination), encoding="UTF-8", xml_declaration=True
         )
+
+    def invalidate(self) -> None:
+        """Drop the cached per-part divisions/meter timelines.
+
+        The tree is the source of truth and ``ElementTree`` cannot observe an edit, so the
+        cache is invalidated explicitly.  :func:`scorepipe.core.pipeline.run_phase` calls
+        this after every pass (the only writers in a run); anything else that adds, removes
+        or re-attributes a measure must call it too.  A *new* measure the tables never saw
+        is also self-healing: the lookup rebuilds once before falling back to a full scan.
+        """
+        self._timelines = {}
+        self._owners = None
 
     # -- structure --------------------------------------------------------
     def parts(self) -> list[ElementTree.Element]:
@@ -71,12 +187,30 @@ class Document:
     def measures(self, part_id: str | None = None) -> list[ElementTree.Element]:
         return self.part_by_id(part_id).findall("measure")
 
+    def _measure_owners(self) -> dict[ElementTree.Element, ElementTree.Element]:
+        owners = self._owners
+        if owners is None:
+            owners = {
+                measure: part for part in self.parts() for measure in part.findall("measure")
+            }
+            self._owners = owners
+        return owners
+
     def _owning_part(self, measure: ElementTree.Element) -> ElementTree.Element | None:
-        for part in self.parts():
-            for candidate in part.findall("measure"):
-                if candidate is measure:
-                    return part
-        return None
+        part = self._measure_owners().get(measure)
+        if part is None:
+            # A measure that did not exist when the map was built (a pass appended or padded
+            # one): rebuild once, so a caller never has to remember to invalidate for this.
+            self.invalidate()
+            part = self._measure_owners().get(measure)
+        return part
+
+    def _timeline(self, part: ElementTree.Element) -> _PartTimeline:
+        timeline = self._timelines.get(part)
+        if timeline is None:
+            timeline = _PartTimeline(self, part)
+            self._timelines[part] = timeline
+        return timeline
 
     def divisions(self, part: ElementTree.Element | None = None) -> float:
         if part is not None:
@@ -92,30 +226,19 @@ class Document:
         part: ElementTree.Element | None = None,
     ) -> float:
         """The active ``<divisions>`` at ``measure`` within its owning part."""
-        declared = measure.findtext("attributes/divisions")
-        if declared:
-            try:
-                value = float(declared)
-            except ValueError:
-                value = 0.0
-            if value > 0:
-                return value
+        declared = _positive_float(measure.findtext("attributes/divisions"))
+        if declared is not None:
+            return declared
         owner = part if part is not None else self._owning_part(measure)
         if owner is None:
             return self.divisions()
-        current = self.divisions(owner)
-        for candidate in owner.findall("measure"):
-            declared = candidate.findtext("attributes/divisions")
-            if declared:
-                try:
-                    value = float(declared)
-                except ValueError:
-                    value = 0.0
-                if value > 0:
-                    current = value
-            if candidate is measure:
-                return current
-        return current
+        timeline = self._timeline(owner)
+        position = timeline.positions.get(measure)
+        if position is None:
+            # Not a measure of ``owner`` (or part of no part at all): the old answer was the
+            # value the scan ended on, which is the part's last declaration.
+            return timeline.divisions[-1] if timeline.divisions else self.divisions(owner)
+        return timeline.divisions[position]
 
     def staff_count(self, part: ElementTree.Element) -> int:
         count = 1
@@ -148,6 +271,10 @@ class Document:
         return hashlib.sha1(ElementTree.tostring(self.root)).hexdigest()
 
     # -- measure helpers --------------------------------------------------
+    def measure_slots(self, measure: ElementTree.Element) -> list[MeasureSlot]:
+        """See :func:`measure_slots`; the method spelling the passes call."""
+        return measure_slots(measure)
+
     def events(
         self,
         measure: ElementTree.Element,
@@ -155,35 +282,19 @@ class Document:
     ) -> list[Event]:
         """Walk one measure with cursor semantics (backup/forward/chord aware)."""
         active_divisions = divisions if divisions is not None else self.effective_divisions(measure)
-        cursor = 0
-        previous_onset: float | None = None
         events: list[Event] = []
-        for item in measure:
-            if item.tag in ("backup", "forward"):
-                text = item.findtext("duration")
-                if text is None:
-                    continue
-                value = int(text)
-                cursor += -value if item.tag == "backup" else value
-                previous_onset = None
+        for index, onset, tag, staff, chord in measure_slots(measure):
+            if tag != "note":
                 continue
-            if item.tag != "note":
-                previous_onset = None
-                continue
+            item = measure[index]
             text = item.findtext("duration")
             if text is None:
-                previous_onset = None
                 continue
             duration = int(text)
-            chord = item.find("chord") is not None
-            onset = previous_onset if chord and previous_onset is not None else cursor
-            if not chord:
-                cursor += duration
-            previous_onset = onset
             events.append(
                 Event(
                     element=item,
-                    staff=item.findtext("staff") or "1",
+                    staff=staff,
                     voice=item.findtext("voice") or "1",
                     onset=onset / active_divisions,
                     duration=duration / active_divisions,
@@ -206,15 +317,34 @@ class Document:
     ) -> tuple[float, float]:
         """The active meter at ``measure``; MusicXML only prints the declaration when it changes."""
         owner = part if part is not None else self._owning_part(measure)
-        measures = owner.findall("measure") if owner is not None else self.measures()
-        current = (4.0, 4.0)
-        for candidate in measures:
-            declared = self.time_signature(candidate)
-            if declared is not None:
-                current = declared
-            if candidate is measure:
-                return current
-        return current
+        if owner is None:
+            # Not in any part: the old scan used the score's first part.
+            owner = self.root.find("part")
+            if owner is None:
+                return (4.0, 4.0)
+        timeline = self._timeline(owner)
+        position = timeline.positions.get(measure)
+        if position is None:
+            return timeline.meters[-1] if timeline.meters else (4.0, 4.0)
+        return timeline.meters[position]
+
+    def iter_measure_states(self) -> Iterator[MeasureState]:
+        """Every measure with the divisions and meter in force at it, in document order.
+
+        One walk per part instead of one walk per measure: this is the pass-facing spelling of
+        the cached timelines, and the shape a pass wants when it needs both values anyway.
+        """
+        for part_id, part in self.iter_parts():
+            timeline = self._timeline(part)
+            for position, measure in enumerate(part.findall("measure")):
+                yield MeasureState(
+                    part_id=part_id,
+                    part=part,
+                    index=position + 1,
+                    measure=measure,
+                    divisions=timeline.divisions[position],
+                    meter=timeline.meters[position],
+                )
 
     def iter_measures(
         self, part_id: str | None = None

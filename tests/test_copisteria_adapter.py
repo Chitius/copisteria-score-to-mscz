@@ -173,7 +173,7 @@ class CopisteriaAdapterTest(unittest.TestCase):
             with (
                 patch.object(copisteria, "check_copisteria_import"),
                 patch.object(copisteria, "extract_pdf_pages", side_effect=fake_extract),
-                patch.object(copisteria.subprocess, "run", side_effect=fake_subproc),
+                patch("subprocess.run", side_effect=fake_subproc),
             ):
                 raw_dir, cmd = copisteria.run_copisteria(
                     pdf,
