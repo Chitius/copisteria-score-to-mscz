@@ -34,13 +34,14 @@ class PadEmptyStaves:
             }
             if not staves:
                 continue
-            meter = (4.0, 4.0)
             for measure in measures:
                 if measure.get("implicit") == "yes":
                     continue  # an anacrusis is intentionally short; do not fill it with a measure rest
-                declared = doc.time_signature(measure)
-                if declared is not None:
-                    meter = declared
+                # Read the metre of *this* measure, not of the last measure that happened to spell
+                # one out: a pickup bar carries the score's first <time> and an implicit bar is
+                # skipped above, so a running local meter would keep the 4/4 default for the whole
+                # score of a 3/4 or 6/8 anacrusis and pad every later bar with a wrong rest.
+                meter = doc.effective_time_signature(measure, part)
                 bar = meter[0] * 4.0 / meter[1]
                 divisions = doc.effective_divisions(measure, part)
                 events = doc.events(measure, divisions)
@@ -58,16 +59,29 @@ class PadEmptyStaves:
                     if cursor_ticks > 0:
                         backup = ElementTree.Element("backup")
                         ElementTree.SubElement(backup, "duration").text = str(cursor_ticks)
-                        measure.append(backup)
+                        _insert_before_right_barline(measure, backup)
                     rest = ElementTree.Element("note")
                     ElementTree.SubElement(rest, "rest", {"measure": "yes"})
                     ElementTree.SubElement(rest, "duration").text = str(int(round(bar * divisions)))
                     ElementTree.SubElement(rest, "voice").text = "1"
                     ElementTree.SubElement(rest, "type").text = "whole"
                     ElementTree.SubElement(rest, "staff").text = staff
-                    measure.append(rest)
+                    _insert_before_right_barline(measure, rest)
                     added += 1
         return PassResult(changed=added)
+
+
+def _insert_before_right_barline(measure: ElementTree.Element, element: ElementTree.Element) -> None:
+    """Append at the end of ``music-data``, but keep a right ``<barline>`` last (XSD order)."""
+    position = _right_barline_index(measure)
+    measure.insert(position, element)
+
+
+def _right_barline_index(measure: ElementTree.Element) -> int:
+    for index, child in enumerate(measure):
+        if child.tag == "barline" and child.get("location", "right") != "left":
+            return index
+    return len(measure)
 
 
 def _measure_cursor_ticks(measure: ElementTree.Element) -> int:

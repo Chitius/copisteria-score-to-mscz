@@ -58,6 +58,9 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
 
     meter = doc.effective_time_signature(measure, part)
     bar = meter[0] * 4.0 / meter[1]
+    # An anacrusis is short by design: retime and pad its voices to the music that is there, not
+    # to the printed metre (that would stretch the pickup into a full bar).
+    limit = min(bar, max(event.end for event in events)) if measure.get("implicit") == "yes" else bar
     rebuilt = False
     for staff, staff_events in targets.items():
         if any(not event.rest and event.element.find("pitch") is None for event in staff_events):
@@ -66,9 +69,9 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
         if not notes:
             continue
         all_onsets = _unique_onsets(staff_events)
-        if all_onsets[0] < -1e-6 or all_onsets[-1] >= bar - 1e-6:
+        if all_onsets[0] < -1e-6 or all_onsets[-1] >= limit - 1e-6:
             continue
-        protected = _protected_notes(notes, all_onsets, bar, allow_sustained)
+        protected = _protected_notes(notes, all_onsets, limit, allow_sustained)
         active = [event for event in notes if id(event.element) not in protected]
         if not active:
             continue
@@ -79,7 +82,7 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
             for onset in active_onsets:
                 if onset > cursor + 1e-6:
                     sequence.extend(_rests_for_gap(cursor, onset, divisions, staff, staff_events))
-                boundary = next((value for value in all_onsets if value > onset + 1e-6), bar)
+                boundary = next((value for value in all_onsets if value > onset + 1e-6), limit)
                 duration = boundary - onset
                 pitches = []
                 for event in active:
@@ -107,16 +110,16 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
                         _note(pitch, duration, divisions, staff, chord=position > 0, source=source)
                     )
                 cursor = onset + duration
-            if cursor < bar - 1e-6:
-                sequence.extend(_rests_for_gap(cursor, bar, divisions, staff, staff_events))
+            if cursor < limit - 1e-6:
+                sequence.extend(_rests_for_gap(cursor, limit, divisions, staff, staff_events))
             extras = _protected_blocks(
-                [event for event in notes if id(event.element) in protected], bar, divisions, staff
+                [event for event in notes if id(event.element) in protected], limit, divisions, staff
             )
         except ValueError:
             # A proposed slot/gap cannot be represented cleanly (e.g. a non-binary rest or a
             # tuplet note whose duration would change); leave the source voices intact.
             continue
-        _replace_staff(doc, measure, staff, sequence, extras)
+        _replace_staff(doc, measure, staff, sequence, extras, divisions)
         rebuilt = True
     return rebuilt
 
@@ -129,7 +132,7 @@ def _unique_onsets(events) -> list[float]:
     return values
 
 
-def _protected_notes(notes, all_onsets: list[float], bar: float, allow_sustained: bool = True) -> set[int]:
+def _protected_notes(notes, all_onsets: list[float], limit: float, allow_sustained: bool = True) -> set[int]:
     """Notes whose proposed duration would cross the filled/hollow boundary.
 
     The proposal is measured against **all** original onsets, including notes that are themselves
@@ -144,7 +147,7 @@ def _protected_notes(notes, all_onsets: list[float], bar: float, allow_sustained
     """
     protected: set[int] = set()
     for index, onset in enumerate(all_onsets):
-        following = all_onsets[index + 1] if index + 1 < len(all_onsets) else bar
+        following = all_onsets[index + 1] if index + 1 < len(all_onsets) else limit
         duration = following - onset
         for event in notes:
             if abs(event.onset - onset) > 1e-6:
@@ -208,7 +211,7 @@ def _forward(duration: float, divisions: float, staff: str) -> ElementTree.Eleme
     return element
 
 
-def _protected_blocks(events: list, bar: float, divisions: float, staff: str) -> list[list]:
+def _protected_blocks(events: list, limit: float, divisions: float, staff: str) -> list[list]:
     """One block per original voice, keeping each protected note at its own onset and duration."""
     if not events:
         return []
@@ -252,16 +255,22 @@ def _protected_blocks(events: list, bar: float, divisions: float, staff: str) ->
                 block.append(element)
                 length = max(length, event.duration)
             cursor = onset + length
-        if cursor < bar - 1e-6:
-            block.extend(_rests(bar - cursor, divisions, staff, voice=str(position)))
+        if cursor < limit - 1e-6:
+            block.extend(_rests(limit - cursor, divisions, staff, voice=str(position)))
         blocks.append(block)
     return blocks
 
 
 def _replace_staff(
-    doc: Document, measure, staff: str, sequence: list, extras: list[list] | None = None
+    doc: Document,
+    measure,
+    staff: str,
+    sequence: list,
+    extras: list[list] | None = None,
+    divisions: float = 4.0,
 ) -> None:
     onsets = direction_onsets(measure)
+    graces = _staff_graces(measure, staff)
     children = list(measure)
     segments: list[tuple[list, ElementTree.Element | None]] = []
     current: list = []
@@ -274,20 +283,21 @@ def _replace_staff(
     segments.append((current, None))
 
     leading_tags = ("attributes", "print", "sound", "barline")
-    leading = [child for child in children if child.tag in leading_tags]
+    # A right <barline> must be the last element of music-data (XSD); putting it first makes
+    # MuseScore reject the measure or drop the barline.
+    head = [child for child in children if _is_head_element(child)]
+    tail = [child for child in children if _is_right_barline(child)]
     rescued_directions: list[ElementTree.Element] = []
     other_blocks: list[list] = []
     for position, (segment, _following_backup) in enumerate(segments):
         staffs = {child.findtext("staff") or "1" for child in segment if child.tag == "note"}
+        for child in segment:
+            if child.tag == "direction":
+                set_direction_offset(child, onsets.get(id(child), 0))
+                rescued_directions.append(child)
         if not staffs or staffs == {staff}:
-            for child in segment:
-                if child.tag == "direction":
-                    set_direction_offset(child, onsets.get(id(child), 0))
-                    rescued_directions.append(child)
             continue
-        # keep the whole block (forwards, gaps, directions), not only its notes, otherwise the
-        # other staff's onsets move (one scan, m31: bass D3 from beat 3 to beat 1)
-        block = [child for child in segment if child.tag not in leading_tags]
+        block = _other_staff_content(segment, staff, leading_tags)
         if not block:
             continue
         preceding_backup = segments[position - 1][1] if position else None
@@ -304,20 +314,75 @@ def _replace_staff(
             continue
         other_blocks.append(block)
 
+    rebuilt_blocks = [sequence] + list(extras or [])
+    _attach_graces(graces, rebuilt_blocks, divisions)
+    blocks = rebuilt_blocks + other_blocks
+
     for child in children:
         measure.remove(child)
-    for child in leading:
+    for child in head:
         measure.append(child)
     for child in rescued_directions:
         measure.append(child)
-    blocks = [sequence] + list(extras or []) + other_blocks
     for index, block in enumerate(blocks):
         if index:
-            backup = ElementTree.Element("backup")
-            ElementTree.SubElement(backup, "duration").text = str(_block_ticks(blocks[index - 1]))
-            measure.append(backup)
+            ticks = _block_ticks(blocks[index - 1])
+            if ticks > 0:
+                backup = ElementTree.Element("backup")
+                ElementTree.SubElement(backup, "duration").text = str(ticks)
+                measure.append(backup)
         for child in block:
             measure.append(child)
+    for child in tail:
+        measure.append(child)
+
+
+def _is_right_barline(child: ElementTree.Element) -> bool:
+    # MusicXML's default barline location is "right", so a barline without @location is a right
+    # barline and must stay the last element of music-data.
+    return child.tag == "barline" and child.get("location", "right") != "left"
+
+
+def _is_head_element(child: ElementTree.Element) -> bool:
+    if child.tag in ("attributes", "print", "sound"):
+        return True
+    return child.tag == "barline" and not _is_right_barline(child)
+
+
+def _other_staff_content(segment: list, staff: str, leading_tags: tuple[str, ...]) -> list:
+    """The content of a mixed segment that belongs to the other staves, written exactly once.
+
+    A segment can hold notes of two staves (the source did not put a backup between them). The
+    rebuilt staff's content is already in ``sequence``, so keeping its notes here would double
+    them; the cursor they occupied is kept with a silent ``<forward>`` so the other staff's onsets
+    do not move.
+    """
+    block: list[ElementTree.Element] = []
+    for child in segment:
+        if child.tag in leading_tags or child.tag == "direction":
+            continue
+        if child.tag == "note" and (child.findtext("staff") or "1") == staff:
+            if child.find("chord") is not None:
+                continue  # a chord member goes with the base note the rebuild owns now
+            forward = _gap_forward(child, staff)
+            if forward is not None:
+                block.append(forward)
+            continue
+        block.append(child)
+    return block
+
+
+def _gap_forward(note: ElementTree.Element, staff: str) -> ElementTree.Element | None:
+    text = (note.findtext("duration") or "").strip()
+    if not text.isdigit() or int(text) <= 0:
+        return None
+    element = ElementTree.Element("forward")
+    ElementTree.SubElement(element, "duration").text = text
+    voice = note.findtext("voice")
+    if voice:
+        ElementTree.SubElement(element, "voice").text = voice
+    ElementTree.SubElement(element, "staff").text = staff
+    return element
 
 
 def _block_ticks(block: list) -> int:
@@ -344,6 +409,95 @@ def _block_ticks(block: list) -> int:
 
 def _block_staffs(block: list) -> set[str]:
     return {child.findtext("staff") or "1" for child in block if child.tag == "note"}
+
+
+def _element_beats(element: ElementTree.Element, divisions: float) -> float:
+    """How far one child advances the cursor (chord members and non-notes do not)."""
+    if element.tag not in ("note", "forward"):
+        return 0.0
+    if element.tag == "note" and element.find("chord") is not None:
+        return 0.0
+    text = (element.findtext("duration") or "").strip()
+    if not text.isdigit():
+        return 0.0
+    return int(text) / divisions
+
+
+def _block_onsets(block: list, divisions: float) -> list[tuple[ElementTree.Element, float]]:
+    out: list[tuple[ElementTree.Element, float]] = []
+    cursor = 0.0
+    for element in block:
+        out.append((element, cursor))
+        cursor += _element_beats(element, divisions)
+    return out
+
+
+def _staff_graces(measure, staff: str) -> list[tuple[ElementTree.Element, int]]:
+    """Grace notes of ``staff`` with their onset in ticks; they carry no duration, so no event."""
+    out: list[tuple[ElementTree.Element, int]] = []
+    cursor = 0
+    for child in measure:
+        text = (child.findtext("duration") or "").strip()
+        if child.tag in ("backup", "forward"):
+            if text.isdigit():
+                cursor += -int(text) if child.tag == "backup" else int(text)
+            continue
+        if child.tag != "note":
+            continue
+        if not text:
+            if child.find("grace") is not None and (child.findtext("staff") or "1") == staff:
+                out.append((child, cursor))
+            continue
+        if child.find("chord") is None and text.isdigit():
+            cursor += int(text)
+    return out
+
+
+def _attach_graces(graces, blocks: list[list], divisions: float) -> None:
+    """Put every grace note back in front of the host note that starts at its onset.
+
+    Grace notes take no time, so a rebuild that only copies ``Document.events`` silently drops
+    them (they have no ``<duration>`` and are not events).
+    """
+    if not graces or not blocks:
+        return
+    onsets = {id(block): _block_onsets(block, divisions) for block in blocks}
+    for element, onset_ticks in graces:
+        onset = onset_ticks / divisions
+        target = next(
+            (
+                block
+                for block in blocks
+                if any(
+                    candidate.tag == "note"
+                    and candidate.find("grace") is None
+                    and abs(start - onset) < 1e-6
+                    for candidate, start in onsets[id(block)]
+                )
+            ),
+            blocks[0],
+        )
+        _insert_grace(target, element, onset, divisions)
+
+
+def _insert_grace(block: list, element: ElementTree.Element, onset: float, divisions: float) -> None:
+    positions = [start for _candidate, start in _block_onsets(block, divisions)]
+    index = next(
+        (
+            position
+            for position, start in enumerate(positions)
+            if start >= onset - 1e-6
+            and block[position].tag == "note"
+            and block[position].find("grace") is None
+        ),
+        None,
+    )
+    if index is None:
+        index = next(
+            (position for position, start in enumerate(positions) if start >= onset - 1e-6),
+            len(block),
+        )
+    block.insert(index, element)
 
 
 def _pitch(note_element) -> tuple[str, str, str] | None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
+from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -36,10 +37,18 @@ class MarkPickup:
         if all(first.get("implicit") == "yes" for _part, first in first_measures):
             return PassResult()
 
-        meter = next(
-            (doc.time_signature(first) for _part, first in first_measures if doc.time_signature(first)),
-            (4.0, 4.0),
-        )
+        # A part that does not spell out the opening <time> cannot veto the parts that do, so pick
+        # the widest metre among the parts that declared one; the value itself always comes from
+        # ``effective_time_signature`` (a pickup bar carries the score's first <time>).
+        declared = [
+            doc.effective_time_signature(first, part)
+            for part, first in first_measures
+            if doc.time_signature(first) is not None
+        ]
+        meters = declared or [
+            doc.effective_time_signature(first, part) for part, first in first_measures
+        ]
+        meter = max(meters, key=lambda signature: signature[0] * 4.0 / signature[1])
         bar = meter[0] * 4.0 / meter[1]
         part_events = [
             (part, first, doc.events(first, doc.effective_divisions(first, part)))
@@ -90,37 +99,100 @@ def _is_rest_note(child: ElementTree.Element) -> bool:
     return child.tag == "note" and child.find("rest") is not None
 
 
+def _is_grace_note(child: ElementTree.Element) -> bool:
+    return child.tag == "note" and child.find("grace") is not None
+
+
 def _blocks(measure, shift: float, divisions: float) -> list:
-    """Rebuild each voice block with a leading forward of ``shift`` and no padding rests."""
-    result: list = []
-    segment: list = []
+    """Rebuild each voice block with a leading forward of ``shift`` and no padding rests.
+
+    Only the rests (and forwards) that pad the bar *after* the last sounding note are removed: an
+    interior rest is part of the printed rhythm, and removing it would pull the notes behind it to
+    the left. Nothing else is dropped. ``<attributes>``, ``<print>``, ``<sound>`` and a left
+    ``<barline>`` lead; ``<direction>`` keeps its musical position through an ``<offset>``; a right
+    ``<barline>`` must stay the last element of ``music-data`` (XSD), so it trails the rebuilt
+    voices. A voice that only holds padding rests is dropped, but a voice holding grace notes
+    survives: grace notes take no time and must not disappear with their block.
+    """
+    shift_ticks = int(round(shift * divisions))
+    onsets = direction_onsets(measure)
+    header: list = []
+    trailer: list = []
+    hoisted: set[int] = set()
+    for child in list(measure):
+        if child.tag == "barline":
+            if child.get("location") == "right" or child.get("location") is None:
+                trailer.append(child)
+            else:
+                header.append(child)
+            hoisted.add(id(child))
+        elif child.tag in ("attributes", "print", "sound", "direction"):
+            if child.tag == "direction":
+                set_direction_offset(child, onsets.get(id(child), 0) + shift_ticks)
+            header.append(child)
+            hoisted.add(id(child))
+
     segments: list[list] = []
+    segment: list = []
     for child in list(measure):
         if child.tag == "backup":
             segments.append(segment)
             segment = []
-        else:
+        elif id(child) not in hoisted:
+            # notes, forwards and anything else (harmony, figured-bass, ...) stay with their voice
             segment.append(child)
     segments.append(segment)
 
+    result: list = list(header)
+    rescued: list = []
     previous: list | None = None
     for segment in segments:
-        if not any(_is_sounding_note(child) for child in segment):
-            continue
-        segment = [child for child in segment if not _is_rest_note(child)]
-        first_note = next(index for index, child in enumerate(segment) if child.tag == "note")
-        forward = ElementTree.Element("forward")
-        ElementTree.SubElement(forward, "duration").text = str(int(round(shift * divisions)))
-        segment.insert(first_note, forward)
-        if previous is not None:
-            backup = ElementTree.Element("backup")
-            ElementTree.SubElement(backup, "duration").text = str(
-                int(round(_segment_end(previous, divisions) * divisions))
+        segment = _trim_padding(segment)
+        has_music = any(_is_sounding_note(child) for child in segment)
+        if not has_music and not any(_is_grace_note(child) for child in segment):
+            # A silent voice of the pickup: nothing to place at the bar end, but its notation
+            # elements are not ours to delete.
+            rescued.extend(
+                child for child in segment if child.tag not in ("note", "forward")
             )
-            result.append(backup)
+            continue
+        if has_music and shift_ticks > 0:
+            position = next(index for index, child in enumerate(segment) if child.tag == "note")
+            forward = ElementTree.Element("forward")
+            ElementTree.SubElement(forward, "duration").text = str(shift_ticks)
+            segment.insert(position, forward)
+        if previous is not None:
+            ticks = int(round(_segment_end(previous, divisions) * divisions))
+            if ticks > 0:
+                backup = ElementTree.Element("backup")
+                ElementTree.SubElement(backup, "duration").text = str(ticks)
+                result.append(backup)
         result.extend(segment)
         previous = segment
+    # Rescued notation (a chord symbol of a silent voice) takes no time: keep it in front of the
+    # music, where it still attaches to the first sounding note instead of trailing the barline.
+    if rescued:
+        result[len(header):len(header)] = rescued
+    result.extend(trailer)
     return result
+
+
+def _trim_padding(segment: list) -> list:
+    """Drop what pads the bar after the last sounding note: trailing rests and forwards.
+
+    A notation element that takes no time (a ``<harmony>`` at the end of the voice) does not stop
+    the scan: it is kept where it is, and the padding rest behind it still goes.
+    """
+    kept: list = []
+    reached_music = False
+    for child in reversed(segment):
+        if child.tag in ("note", "forward"):
+            if not reached_music and (_is_rest_note(child) or child.tag == "forward"):
+                continue
+            reached_music = True
+        kept.append(child)
+    kept.reverse()
+    return kept
 
 
 def _segment_end(segment: list, divisions: float) -> float:
