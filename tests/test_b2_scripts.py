@@ -1,0 +1,357 @@
+"""Regression tests for the operator-script batches: config priority, JSON output, accept subset.
+
+Three audited defects live here:
+
+* ``scripts/convert.py`` read ``env.local.json`` before the environment, contradicting AGENTS.md
+  ("CLI > environment > env.local.json > autodetect").
+* ``scripts/preflight.py --json`` printed human progress lines to stdout after the JSON array, so
+  ``json.loads``/``jq`` choked on the pipe.
+* ``scripts/notation_patches.py accept --indices`` validated the whole payload, so every patch left
+  ``proposed`` failed ``require_acceptance`` even though the caller only promoted a subset.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import convert as convert_script
+from scripts import notation_patches as patch_script
+from scripts import preflight as preflight_script
+
+FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+ENV_VARIABLES = ("SCOREPIPE_PYTHON", "COPISTERIA_PYTHON", "COPISTERIA_REPO", "MUSESCORE_EXE")
+
+
+@contextmanager
+def isolated_environment(**values):
+    """Set exactly the SCOREPIPE_*/COPISTERIA_* variables a test needs.
+
+    The suite may run on a workstation whose environment already points at a real interpreter or
+    MuseScore; leaking those would make the priority assertions depend on the machine.
+    """
+    saved = {name: os.environ.get(name) for name in ENV_VARIABLES}
+    for name in ENV_VARIABLES:
+        os.environ.pop(name, None)
+    try:
+        for name, value in values.items():
+            os.environ[name] = value
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+class _TempCase(unittest.TestCase):
+    def _tmp(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+
+class ConvertConfigPriorityTest(_TempCase):
+    """AGENTS.md: CLI flag > environment variable > env.local.json > autodetect."""
+
+    def _run_convert(self, work: Path, *, argv: list[str] | None = None, env_payload: dict | None = None):
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+        env_file = work / "env.local.json"
+        env_file.write_text(json.dumps(env_payload or {}), encoding="utf-8")
+        outdir = work / "out"
+        page_dir = outdir / "work" / "copisteria"
+        page_dir.mkdir(parents=True, exist_ok=True)
+        (page_dir / "page1.musicxml").write_text("<score-partwise/>", encoding="utf-8")
+        calls: list[list[str]] = []
+
+        def fake_run(command, cwd, tolerate=False):
+            calls.append([str(part) for part in command])
+            if "scorepipe.cli" in command:
+                Path(command[command.index("-o") + 1]).write_text("musicxml", encoding="utf-8")
+                Path(command[command.index("--report") + 1]).write_text("{}", encoding="utf-8")
+            return 0, ""
+
+        with (
+            patch.object(convert_script, "_run", side_effect=fake_run),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
+            patch.object(
+                convert_script, "_find_musescore", side_effect=lambda explicit: explicit
+            ) as probe,
+        ):
+            code = convert_script.main(
+                [
+                    str(source),
+                    "--outdir",
+                    str(outdir),
+                    "--env",
+                    str(env_file),
+                    "--no-mscz",
+                    *(argv or []),
+                ]
+            )
+        return code, calls, probe
+
+    @staticmethod
+    def _scorepipe_call(calls):
+        return next(command for command in calls if "scorepipe.cli" in command)
+
+    def test_environment_variables_beat_the_env_file(self):
+        work = self._tmp()
+        with isolated_environment(
+            SCOREPIPE_PYTHON="env-pipeline",
+            COPISTERIA_PYTHON="env-omr",
+            COPISTERIA_REPO="env-repo",
+            MUSESCORE_EXE="env-mscore",
+        ):
+            code, calls, probe = self._run_convert(
+                work,
+                argv=["--converter", "legacy.py"],
+                env_payload={
+                    "python": "file-pipeline",
+                    "omr_python": "file-omr",
+                    "copisteria_repo": "file-repo",
+                    "musescore": "file-mscore",
+                },
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self._scorepipe_call(calls)[0], "env-pipeline")
+        omr_call = next(command for command in calls if command[0] == "env-omr")
+        self.assertEqual(omr_call[omr_call.index("--repo") + 1], "env-repo")
+        probe.assert_called_once_with("env-mscore")
+
+    def test_cli_flags_beat_environment_variables_and_the_env_file(self):
+        work = self._tmp()
+        with isolated_environment(
+            SCOREPIPE_PYTHON="env-pipeline",
+            COPISTERIA_PYTHON="env-omr",
+            COPISTERIA_REPO="env-repo",
+            MUSESCORE_EXE="env-mscore",
+        ):
+            code, calls, probe = self._run_convert(
+                work,
+                argv=[
+                    "--converter",
+                    "legacy.py",
+                    "--python",
+                    "cli-pipeline",
+                    "--omr-python",
+                    "cli-omr",
+                    "--repo",
+                    "cli-repo",
+                    "--musescore",
+                    "cli-mscore",
+                ],
+                env_payload={
+                    "python": "file-pipeline",
+                    "omr_python": "file-omr",
+                    "copisteria_repo": "file-repo",
+                    "musescore": "file-mscore",
+                },
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self._scorepipe_call(calls)[0], "cli-pipeline")
+        omr_call = next(command for command in calls if command[0] == "cli-omr")
+        self.assertEqual(omr_call[omr_call.index("--repo") + 1], "cli-repo")
+        probe.assert_called_once_with("cli-mscore")
+
+    def test_env_file_still_supplies_defaults_when_the_environment_is_clean(self):
+        work = self._tmp()
+        with isolated_environment():
+            code, calls, probe = self._run_convert(
+                work,
+                argv=["--converter", "legacy.py"],
+                env_payload={
+                    "python": "file-pipeline",
+                    "omr_python": "file-omr",
+                    "copisteria_repo": "file-repo",
+                    "musescore": "file-mscore",
+                },
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self._scorepipe_call(calls)[0], "file-pipeline")
+        omr_call = next(command for command in calls if command[0] == "file-omr")
+        self.assertEqual(omr_call[omr_call.index("--repo") + 1], "file-repo")
+        probe.assert_called_once_with("file-mscore")
+
+
+class PreflightJsonOutputTest(_TempCase):
+    """``--json`` must leave stdout a single parseable JSON array."""
+
+    def _run(self, work: Path, *, repo, extra: list[str] | None = None):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(preflight_script, "_run", return_value=(True, "3.12.7")),
+            patch.object(preflight_script, "_find_musescore", return_value=None),
+            patch.object(preflight_script, "_find_repo", return_value=repo),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = preflight_script.main(
+                [
+                    "--env",
+                    str(work / "env.local.json"),
+                    "--python",
+                    "pipeline-python",
+                    "--omr-python",
+                    "omr-python",
+                    *(extra or []),
+                ]
+            )
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_json_mode_stdout_is_only_the_json_array(self):
+        work = self._tmp()
+        saved = work / "saved.json"
+        code, out, err = self._run(
+            work, repo=work / "copisteria-checkout", extra=["--json", "--save", str(saved)]
+        )
+
+        checks = json.loads(out)  # the whole stdout, not a prefix
+        self.assertEqual(code, 0)
+        self.assertIsInstance(checks, list)
+        self.assertTrue(any(check["name"] == "pipeline python" for check in checks))
+        self.assertNotIn("saved:", out)
+        self.assertNotIn("environment ready", out)
+        self.assertIn("saved:", err)
+        self.assertIn("environment ready", err)
+        self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["python"], "pipeline-python")
+
+    def test_json_mode_failure_message_goes_to_stderr_too(self):
+        work = self._tmp()
+        code, out, err = self._run(work, repo=None, extra=["--json"])
+
+        checks = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertIsInstance(checks, list)
+        self.assertNotIn("missing required", out)
+        self.assertIn("missing required: copisteria source", err)
+
+    def test_table_mode_still_prints_human_output_to_stdout(self):
+        work = self._tmp()
+        code, out, err = self._run(work, repo=work / "copisteria-checkout")
+
+        self.assertEqual(code, 0)
+        self.assertIn("[OK ] pipeline python", out)
+        self.assertIn("environment ready", out)
+
+
+def _dynamic_patch(measure: int, mark: str) -> dict:
+    return {
+        "op": "dynamic",
+        "measure": measure,
+        "beat": 0,
+        "staff": 1,
+        "mark": mark,
+        "status": "proposed",
+        "page": 1,
+        "bbox": [10, 20, 30, 40],
+        "evidence": f"{mark} printed on m{measure}",
+    }
+
+
+class PatchesAcceptSubsetTest(_TempCase):
+    """``accept --indices`` promotes a subset without failing on the untouched proposals."""
+
+    def _payload_file(self, work: Path) -> Path:
+        source = work / "patches.json"
+        source.write_text(
+            json.dumps({"patches": [_dynamic_patch(1, "pp"), _dynamic_patch(2, "ff")]}),
+            encoding="utf-8",
+        )
+        return source
+
+    def _accept(self, work: Path, indices: list[str]):
+        source = self._payload_file(work)
+        out = work / "accepted.json"
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = patch_script.main(
+                [
+                    "accept",
+                    "--patches",
+                    str(source),
+                    "--musicxml",
+                    str(FIXTURE),
+                    "--indices",
+                    *indices,
+                    "--reviewer",
+                    "bob",
+                    "-o",
+                    str(out),
+                ]
+            )
+        return code, out, stdout.getvalue()
+
+    def test_accepting_one_index_keeps_the_other_proposed_patch_in_the_output(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["0"])
+
+        self.assertEqual(code, 0, text)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(len(written["patches"]), 2)
+        self.assertEqual(written["patches"][0]["status"], "accepted")
+        self.assertEqual(written["patches"][0]["accepted_by"], "bob")
+        self.assertEqual(written["patches"][1]["status"], "proposed")
+        self.assertNotIn("accepted_by", written["patches"][1])
+
+    def test_accepting_a_later_index_also_works(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["1"])
+
+        self.assertEqual(code, 0, text)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([patch["status"] for patch in written["patches"]], ["proposed", "accepted"])
+
+    def test_out_of_range_index_is_a_clear_error(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["5"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("patch index out of range: 5", text)
+        self.assertFalse(out.exists())
+
+    def test_duplicate_index_is_a_clear_error(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["0", "0"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate index: 0", text)
+        self.assertFalse(out.exists())
+
+    def test_non_integer_index_is_rejected_by_argument_parsing(self):
+        work = self._tmp()
+        source = self._payload_file(work)
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            patch_script.main(
+                [
+                    "accept",
+                    "--patches",
+                    str(source),
+                    "--musicxml",
+                    str(FIXTURE),
+                    "--indices",
+                    "zero",
+                    "--reviewer",
+                    "bob",
+                    "-o",
+                    str(work / "accepted.json"),
+                ]
+            )
+        self.assertNotEqual(raised.exception.code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

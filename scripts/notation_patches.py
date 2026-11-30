@@ -78,6 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "accept":
+        duplicates = sorted({index for index in args.indices if args.indices.count(index) > 1})
+        if duplicates:
+            print("duplicate index: " + ", ".join(str(index) for index in duplicates))
+            return 1
         doc = Document.load(args.musicxml) if args.musicxml else None
         xml_sha = sha256_file(args.musicxml) if args.musicxml else None
         pdf_sha = sha256_file(args.pdf) if getattr(args, "pdf", None) else None
@@ -121,7 +125,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             patch["status"] = "accepted"
             patch["accepted_by"] = args.reviewer
-        problems = validate_patches(payload, doc, require_acceptance=True)
+        # Only the promoted subset must satisfy ``require_acceptance``; the rest of the payload stays
+        # proposed and is written back untouched, exactly like the --corrections branch above.
+        accepted_subset = [patches[index] for index in args.indices]
+        problems = validate_patches(
+            {**payload, "patches": accepted_subset}, doc, require_acceptance=True
+        )
         if problems:
             for problem in problems:
                 print(problem)

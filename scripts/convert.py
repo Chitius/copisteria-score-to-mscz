@@ -122,6 +122,15 @@ def _default_env_file() -> Path | None:
     return None
 
 
+def _pick(explicit: str | None, variable: str, config: dict, key: str) -> str | None:
+    """Explicit flag > environment variable > env file > nothing (the caller autodetects).
+
+    Same signature and order as ``preflight._pick``: the env file is a saved default, never an
+    override of the shell that launched the run.
+    """
+    return explicit or os.environ.get(variable) or (config.get(key) or None)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PDF -> OMR -> scorepipe -> MuseScore delivery")
     parser.add_argument("pdf", help="input score PDF")
@@ -174,11 +183,11 @@ def main(argv: list[str] | None = None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
 
-    pipeline_python = args.python or config.get("python") or os.environ.get("SCOREPIPE_PYTHON") or sys.executable
-    omr_python = args.omr_python or config.get("omr_python") or os.environ.get("COPISTERIA_PYTHON") or pipeline_python
-    repo = args.repo or config.get("copisteria_repo") or os.environ.get("COPISTERIA_REPO")
+    pipeline_python = _pick(args.python, "SCOREPIPE_PYTHON", config, "python") or sys.executable
+    omr_python = _pick(args.omr_python, "COPISTERIA_PYTHON", config, "omr_python") or pipeline_python
+    repo = _pick(args.repo, "COPISTERIA_REPO", config, "copisteria_repo")
     converter = args.converter
-    musescore = _find_musescore(args.musescore or config.get("musescore"))
+    musescore = _find_musescore(_pick(args.musescore, "MUSESCORE_EXE", config, "musescore"))
 
     page_dir: Path | None
     omr_command: list[str] | None = None

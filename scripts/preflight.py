@@ -205,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: env file not found: {env_path}", file=sys.stderr)
 
     checks = probe(args, config)
+    # ``--json`` is a machine channel: ``json.loads(stdout)``/``jq`` must see exactly one array, so
+    # every human progress line moves to stderr instead of following the JSON on stdout.
+    human = sys.stderr if args.json else sys.stdout
     if args.json:
         print(json.dumps([asdict(check) for check in checks], ensure_ascii=False, indent=2))
     else:
@@ -221,11 +224,11 @@ def main(argv: list[str] | None = None) -> int:
             "missing": missing,
         }
         Path(args.save).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"saved: {args.save}")
+        print(f"saved: {args.save}", file=human)
     if missing:
-        print("missing required: " + ", ".join(missing))
+        print("missing required: " + ", ".join(missing), file=human)
         return 1
-    print("environment ready")
+    print("environment ready", file=human)
     return 0
 
 
