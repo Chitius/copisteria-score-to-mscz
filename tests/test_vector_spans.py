@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from scorepipe.vector_spans import (
     Anchor,
@@ -12,6 +13,7 @@ from scorepipe.vector_spans import (
     Stroke,
     match_pedal,
     match_spans,
+    page_svg,
     parse_anchors,
     parse_dashed_lines,
     parse_geometry,
@@ -239,6 +241,129 @@ class ProbePdfTest(unittest.TestCase):
         self.assertFalse(report["vector_layer"])
         self.assertEqual(report["spans"], [])
         self.assertTrue(any("no text layer" in n for n in report["notes"]))
+
+
+class ColumnPairingTest(unittest.TestCase):
+    def test_three_anchors_with_increasing_right_edges_pair_once_each(self):
+        # 100 / 105 / 110 with a 6 pt tolerance: 105 used to join both the column of 100 and the
+        # column of 110, so its line was emitted twice.
+        anchors = [
+            Anchor("ottava", "8", 94.0, 100.0, 100.0),
+            Anchor("ottava", "8", 99.0, 105.0, 200.0),
+            Anchor("ottava", "8", 104.0, 110.0, 300.0),
+        ]
+        lines = [Line(102.3, 300.0, 110.0), Line(107.3, 300.0, 210.0), Line(112.3, 300.0, 310.0)]
+        spans, unresolved = match_spans(anchors, lines)
+        self.assertEqual(unresolved, [])
+        self.assertEqual([(s.anchor[1], s.line[2]) for s in spans],
+                         [(100.0, 110.0), (105.0, 210.0), (110.0, 310.0)])
+        self.assertEqual(len({(s.line[0], s.line[2]) for s in spans}), 3)
+
+    def test_an_anchor_order_that_is_not_left_to_right_still_pairs_each_anchor_once(self):
+        anchors = [Anchor("ottava", "8", 104.0, 110.0, 300.0),
+                   Anchor("ottava", "8", 94.0, 100.0, 100.0),
+                   Anchor("ottava", "8", 99.0, 105.0, 200.0)]
+        lines = [Line(102.3, 300.0, 110.0), Line(107.3, 300.0, 210.0), Line(112.3, 300.0, 310.0)]
+        spans, unresolved = match_spans(anchors, lines)
+        self.assertEqual(unresolved, [])
+        self.assertEqual([(s.anchor[1], s.line[2]) for s in spans],
+                         [(100.0, 110.0), (105.0, 210.0), (110.0, 310.0)])
+
+    def test_a_line_is_never_paired_with_two_columns(self):
+        # Right edges 7 pt apart -> two columns; the line at 106 sits inside both windows but can
+        # only belong to the left column, so the right one stays honestly unresolved.
+        anchors = [Anchor("ottava", "8", 94.0, 100.0, 100.0), Anchor("ottava", "8", 101.0, 107.0, 200.0)]
+        spans, unresolved = match_spans(anchors, [Line(106.0, 300.0, 120.0)])
+        self.assertEqual([(s.anchor[1], s.line[0]) for s in spans], [(100.0, 106.0)])
+        self.assertEqual(len(unresolved), 1)
+        self.assertIn("1 anchor(s) vs 0 dashed line start(s)", unresolved[0]["reason"])
+
+
+class NumericAndUnitParsingTest(unittest.TestCase):
+    def test_negative_and_leading_dot_word_coordinates_stay_floats(self):
+        xml = (
+            '<page><word xMin="-12.5" yMin=".5" xMax="-2" yMax="10.25">cresc.</word>'
+            '<word xMin="-40" yMin="-3" xMax="-30" yMax="1">rit.</word></page>'
+        )
+        anchors = parse_anchors(xml)
+        self.assertEqual([(a.kind, a.x0, a.x1, a.y_order) for a in anchors],
+                         [("line-word", -12.5, -2.0, 0.5), ("gradual", -40.0, -30.0, -3.0)])
+        self.assertIsInstance(anchors[0].y_order, float)
+
+    def test_negative_and_leading_dot_path_coordinates_yield_a_line(self):
+        svg = '<svg><path style="fill:none;stroke-dasharray:16,15;" d="M .5 -3.25 L 10.5 -3.25 "/></svg>'
+        lines = parse_dashed_lines(svg)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual((lines[0].x0, lines[0].x1, lines[0].y), (0.5, 10.5, -3.25))
+
+    def test_negative_use_coordinates_are_parsed(self):
+        geometry = parse_geometry('<svg><use xlink:href="#g" x="-5.5" y=".25"/></svg>')
+        self.assertEqual(geometry.uses, ((-5.5, 0.25),))
+
+    def test_a_stroke_width_with_a_unit_still_finds_the_staff(self):
+        # Newer pdftocairo writes stroke-width="1.5pt"; float("1.5pt") used to raise ValueError.
+        self.assertEqual(parse_geometry("<svg>" + _staff(126.8, "1.5pt") + "</svg>").staves,
+                         ((126.8, 146.8),))
+
+    def test_a_unitless_leading_dot_stroke_width_is_accepted(self):
+        self.assertEqual(parse_geometry("<svg>" + _staff(10.0, ".5") + "</svg>").staves,
+                         ((10.0, 30.0),))
+
+    def test_millimetre_and_point_widths_group_into_one_staff_width(self):
+        # 0.529166 mm is 1.5 pt: both systems are the same weight once normalised, so both staves
+        # are found (an unnormalised width would split them into two single-staff halves).
+        svg = "<svg>" + _staff(126.8, "1.5pt") + _staff(200.0, "0.529166mm") + "</svg>"
+        self.assertEqual(parse_geometry(svg).staves, ((126.8, 146.8), (200.0, 220.0)))
+
+
+class ParseAnchorsEntityTest(unittest.TestCase):
+    def test_character_references_are_unescaped_before_matching(self):
+        xml = (
+            '<page><word xMin="10" yMin="20" xMax="50" yMax="30">rit&#46;</word>'
+            '<word xMin="60" yMin="20" xMax="70" yMax="30">&#xE514;</word></page>'
+        )
+        self.assertEqual([(a.kind, a.label) for a in parse_anchors(xml)],
+                         [("gradual", "rit."), ("ottava", "15")])
+
+    def test_an_ampersand_in_a_label_is_unescaped(self):
+        anchor = parse_anchors(_bbox_xml((10.0, 20.0, "dim. &amp; cresc.")))[0]
+        self.assertEqual(anchor.label, "dim. & cresc.")
+
+    def test_the_codepoint_is_the_matched_glyph_not_the_first_character(self):
+        # A word that starts with something other than the music glyph must not record its
+        # first character as the codepoint.
+        anchor = parse_anchors(_bbox_xml((10.0, 20.0, "8\u200b\ue514")))[0]
+        self.assertEqual(anchor.codepoint, "U+E514")
+
+
+class PageSvgTest(unittest.TestCase):
+    @staticmethod
+    def _fake_pdftocairo(*, returncode: int = 0, stderr: str = "", svg: str | None = "<svg>real</svg>"):
+        calls: list[tuple[list[str], dict]] = []
+
+        def run(args, **kwargs):
+            calls.append((list(args), kwargs))
+            if svg is not None:
+                Path(args[-1] + ".svg").write_text(svg, encoding="utf-8")
+            return Mock(returncode=returncode, stdout="pdftocairo: ignoring junk\n", stderr=stderr)
+
+        return run, calls
+
+    def test_the_svg_is_clean_when_the_binary_writes_to_stdout_and_stderr(self):
+        fake_run, calls = self._fake_pdftocairo()
+        with patch("scorepipe.vector_spans.subprocess.run", side_effect=fake_run):
+            svg = page_svg("score.pdf", 3, pdftocairo="pdftocairo")
+        self.assertEqual(svg, "<svg>real</svg>")
+        args, kwargs = calls[0]
+        self.assertEqual(args[:2], ["pdftocairo", "-svg"])
+        self.assertIs(kwargs["capture_output"], True)
+        self.assertGreater(kwargs["timeout"], 0)
+
+    def test_a_failed_run_raises_a_runtime_error_like_page_bbox(self):
+        fake_run, _ = self._fake_pdftocairo(returncode=1, stderr="Syntax Error: broken pdf", svg=None)
+        with patch("scorepipe.vector_spans.subprocess.run", side_effect=fake_run):
+            with self.assertRaisesRegex(RuntimeError, "pdftocairo failed: Syntax Error"):
+                page_svg("score.pdf", 1, pdftocairo="pdftocairo")
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ sample has been examined yet), so a miss there is reported unresolved, never gue
 from __future__ import annotations
 
 import collections
+import html
 import re
 import shutil
 import subprocess
@@ -48,6 +49,19 @@ COLUMN_TOLERANCE = 6.0
 #: A pedal stroke must lie this close to the ``<use>`` baseline of its ``Ped.`` glyph.
 PEDAL_TIE = 8.0
 
+#: Seconds one poppler call may take.  Both probes read a single page, so this only trips on a
+#: wedged binary; without it a hung reader blocks the whole probe with no diagnostic.
+PROBE_TIMEOUT = 120.0
+
+#: A number as the SVG and ``pdftotext -bbox`` prints it: optional minus, optional integer part,
+#: optional fraction.  ``.5``, ``-3.25`` and ``10`` all have to parse, and they stay floats.
+_NUMBER = r"-?(?:\d+(?:\.\d*)?|\.\d+)"
+
+#: `stroke-width` may carry a CSS unit (``1.5pt``, ``.5``, ``0.75px``); widths only rank lines
+#: against each other, so they are normalised to PDF points before use.
+_LENGTH = re.compile(rf"\s*({_NUMBER})\s*(pt|px|mm|pc|in)?\s*\Z", re.IGNORECASE)
+_UNIT_POINTS = {"": 1.0, "pt": 1.0, "px": 0.75, "pc": 12.0, "mm": 72 / 25.4, "in": 72.0}
+
 #: SMuFL ottava numerals as MuseScore 4 prints them (measured on 4.6.5): 8va and 8vb both print
 #: "8" (U+E510), 15ma and 15mb both "15" (U+E514), 22ma and 22mb both "22" (U+E517).  U+E511..E513
 #: and U+E516 are the SMuFL alternates and are accepted too, in case another engraver uses them.
@@ -60,19 +74,17 @@ OTTAVA_NUMERALS = {
 PEDAL_GLYPHS = {"\ue650": "Ped.", "\ue651": "Ped.", "\ue652": "*", "\ue653": "*", "\ue654": "*"}
 
 _WORD = re.compile(
-    r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</word>'
+    rf'<word xMin="({_NUMBER})" yMin="({_NUMBER})" xMax="({_NUMBER})" yMax="({_NUMBER})">([^<]*)</word>'
 )
 _PATH = re.compile(r"<path([^>]*)/>")
 _STYLE = re.compile(r'style="([^"]*)"')
 _D_ATTR = re.compile(r' d="([^"]*)"')
 _MATRIX = re.compile(
-    r'transform="matrix\(([\d.\-]+),([\d.\-]+),([\d.\-]+),([\d.\-]+),([\d.\-]+),([\d.\-]+)\)"'
+    rf'transform="matrix\(({_NUMBER}),({_NUMBER}),({_NUMBER}),({_NUMBER}),({_NUMBER}),({_NUMBER})\)"'
 )
-_USE = re.compile(r'<use[^>]*x="([\d.]+)" y="([\d.]+)"')
-_TOKEN = re.compile(r"[MLZ]|-?[\d.]+(?:e-?\d+)?")
+_USE = re.compile(rf'<use[^>]*x="({_NUMBER})" y="({_NUMBER})"')
+_TOKEN = re.compile(rf"[MLZ]|{_NUMBER}(?:[eE][-+]?\d+)?")
 _CURVE = re.compile(r"[CcQqSsTtAa]")
-_DASHED_PATH = re.compile(r"<path[^>]*stroke-dasharray[^>]*>")
-_SEGMENT = re.compile(r'd="M ([\d.\-]+) ([\d.\-]+) L ([\d.\-]+) ([\d.\-]+)\s*"')
 
 
 @dataclass(frozen=True)
@@ -153,6 +165,7 @@ def page_bbox(pdf: str | Path, page: int, pdftotext: str | None = None) -> str:
     completed = subprocess.run(
         [binary, "-f", str(page), "-l", str(page), "-bbox", "-enc", "UTF-8", str(pdf), "-"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=PROBE_TIMEOUT,
     )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")
@@ -163,21 +176,52 @@ def page_svg(pdf: str | Path, page: int, pdftocairo: str | None = None) -> str:
     binary = find_tool("pdftocairo", pdftocairo)
     with tempfile.TemporaryDirectory() as tmp:
         stem = Path(tmp) / "page"
-        subprocess.run([binary, "-svg", "-f", str(page), "-l", str(page), str(pdf), str(stem)], check=True)
+        completed = subprocess.run(
+            [binary, "-svg", "-f", str(page), "-l", str(page), str(pdf), str(stem)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(f"pdftocairo failed: {(completed.stderr or '').strip()[:500]}")
         produced = sorted(p for p in Path(tmp).glob("page*") if p.is_file())
+        if not produced:
+            raise RuntimeError("pdftocairo produced no SVG")
+        # pdftocairo writes warnings to stderr and nothing to stdout, but capture_output keeps
+        # any of it out of the ``--json`` report this feeds.
         return produced[0].read_text(encoding="utf-8", errors="replace")
 
 
+def _length_points(value: str) -> float:
+    """``"1.5pt"`` / ``"0.75"`` / ``".5"`` -> points; an unknown unit or garbage is ``0.0``.
+
+    ``stroke-width`` only ranks strokes against each other (the modal width is the staff line), so
+    a wrong unit costs a grouping comparison, not a coordinate.  Units are normalised because a
+    page may mix ``pt`` with ``px``/``mm``/``pc``/``in``; ``%``/``em`` have no absolute meaning
+    here and fall back to 0.
+    """
+    match = _LENGTH.match(value or "")
+    if not match:
+        return 0.0
+    return float(match.group(1)) * _UNIT_POINTS[(match.group(2) or "").lower()]
+
+
 def parse_anchors(bbox_xml: str) -> list[Anchor]:
-    """Text-layer anchors: ottava numerals, pedal glyphs, cresc./dim. words and gradual words."""
+    """Text-layer anchors: ottava numerals, pedal glyphs, cresc./dim. words and gradual words.
+
+    The XML is read with a regex, not ``ElementTree``, so the character references ``pdftotext``
+    writes (``&amp;`` and ``&#xE510;``) are still encoded here and are unescaped explicitly.
+    """
     anchors: list[Anchor] = []
     for m in _WORD.findall(bbox_xml):
-        text = m[4]
+        text = html.unescape(m[4])
         x0, x1 = float(m[0]), float(m[2])
-        numeral = next((OTTAVA_NUMERALS[c] for c in text if c in OTTAVA_NUMERALS), None)
+        numeral_char = next((c for c in text if c in OTTAVA_NUMERALS), None)
+        numeral = OTTAVA_NUMERALS[numeral_char] if numeral_char else None
         pedal = next((PEDAL_GLYPHS[c] for c in text if c in PEDAL_GLYPHS), None)
         if numeral:
-            anchors.append(Anchor("ottava", numeral, x0, x1, float(m[1]), f"U+{ord(text[0]):04X}"))
+            anchors.append(
+                Anchor("ottava", numeral, x0, x1, float(m[1]), f"U+{ord(numeral_char):04X}")
+            )
         elif pedal:
             anchors.append(Anchor("pedal", pedal, x0, x1, float(m[1])))
         elif not any(0xE000 <= ord(c) <= 0xF8FF for c in text):
@@ -261,9 +305,10 @@ def parse_geometry(svg: str) -> Geometry:
         hooks_ok = len(hooks) <= 2 and all(2 <= _hook(p, q) <= 15 for p, q in zip(body[1:], hooks))
         if not hooks_ok:
             continue
+        width = round(_length_points(style.get("stroke-width", "0")), 2)
         if length >= 20:
-            widths[round(float(style.get("stroke-width", 0)), 2)] += 1
-            rows[round(float(style.get("stroke-width", 0)), 2)].add(round(y, 1))
+            widths[width] += 1
+            rows[width].add(round(y, 1))
         # A plain line must be long: ledger-line fragments beside a notehead are about 16 pt.
         if length >= (10 if hooks or start else 20):
             strokes.append(Stroke(round(x0, 3), round(x1, 3), round(y, 3), len(pts), not hooks and not start))
@@ -297,27 +342,40 @@ def match_spans(
     """Pair dashed lines with anchors; returns ``(spans, unresolved)``.
 
     Anchors whose right edges fall within ``column_tolerance`` of each other form one column
-    (systems share a left margin).  A column pairs only when exactly as many lines start within
-    ``max_gap`` right of its anchors; they are matched top to bottom.  Pedal anchors are not
-    dashed lines and are ignored here (:func:`match_pedal` handles them).
+    (systems share a left margin).  Columns are taken greedily, left to right: the smallest
+    remaining right edge opens a column, every anchor not yet in a column whose right edge is
+    within ``column_tolerance`` of it joins that column, and claimed anchors are skipped, so an
+    anchor belongs to exactly one column.  With right edges 100, 105 and 110 and a 6 pt tolerance
+    that is ``{100, 105}`` then ``{110}``; the old code put 105 into both columns and paired its
+    line twice.  A column pairs only when exactly as many lines start within ``max_gap`` right of
+    its anchors; they are matched top to bottom, and a line pairs at most once.  Pedal anchors are
+    not dashed lines and are ignored here (:func:`match_pedal` handles them).
     """
     dashed = [a for a in anchors if a.kind in ("ottava", "line-word", "gradual")]
     spans: list[Span] = []
     unresolved: list[dict] = []
     used: set[int] = set()
-    for i, a in enumerate(dashed):
+    used_lines: set[int] = set()
+    for i in sorted(range(len(dashed)), key=lambda k: (dashed[k].x1, dashed[k].y_order)):
         if i in used:
             continue
-        group = [j for j, b in enumerate(dashed) if abs(b.x1 - a.x1) <= column_tolerance]
-        for j in group:
-            used.add(j)
+        a = dashed[i]
+        group = [
+            j for j, b in enumerate(dashed)
+            if j not in used and abs(b.x1 - a.x1) <= column_tolerance
+        ]
+        used.update(group)
         candidates = sorted(
-            {k for j in group for k, line in enumerate(lines) if -1 <= line.x0 - dashed[j].x1 <= max_gap},
+            {
+                k for j in group for k, line in enumerate(lines)
+                if k not in used_lines and -1 <= line.x0 - dashed[j].x1 <= max_gap
+            },
             key=lambda k: lines[k].y,
         )
         if len(candidates) == len(group):
             for j, k in zip(sorted(group, key=lambda j: dashed[j].y_order), candidates):
                 b, line = dashed[j], lines[k]
+                used_lines.add(k)
                 note = (
                     "8va and 8vb share the numeral 8: confirm the subtype from the line's side of the staff"
                     if b.kind == "ottava" and b.label == "8"
