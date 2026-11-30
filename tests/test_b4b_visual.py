@@ -18,7 +18,7 @@ from unittest.mock import patch
 from scorepipe.confidence import classify, plan, summarise
 from scorepipe.proof_sheet import build_cover_pages, page_sort_key
 from scorepipe.proof_sheet import pdf as sheet_pdf
-from scorepipe.proof_sheet.compose import _covers, _font
+from scorepipe.proof_sheet.compose import _covers, _cjk_font_names, _font, _text_runs
 from scorepipe.proof_sheet.compose import compose as sheet_compose
 from scorepipe.proof_sheet.models import DESIGN_WIDTH
 
@@ -159,34 +159,50 @@ class CaptionFontTest(unittest.TestCase):
         right.close()
         return canvas, calls
 
-    def test_each_caption_is_measured_with_its_own_text(self):
-        canvas, calls = self._compose_and_record()
-        canvas.close()
+    def _caption_fonts(self, calls) -> list[tuple[str, object]]:
         caption_size = round(24 * self.WIDTH / DESIGN_WIDTH)
-        texts = [text for size, text, _ in calls if size == caption_size]
-        self.assertIn(self.CHINESE, texts, f"caption text never reached _font: {texts}")
-        self.assertIn(self.HANGUL, texts, f"caption text never reached _font: {texts}")
+        return [(text, font) for size, text, font in calls if size == caption_size]
 
-    def test_the_chinese_caption_gets_a_font_that_covers_it(self):
-        canvas, calls = self._compose_and_record()
-        canvas.close()
-        caption_size = round(24 * self.WIDTH / DESIGN_WIDTH)
-        chosen = [font for size, text, font in calls if size == caption_size and text == self.CHINESE]
-        self.assertTrue(chosen, "no font was chosen for the Chinese caption")
-        font = chosen[-1]
-        if not _covers(font, self.CHINESE):
-            reference = _font(caption_size, "简体中文")
-            if not _covers(reference, "简体中文"):
-                self.skipTest("no installed font covers simplified Chinese")
-            self.fail(f"{font.getname()} draws {self.CHINESE!r} as .notdef boxes")
+    def _require_covering_face(self, text: str) -> None:
+        """Skip only on a host with no CJK face at all, so a real regression cannot skip away."""
+        size = round(24 * self.WIDTH / DESIGN_WIDTH)
+        for name in _cjk_font_names(text):
+            face = _load_font(name, size)
+            if face is not None and _covers(face, text):
+                return
+        self.skipTest(f"no installed font covers {text!r}")
 
-    def test_the_hangul_caption_keeps_its_own_script_first(self):
+    def test_each_caption_run_is_measured_with_its_own_text(self):
+        """A caption mixing Han and Hangul is drawn run by run, so each run reaches ``_font``.
+
+        Batch 5 replaced the single-face-per-caption call: no installed face covers both scripts,
+        so the caption is cut into runs and each run picks its own face.  Asserting the whole
+        caption string reaches ``_font`` would pin the behaviour that printed boxes.
+        """
         canvas, calls = self._compose_and_record()
         canvas.close()
-        caption_size = round(24 * self.WIDTH / DESIGN_WIDTH)
-        chosen = [font for size, text, font in calls if size == caption_size and text == self.HANGUL]
-        self.assertTrue(chosen, "no font was chosen for the Hangul caption")
-        self.assertTrue(_covers(chosen[-1], self.HANGUL), chosen[-1].getname())
+        texts = [text for text, _ in self._caption_fonts(calls)]
+        for caption in (self.CHINESE, self.HANGUL):
+            for _script, run_text in _text_runs(caption):
+                self.assertIn(run_text, texts, f"caption run {run_text!r} never reached _font: {texts}")
+
+    def test_every_chinese_caption_run_gets_a_font_that_covers_it(self):
+        canvas, calls = self._compose_and_record()
+        canvas.close()
+        for _script, run_text in _text_runs(self.CHINESE):
+            chosen = [font for text, font in self._caption_fonts(calls) if text == run_text][-1]
+            if not _covers(chosen, run_text):
+                self._require_covering_face(run_text)
+                self.fail(f"{chosen.getname()} draws {run_text!r} as .notdef boxes")
+
+    def test_every_hangul_caption_run_gets_a_font_that_covers_it(self):
+        canvas, calls = self._compose_and_record()
+        canvas.close()
+        for _script, run_text in _text_runs(self.HANGUL):
+            chosen = [font for text, font in self._caption_fonts(calls) if text == run_text][-1]
+            if not _covers(chosen, run_text):
+                self._require_covering_face(run_text)
+                self.fail(f"{chosen.getname()} draws {run_text!r} as .notdef boxes")
 
     def test_a_chinese_caption_never_lands_on_the_hangul_face(self):
         malgun = _load_font("malgun.ttf")
@@ -194,10 +210,10 @@ class CaptionFontTest(unittest.TestCase):
             self.skipTest("no Korean-only face that lacks simplified Chinese glyphs")
         canvas, calls = self._compose_and_record()
         canvas.close()
-        caption_size = round(24 * self.WIDTH / DESIGN_WIDTH)
-        chosen = [font for size, text, font in calls if size == caption_size and text == self.CHINESE][-1]
+        han_run = next(run for _script, run in _text_runs(self.CHINESE) if "简" in run)
+        chosen = [font for text, font in self._caption_fonts(calls) if text == han_run][-1]
         self.assertNotEqual(chosen.getname(), malgun.getname())
-        reference = _font(caption_size, "简体中文")
+        reference = _font(round(24 * self.WIDTH / DESIGN_WIDTH), "简体中文")
         self.assertEqual(
             chosen.getname(),
             reference.getname(),
