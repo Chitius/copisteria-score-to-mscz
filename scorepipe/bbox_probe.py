@@ -11,18 +11,84 @@ from typing import Iterable, Sequence
 DEFAULT_DPI = 150
 PDF_POINTS_PER_INCH = 72.0
 
+#: Page-number matching is numeric, never by exact name: ``pdftoppm`` pads to the digit count of
+#: the last page (``page-01.png`` .. ``page-10.png``) and copisteria appends the PDF ``/Rotate``
+#: angle (``<stem>_p01_r90.png``, see :func:`scorepipe.copisteria.safe_page_stem`).
+_ROTATION = r"(?:_r(?:90|180|270))?"
+_PAGE_IMAGE_PATTERNS = (
+    re.compile(rf"^(?:page|source)-(\d+){_ROTATION}\.png$", re.IGNORECASE),
+    re.compile(rf"^.*_p(\d+){_ROTATION}\.png$", re.IGNORECASE),
+)
+_DETS_PATTERN = re.compile(
+    rf"^(?P<stem>.+_p(?P<page>\d+){_ROTATION})\.dets(?:_[^.]+)?\.json$", re.IGNORECASE
+)
+_ROTATED_STEM = re.compile(r"_r(?:90|180|270)$", re.IGNORECASE)
+
 
 def px_per_pt(dpi: float = DEFAULT_DPI) -> float:
-    return dpi / PDF_POINTS_PER_INCH
+    return float(dpi) / PDF_POINTS_PER_INCH
+
+
+def image_dpi(image_or_path, fallback: float = DEFAULT_DPI) -> float:
+    """The dpi an image records about itself (PNG ``pHYs``), else ``fallback``.
+
+    ``agent_facts prepare`` renders its pages at 150 dpi, but copisteria hands the OMR a 300 dpi
+    raster (``copisteria.RENDER_DPI``, capped per page by ``page_render_dpi``) and a MuseScore
+    render is rasterised at 150 dpi (``review.helpers._render_pages``) or 200 dpi (proof sheets).
+    Converting a ``pdf-points`` bbox with the wrong factor crops/annotates half the page, so the
+    page image itself is the authority whenever it carries a resolution: Pillow surfaces the PNG
+    ``pHYs`` chunk as ``Image.info["dpi"]``.  A bare ``pdfimages`` scan often has no ``pHYs`` at
+    all, which is why the caller's ``--dpi`` is a fallback and not an override.
+
+    ``image_or_path`` is a path or an already opened :class:`PIL.Image.Image`; ``info["dpi"]`` may
+    be ``(xdpi, ydpi)`` (x wins) and Pillow reads a written 300 dpi back as ``299.9994``, so the
+    value is rounded to two decimals.
+    """
+    from PIL import Image
+
+    if isinstance(image_or_path, Image.Image):
+        return _dpi_from_info(getattr(image_or_path, "info", None), fallback)
+    try:
+        with Image.open(image_or_path) as opened:
+            info = dict(opened.info or {})
+    except (OSError, ValueError, TypeError):
+        return float(fallback)
+    return _dpi_from_info(info, fallback)
+
+
+def _dpi_from_info(info, fallback: float) -> float:
+    value = (info or {}).get("dpi")
+    if isinstance(value, (tuple, list)):
+        value = value[0] if value else None
+    try:
+        dpi = float(value)
+    except (TypeError, ValueError):
+        return float(fallback)
+    if not math.isfinite(dpi) or dpi <= 0:
+        return float(fallback)
+    return round(dpi, 2)
+
+
+def resolve_dpi(dpi: float | None, image_or_path, bbox_space: str = "pdf-points") -> float:
+    """An explicit ``dpi`` wins; ``None`` infers from the page image for ``pdf-points`` boxes.
+
+    ``image-px`` boxes are already pixels, so the factor is 1 and the dpi never matters.
+    """
+    if dpi is not None:
+        return float(dpi)
+    if bbox_space == "image-px":
+        return float(DEFAULT_DPI)
+    return image_dpi(image_or_path, DEFAULT_DPI)
 
 
 def to_pixel_box(
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
 ) -> tuple[int, int, int, int]:
-    scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
+    """Map a bbox to pixels; ``dpi=None`` means "no image available", i.e. :data:`DEFAULT_DPI`."""
+    scale = 1.0 if bbox_space == "image-px" else px_per_pt(resolve_dpi(dpi, None, bbox_space))
     return tuple(round(float(v) * scale) for v in bbox)  # type: ignore[return-value]
 
 
@@ -39,12 +105,13 @@ def crop_page(
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     zoom: float = 1.0,
 ):
     from PIL import Image
 
     im = Image.open(image_path).convert("RGB")
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if box[2] <= box[0] or box[3] <= box[1]:
         raise ValueError(f"empty crop box {bbox} on {image_path}")
@@ -62,12 +129,13 @@ def render_ruler(
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     step: float = 50.0,
     zoom: float = 2.0,
 ):
     from PIL import Image, ImageDraw
 
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     crop = crop_page(image_path, bbox, bbox_space=bbox_space, dpi=dpi, zoom=zoom)
     pad = 70
     canvas = Image.new("RGB", (crop.width, crop.height + pad), "white")
@@ -90,12 +158,13 @@ def render_grid(
     bbox: Sequence[float] | None = None,
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     step: float = 100.0,
     zoom: float = 1.0,
 ):
     from PIL import Image, ImageDraw
 
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     unit_scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
     if bbox is not None:
         crop = crop_page(image_path, bbox, bbox_space=bbox_space, dpi=dpi, zoom=zoom)
@@ -138,7 +207,7 @@ def scan_ink_columns(
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     threshold: int = 128,
     min_gap: float = 8.0,
 ) -> list[dict]:
@@ -146,6 +215,7 @@ def scan_ink_columns(
     from PIL import Image
 
     im = Image.open(image_path).convert("L")
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
         return []
@@ -192,13 +262,14 @@ def ink_bbox(
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     threshold: int = 128,
 ) -> dict | None:
     import numpy as np
     from PIL import Image
 
     im = Image.open(image_path).convert("L")
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
         return None
@@ -274,7 +345,7 @@ def annotate_page(
     *,
     bbox: Sequence[float] | None = None,
     bbox_space: str = "pdf-points",
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     zoom: float = 1.0,
     start_measure: int | None = None,
 ):
@@ -287,6 +358,7 @@ def annotate_page(
     # points.  So the overlay works in image pixels; ``px_per_pt`` is needed only to bring a
     # ``pdf-points`` bbox into that same space.  ``scale`` is the points-to-pixels factor and is
     # also the size of the "point" in the 20 pt / 190 pt slacks below.
+    dpi = resolve_dpi(dpi, image_path, bbox_space)
     scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
     if bbox is not None:
         px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
@@ -360,13 +432,15 @@ def stack_crops(
     *,
     src_bbox_space: str = "pdf-points",
     dst_bbox_space: str = "pdf-points",
-    src_dpi: float = DEFAULT_DPI,
-    dst_dpi: float = 200.0,
+    src_dpi: float | None = None,
+    dst_dpi: float | None = None,
     width: int = 1800,
     pad: int = 30,
 ):
     from PIL import Image
 
+    src_dpi = resolve_dpi(src_dpi, src_image, src_bbox_space)
+    dst_dpi = resolve_dpi(dst_dpi, dst_image, dst_bbox_space)
     top_raw = crop_page(src_image, src_bbox, bbox_space=src_bbox_space, dpi=src_dpi)
     bot_raw = crop_page(dst_image, dst_bbox, bbox_space=dst_bbox_space, dpi=dst_dpi)
     top = top_raw.resize((width, max(1, round(top_raw.height * width / top_raw.width))), Image.LANCZOS)
@@ -389,11 +463,16 @@ def check_bbox_alignment(
     page_images: dict[int, Path] | None = None,
     detections: dict[int, list[dict]] | None = None,
     detection_image_sizes: dict[int, tuple[int, int]] | None = None,
-    dpi: float = DEFAULT_DPI,
+    dpi: float | None = None,
     threshold: int = 160,
     max_det_distance_pt: float = 80.0,
 ) -> list[str]:
-    """Warn when a fact/patch bbox falls on blank space, overflows page bounds, or misses detections."""
+    """Warn when a fact/patch bbox falls on blank space, overflows page bounds, or misses detections.
+
+    ``dpi=None`` (the default) means "the caller does not know": a ``pdf-points`` bbox is then
+    scaled with the page image's own ``pHYs`` resolution (:func:`image_dpi`), falling back to
+    :data:`DEFAULT_DPI`.  Passing an explicit dpi keeps the old, fixed-factor behaviour.
+    """
     import numpy as np
     from PIL import Image
 
@@ -410,6 +489,9 @@ def check_bbox_alignment(
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox):
             continue
         bbox_space = item.get("bbox_space") or "pdf-points"
+        page_image = (page_images or {}).get(page)
+        known_image = Path(page_image) if page_image and Path(page_image).is_file() else None
+        page_dpi = resolve_dpi(dpi, known_image, bbox_space)
 
         px_box: tuple[int, int, int, int] | None = None
         if page_images and page in page_images and Path(page_images[page]).is_file():
@@ -419,7 +501,7 @@ def check_bbox_alignment(
                 cached_gray[page] = np.asarray(im, dtype=np.uint8)
             arr = cached_gray[page]
             w, h = cached_sizes[page]
-            px_box = to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi)
+            px_box = to_pixel_box(bbox, bbox_space=bbox_space, dpi=page_dpi)
             if px_box[2] <= 0 or px_box[3] <= 0 or px_box[0] >= w or px_box[1] >= h:
                 warnings.append(
                     f"{prefix}: bbox {list(bbox)} on page {page} is outside image bounds ({w}x{h}px)"
@@ -460,7 +542,7 @@ def check_bbox_alignment(
                         px_box[2] * dw / pw,
                         px_box[3] * dh / ph,
                     ]
-                    threshold_dist = max_det_distance_pt * (dw / (pw / px_per_pt(dpi)))
+                    threshold_dist = max_det_distance_pt * (dw / (pw / px_per_pt(page_dpi)))
                     unit = "px"
                 else:
                     # Sizes unknown: assume the detections were made on this same page image, so
@@ -468,9 +550,9 @@ def check_bbox_alignment(
                     # distance means anything.  The old code compared PDF points against pixels
                     # (and "image-px" against points), a ~4x mismatch at 300 dpi that flagged
                     # every correct bbox as far from its own detection.
-                    factor = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
+                    factor = 1.0 if bbox_space == "image-px" else px_per_pt(page_dpi)
                     cmp_box = [float(v) * factor for v in bbox]
-                    threshold_dist = max_det_distance_pt * px_per_pt(dpi)
+                    threshold_dist = max_det_distance_pt * px_per_pt(page_dpi)
                     unit = "px"
                 nearest = min(
                     _rect_distance(cmp_box, det["xyxy"])
@@ -484,40 +566,70 @@ def check_bbox_alignment(
     return warnings
 
 
+def _preferred_page_file(paths: Sequence[Path]) -> Path:
+    """Pick one file per page: unrotated beats rotated, then newest mtime, then name.
+
+    Copisteria keeps the PDF ``/Rotate`` angle in the page name (``<stem>_p01_r90.png``), so a
+    page can exist twice; the unrotated raster is the one every PDF-points coordinate system
+    (and the reported page size) refers to.  ``_r180`` would be the same raster rotated, but the
+    rule is applied uniformly so the choice is never arbitrary.
+    """
+    def rank(path: Path) -> tuple[int, float, str]:
+        rotated = 1 if _ROTATED_STEM.search(path.stem) else 0
+        try:
+            mtime = -path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        return (rotated, mtime, path.name)
+
+    return min(paths, key=rank)
+
+
 def discover_page_images(directory: str | Path) -> dict[int, Path]:
-    """Map 1-based page numbers to page-N.png / source-N.png / *_pNN.png inside a directory."""
+    """Map 1-based page numbers to page images inside a directory.
+
+    Accepted names are ``page-<n>.png``, ``source-<n>.png`` and ``<anything>_p<n>.png``, each with
+    an optional copisteria rotation suffix (``_r90``/``_r180``/``_r270``).  The page number is read
+    numerically from the name, never matched as text: ``pdftoppm`` zero-pads to the digit count of
+    the last page, so a 10-page export writes ``page-01.png`` .. ``page-10.png`` while a 9-page one
+    writes ``page-1.png`` .. ``page-9.png``.  When a page has both a rotated and an unrotated
+    image, the unrotated one wins (:func:`_preferred_page_file`).
+    """
     root = Path(directory)
     if not root.is_dir():
         return {}
-    found: dict[int, Path] = {}
-    patterns = (
-        re.compile(r"^(?:page|source)-(\d+)\.png$", re.IGNORECASE),
-        re.compile(r".*_p(\d+)\.png$", re.IGNORECASE),
-    )
+    groups: dict[int, list[Path]] = {}
     for path in sorted(root.glob("*.png")):
-        for pat in patterns:
-            m = pat.match(path.name)
-            if m:
-                page = int(m.group(1))
-                found.setdefault(page, path)
+        for pattern in _PAGE_IMAGE_PATTERNS:
+            match = pattern.match(path.name)
+            if match:
+                groups.setdefault(int(match.group(1)), []).append(path)
                 break
-    return found
+    return {page: _preferred_page_file(paths) for page, paths in groups.items()}
+
+
+def discover_detection_paths(directory: str | Path) -> dict[int, Path]:
+    """Map 1-based page numbers to ``*_pNN.dets*.json`` paths (rotation-aware, one per page)."""
+    root = Path(directory)
+    if not root.is_dir():
+        return {}
+    groups: dict[int, list[Path]] = {}
+    for path in sorted(root.glob("*.json")):
+        match = _DETS_PATTERN.match(path.name)
+        if match:
+            groups.setdefault(int(match.group("page")), []).append(path)
+    return {page: _preferred_page_file(paths) for page, paths in groups.items()}
 
 
 def discover_detections(directory: str | Path) -> dict[int, list[dict]]:
-    """Load ``*_pNN.dets.json`` and ``*_pNN.dets_*.json`` files into ``{page: dets}``."""
-    root = Path(directory)
-    if not root.is_dir():
-        return {}
+    """Load ``*_pNN.dets.json`` and ``*_pNN.dets_*.json`` files into ``{page: dets}``.
+
+    Rotation-suffixed siblings (``<stem>_p01_r90.dets_*.json``) are the detections of the rotated
+    raster and therefore belong to the same page; see :func:`discover_detection_paths` for the
+    one-file-per-page rule.
+    """
     found: dict[int, list[dict]] = {}
-    pat = re.compile(r".*_p(\d+)\.dets(?:_[^.]+)?\.json$", re.IGNORECASE)
-    for path in sorted(root.glob("*.json")):
-        m = pat.match(path.name)
-        if not m:
-            continue
-        page = int(m.group(1))
-        if page in found:
-            continue
+    for page, path in discover_detection_paths(directory).items():
         try:
             found[page] = load_detections(path)
         except Exception:  # noqa: BLE001 - optional hint only
@@ -532,16 +644,12 @@ def discover_detection_image_sizes(directory: str | Path) -> dict[int, tuple[int
     root = Path(directory)
     if not root.is_dir():
         return {}
-    pat = re.compile(r"^(.*_p(\d+))\.dets(?:_[^.]+)?\.json$", re.IGNORECASE)
     sizes: dict[int, tuple[int, int]] = {}
-    for path in sorted(root.glob("*.json")):
-        m = pat.match(path.name)
-        if not m:
+    for page, path in discover_detection_paths(root).items():
+        match = _DETS_PATTERN.match(path.name)
+        if not match:
             continue
-        stem = m.group(1)
-        page = int(m.group(2))
-        if page in sizes:
-            continue
+        stem = match.group("stem")
         candidates = [root / f"{stem}.png"]
         if root.name.lower() == "copisteria":
             candidates.append(root.parent / "pages" / f"{stem}.png")

@@ -108,6 +108,36 @@ def page_render_dpi(width: float, height: float, requested: int = RENDER_DPI) ->
     return max(1, min(requested, by_side, by_pixels))
 
 
+def raster_dpi(
+    page_size: tuple[float, float] | None,
+    image_size: tuple[int, int],
+    *,
+    turn: int = 0,
+) -> tuple[float, float] | None:
+    """Effective dpi of one extracted page raster: pixels per PDF point, times 72.
+
+    ``pdfimages`` hands back the embedded scan unchanged, so its resolution is whatever the
+    scanner used (a 2480x3509 A4 raster is 300 dpi, not the 150 dpi ``agent_facts prepare``
+    renders), and a capped oversized page is rendered at a lower dpi than ``RENDER_DPI``.  Storing
+    the true factor in the PNG lets every ``pdf-points`` -> pixel conversion read it back
+    (``bbox_probe.image_dpi``) instead of guessing.  ``None`` when the page size is unknown (no
+    ``pdfinfo``), because then there is nothing trustworthy to record.
+
+    A ``/Rotate`` 90/270 page is saved rotated (``expand=True``), so the axes swap with it; a
+    square-pixel scan is unaffected by the swap, and a non-square one is still far closer than a
+    fixed 150 dpi guess.
+    """
+    if page_size is None:
+        return None
+    width_pt, height_pt = (float(value) for value in page_size)
+    width_px, height_px = (int(value) for value in image_size)
+    if width_pt <= 0 or height_pt <= 0 or width_px <= 0 or height_px <= 0:
+        return None
+    if int(turn) % 180 == 90:
+        width_pt, height_pt = height_pt, width_pt
+    return (72.0 * width_px / width_pt, 72.0 * height_px / height_pt)
+
+
 def parse_page_range(page_range: str | None, total_pages: int) -> tuple[int, int]:
     """Parse ``None``, ``"3"``, or ``"2-5"`` into an inclusive 1-based ``(first, last)`` pair."""
     if total_pages < 1:
@@ -264,7 +294,16 @@ def extract_pdf_pages(
                     grey = image.convert("L")
                     if turn:
                         grey = grey.rotate(-turn, expand=True)
-                    grey.save(target)
+                    # Record the true points-to-pixels factor so a later pdf-points bbox is not
+                    # scaled with a guessed dpi (Pillow drops ``info["dpi"]`` on save, so it has
+                    # to be passed explicitly).
+                    raster = raster_dpi(
+                        sizes.get(number), (grey.width, grey.height), turn=turn
+                    )
+                    if raster is None:
+                        grey.save(target)
+                    else:
+                        grey.save(target, dpi=raster)
             finally:
                 for part in parts:
                     part.unlink(missing_ok=True)

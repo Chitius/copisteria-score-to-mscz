@@ -67,6 +67,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--python", help="interpreter for scorepipe")
     parser.add_argument("--title", help="title credit to inject into the reviewed score")
     parser.add_argument("--composer", help="composer credit to inject into the reviewed score")
+    parser.add_argument("--arranger", help="arranger credit to inject into the reviewed score")
     parser.add_argument("--compare-golden", help="compare the reviewed MusicXML with a golden file")
     parser.add_argument("--allow-unresolved", action="store_true")
     parser.add_argument("--allow-corrections", action="store_true")

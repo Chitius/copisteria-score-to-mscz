@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,8 +33,20 @@ if str(ROOT) not in sys.path:
 from scorepipe import proof_sheet  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.discovery import find_musescore  # noqa: E402
+from scorepipe.review import _default_env_file as _default_env_file_for_root  # noqa: E402
+from scorepipe.review import _load_config as _load_config  # noqa: E402
 
 harden_stdout()
+
+
+def _default_env_file() -> Path | None:
+    """``env.local.json`` beside the caller, else beside the repository."""
+    return _default_env_file_for_root(ROOT)
+
+
+def _resolve_musescore(explicit: str | None, config: dict) -> str | None:
+    """CLI flag > ``MUSESCORE_EXE`` > env file > autodiscovery (the preflight/convert order)."""
+    return find_musescore(explicit or os.environ.get("MUSESCORE_EXE") or config.get("musescore"))
 
 
 def _stems(directory: Path) -> list[str]:
@@ -78,7 +91,7 @@ def build_pages(directory: Path, scan_dir: Path | None) -> list[proof_sheet.Shee
     return pages
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--pages", type=Path, help="directory with <stem>.musicxml and <stem>.reading.json")
     parser.add_argument("--work-dir", type=Path, help="the OMR work dir (uses <work>/copisteria and <work>/pages)")
@@ -110,6 +123,11 @@ def main() -> int:
     )
     parser.add_argument("--out", type=Path, help="output directory (default: <pages>/sheet)")
     parser.add_argument("--musescore", help="MuseScore executable (default: discover)")
+    parser.add_argument(
+        "--env",
+        help="env.local.json written by preflight.py (default: ./env.local.json or <repo>/env.local.json); "
+        "an explicit --musescore or MUSESCORE_EXE still wins",
+    )
     parser.add_argument("--red", type=float, default=proof_sheet.RED_MIN, help="score at or above which a bar is red (default 3.0)")
     parser.add_argument("--yellow", type=float, default=proof_sheet.YELLOW_MIN, help="score at which a bar turns yellow (default 1.5)")
     parser.add_argument("--width", type=int, default=proof_sheet.COLUMN_WIDTH, help="width of each column in pixels")
@@ -118,7 +136,13 @@ def main() -> int:
         action="store_true",
         help="number measures from 1 on every page instead of continuing across the score",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if args.env and not Path(args.env).is_file():
+        # Explicitly named and missing is a typo; an absent autodetected env.local.json is normal.
+        print(f"error: env file not found: {args.env}", file=sys.stderr)
+        return 1
+    config = _load_config(Path(args.env) if args.env else _default_env_file())
 
     if args.pages is None and args.work_dir is None:
         parser.error("give --pages or --work-dir")
@@ -167,7 +191,7 @@ def main() -> int:
                 title_source = candidate
                 break
 
-    musescore = find_musescore(args.musescore)
+    musescore = _resolve_musescore(args.musescore, config)
     out_dir = args.out or (directory / "sheet")
     summary = proof_sheet.review_sheets(
         pages,

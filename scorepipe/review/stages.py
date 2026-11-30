@@ -89,6 +89,10 @@ def prepare_facts_and_gates(
         facts.setdefault("credits", []).append({"type": "title", "text": args.title})
     if args.composer:
         facts.setdefault("credits", []).append({"type": "composer", "text": args.composer})
+    # Same channel as convert.py --arranger: one facts payload, so the title frame reads in
+    # printed order (title, composer, arranger) instead of being interleaved by a second file.
+    if getattr(args, "arranger", None):
+        facts.setdefault("credits", []).append({"type": "arranger", "text": args.arranger})
     declared_pdf_hash = (facts.get("producer") or {}).get("pdf_sha256")
     if declared_pdf_hash and declared_pdf_hash != pdf_sha256:
         facts.setdefault("producer", {})["pdf_sha256_mismatch"] = True
@@ -96,8 +100,9 @@ def prepare_facts_and_gates(
         facts.setdefault("producer", {})["pdf_sha256"] = pdf_sha256
 
     corrections_file = getattr(args, "corrections", None)
+    corrections_envelope = None
     if corrections_file:
-        loaded_corrections, _envelope = load_corrections(corrections_file)
+        loaded_corrections, corrections_envelope = load_corrections(corrections_file)
         facts["corrections"] = loaded_corrections
 
     facts_path = outdir / "facts.json"
@@ -155,6 +160,12 @@ def prepare_facts_and_gates(
             )
     if rejected_corrections:
         findings.append(f"{len(rejected_corrections)} rejected correction(s) skipped")
+    if corrections_file:
+        # The same gate ``--patches`` gets: a corrections file carries the source PDF hash it was
+        # produced against (``facts.json``/``preflight.py`` write ``producer.pdf_sha256``), and
+        # applying it to a different PDF would move notes on paper that never changed.
+        for hash_err in check_source_hashes(corrections_envelope or {}, pdf_sha256=pdf_sha256):
+            blockers.append(f"correction: {hash_err}")
     if args.no_mechanical:
         artifacts_missing.append("mechanical baseline")
         if not args.allow_incomplete_delivery:

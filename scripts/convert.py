@@ -176,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="replace existing delivery artifacts")
     args = parser.parse_args(argv)
 
+    if args.env and not Path(args.env).is_file():
+        # An explicit --env that does not exist is a typo, not "no defaults": the autodetected
+        # env.local.json may be absent, an explicitly named file may not.  Same wording and exit
+        # code as ``preflight.py``/``review.py`` so a wrapper can tell the two apart.
+        print(f"error: env file not found: {args.env}", file=sys.stderr)
+        return 1
     env_path = args.env or _default_env_file()
     config = _load_config(str(env_path) if env_path else None)
     pdf = Path(args.pdf).expanduser().resolve()

@@ -46,7 +46,8 @@
 - **MusicXML 有效拍号**：单点查询某小节生效拍号时用 `doc.effective_time_signature(measure)`，不要用 `doc.time_signature(measure) or (4.0, 4.0)`。
 - **MuseScore 多页导出排序**：超过 9 页时 MuseScore 输出 `-1.svg` .. `-10.svg`（不补零），必须用 `proof_sheet._page_sort_key` 数值排序，不能直接字典序 `sorted()`。
 - **循环变量作用域**：在 `scorepipe/passes/page_restore/` 等多段循环同函数里注意避免沿用上一段循环变量（如 `pitch` vs `start_pitch`）；处理 `direction` cursor 时务必覆盖 `note`、`backup`、`forward` 三类标签。
-- **环境配置一致性**：`preflight.py`、`convert.py`、`review.py` 均支持 `--env` 及自动读取 `env.local.json`，优先级为 `CLI 参数 > 环境变量 > env.local.json > 自动探测`。
+- **环境配置一致性**：`preflight.py`、`convert.py`、`review.py`、`review_sheet.py` 均支持 `--env` 及自动读取 `env.local.json`，优先级为 `CLI 参数 > 环境变量 > env.local.json > 自动探测`；显式 `--env` 指向不存在的文件要报错退出，自动探测缺失则视为无配置。
+- **页图 dpi**：`pdf-points` bbox 换算像素用的 dpi 是**目标页图**的渲染 dpi（`agent_facts.py prepare` 默认 150；copisteria 页图固定 300，超大页被 `page_render_dpi` 压低）。`bbox_probe` 的 `dpi` 参数默认 `None`，表示从页图 PNG 的 pHYs 块推断（`image_dpi`），读不到回退 150；copisteria 现在会把真实 dpi 写进页图，但历史上用 `grey.save()` 写出的旧页图没有 pHYs，对它们要显式传 `--dpi 300`。
 - **Schema 同步**：修改 `scorepipe/agent_facts.py` 或 `scorepipe/notation_patches/` 包的字段/枚举时，同步更新 `schemas/facts.schema.json` / `schemas/notation-patches.schema.json`，并运行 `tests/test_schema.py` 验证同步。
 - **Windows / 非 ASCII 路径**：向 OpenCV / `pdfimages` / `copisteria` 传递的提取图片名保持纯 ASCII（`copisteria.safe_page_stem`）。
 - **控制台编码**：每个 operator 脚本入口都调用 `scorepipe.console.harden_stdout()`（`tests/test_console.py` 强制检查）；GBK 控制台下 `print` 到不可编码字符会抛 `UnicodeEncodeError`（`preflight.py` 曾因此在打印表格前崩掉）。只替换不可编码字符，不要改控制台编码，否则中文路径会变乱码。

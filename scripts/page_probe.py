@@ -27,9 +27,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe.bbox_probe import (  # noqa: E402
-    DEFAULT_DPI,
     annotate_page,
     crop_page,
+    discover_detection_paths,
+    discover_page_images,
     ink_bbox,
     query_detections,
     render_grid,
@@ -44,47 +45,86 @@ from scorepipe.vector_spans import probe_pdf  # noqa: E402
 harden_stdout()
 
 
+class PageSelectionError(RuntimeError):
+    """``--page`` was left out but the directory holds more than one page: the caller must pick."""
+
+
+def _pick_page(args: argparse.Namespace, available: dict[int, object], source: str) -> int:
+    """``--page``, or the only page ``available`` offers; several pages are a usage error."""
+    if args.page is not None:
+        return int(args.page)
+    if len(available) == 1:
+        return next(iter(available))
+    listed = ", ".join(str(page) for page in sorted(available))
+    raise PageSelectionError(
+        f"--page is required: {source} holds {len(available)} pages; pass --page with one of {listed}"
+    )
+
+
 def _resolve_page_image(args: argparse.Namespace) -> Path:
+    """The page PNG this call works on.
+
+    ``--image`` is used verbatim.  With ``--pages-dir`` the page number is ``--page``, or the only
+    page the directory holds; a multi-page directory without ``--page`` lists the page numbers and
+    exits 2 instead of raising a bare ``TypeError`` (or silently picking one).  Page numbers are
+    matched numerically from the file name, so ``page-1.png`` / ``page-01.png`` / ``page-001.png``
+    and copisteria's rotation-suffixed ``<stem>_p01_r90.png`` all resolve to page 1; when a page
+    exists both rotated and unrotated, the unrotated raster wins (``bbox_probe.discover_page_images``).
+    """
     if getattr(args, "image", None):
         path = Path(args.image)
         if not path.is_file():
             raise RuntimeError(f"page image not found: {path}")
         return path
     pages_dir = Path(args.pages_dir)
-    page = int(args.page)
-    for pattern in (f"page-{page}.png", f"source-{page}.png", f"source-{page:02d}.png", f"*_p{page:02d}.png"):
-        matches = sorted(pages_dir.glob(pattern))
-        if matches:
-            return matches[0]
-    raise RuntimeError(f"could not find page {page} image in {pages_dir}")
+    pages = discover_page_images(pages_dir)
+    if not pages:
+        raise RuntimeError(
+            f"no page image found in {pages_dir} "
+            "(looked for page-N.png, source-N.png, *_pNN.png, optionally with an _r90/_r180/_r270 suffix)"
+        )
+    page = _pick_page(args, pages, str(pages_dir))
+    if page not in pages:
+        listed = ", ".join(str(item) for item in sorted(pages))
+        raise RuntimeError(f"could not find page {page} image in {pages_dir} (found pages: {listed})")
+    return pages[page]
 
 
 def _resolve_dets(args: argparse.Namespace) -> Path:
+    """The detections JSON this call works on (same page-number rules as the page image)."""
     if getattr(args, "dets", None):
         path = Path(args.dets)
         if not path.is_file():
             raise RuntimeError(f"detections file not found: {path}")
         return path
     dets_dir = Path(args.dets_dir)
-    page = int(args.page)
-    for pattern in (
-        f"*_p{page:02d}.dets.json",
-        f"*_p{page}.dets.json",
-        f"*_p{page:02d}.dets_*.json",
-        f"*_p{page}.dets_*.json",
-    ):
-        matches = sorted(dets_dir.glob(pattern))
-        if matches:
-            return matches[0]
-    raise RuntimeError(f"could not find detections JSON for page {page} in {dets_dir}")
+    dets = discover_detection_paths(dets_dir)
+    if not dets:
+        raise RuntimeError(f"no detections JSON found in {dets_dir} (looked for *_pNN.dets*.json)")
+    page = _pick_page(args, dets, str(dets_dir))
+    if page not in dets:
+        listed = ", ".join(str(item) for item in sorted(dets))
+        raise RuntimeError(f"could not find detections JSON for page {page} in {dets_dir} (found pages: {listed})")
+    return dets[page]
 
 
 def _add_page_source_args(parser: argparse.ArgumentParser) -> None:
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--image", help="path to page PNG")
-    src.add_argument("--pages-dir", help="directory containing page-N.png / source-N.png")
-    parser.add_argument("--page", type=int, help="1-based page number (used with --pages-dir / --dets-dir)")
-    parser.add_argument("--dpi", type=float, default=DEFAULT_DPI, help="page PNG DPI (default: 150)")
+    src.add_argument("--pages-dir", help="directory containing page-N.png / source-N.png / *_pNN.png")
+    parser.add_argument(
+        "--page",
+        type=int,
+        help="1-based page number (used with --pages-dir / --dets-dir); omit it to use the only "
+        "page in the directory",
+    )
+    parser.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="page PNG dpi for pdf-points boxes (default: infer from the page image's pHYs "
+        "metadata, falling back to 150)",
+    )
     parser.add_argument("--bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
 
 
@@ -425,8 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     p_stack.add_argument("--dst-image", required=True)
     p_stack.add_argument("--dst-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
     p_stack.add_argument("--dst-bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
-    p_stack.add_argument("--src-dpi", type=float, default=DEFAULT_DPI)
-    p_stack.add_argument("--dst-dpi", type=float, default=200.0)
+    p_stack.add_argument("--src-dpi", type=float, default=None, help="source page dpi (default: infer, else 150)")
+    p_stack.add_argument("--dst-dpi", type=float, default=None, help="delivered page dpi (default: infer, else 150)")
     p_stack.add_argument("--width", type=int, default=1800)
     p_stack.add_argument("-o", "--output", required=True)
     p_stack.set_defaults(func=_cmd_stack)
@@ -459,6 +499,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
+    except PageSelectionError as exc:
+        # A missing --page in a multi-page directory is a usage error (2), not a failed probe.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

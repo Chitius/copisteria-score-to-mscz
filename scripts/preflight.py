@@ -106,7 +106,9 @@ def load_env(path: str | Path | None) -> dict:
 
     The quick path in SKILL.md saves ``env.local.json`` once and expects later runs to use it.
     Reading it back here is what makes that promise true; an explicit flag or environment
-    variable still wins, so a stale file can always be overridden.
+    variable still wins, so a stale file can always be overridden.  Absent *autodetected* files
+    are normal ({}), while an explicitly named ``--env`` that does not exist is rejected by
+    :func:`main` with ``error: env file not found: <path>``.
     """
     if not path:
         return {}
@@ -174,7 +176,10 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
             str(musescore or ""),
         )
     )
-    for tool in ("pdfinfo", "pdftoppm", "pdfimages"):
+    # poppler: pdfinfo/pdftoppm/pdfimages drive extraction; pdftotext and pdftocairo are the
+    # optional pair references/environment.md lists (the ``pdf-text-layer`` producer and
+    # ``page_probe.py vector-spans``).  All five stay advisory so a MusicXML-only delivery passes.
+    for tool in ("pdfinfo", "pdftoppm", "pdfimages", "pdftotext", "pdftocairo"):
         found = shutil.which(tool)
         checks.append(Check(tool, bool(found), False, found or "not found", found or ""))
     return checks
@@ -199,10 +204,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print JSON instead of a table")
     args = parser.parse_args(argv)
 
+    if args.env and not Path(args.env).is_file():
+        # Explicitly naming a missing file is a typo, not "no saved defaults" (an autodetected
+        # env.local.json may simply be absent).  Same wording/exit code as convert.py.
+        print(f"error: env file not found: {args.env}", file=sys.stderr)
+        return 1
     env_path = args.env or _default_env_file()
     config = load_env(env_path)
-    if env_path and not Path(env_path).is_file():
-        print(f"warning: env file not found: {env_path}", file=sys.stderr)
 
     checks = probe(args, config)
     # ``--json`` is a machine channel: ``json.loads(stdout)``/``jq`` must see exactly one array, so

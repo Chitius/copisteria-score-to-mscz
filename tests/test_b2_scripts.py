@@ -190,6 +190,10 @@ class PreflightJsonOutputTest(_TempCase):
     """``--json`` must leave stdout a single parseable JSON array."""
 
     def _run(self, work: Path, *, repo, extra: list[str] | None = None):
+        # An explicitly named --env must exist (a typo is an error, an absent autodetected
+        # env.local.json is not), so the fixture writes the empty file the CLI expects.
+        env_file = work / "env.local.json"
+        env_file.write_text("{}", encoding="utf-8")
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
@@ -202,7 +206,7 @@ class PreflightJsonOutputTest(_TempCase):
             code = preflight_script.main(
                 [
                     "--env",
-                    str(work / "env.local.json"),
+                    str(env_file),
                     "--python",
                     "pipeline-python",
                     "--omr-python",
