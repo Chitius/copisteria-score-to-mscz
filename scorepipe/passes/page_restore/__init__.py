@@ -11,6 +11,7 @@ from .marks import (
     RestorePageArticulations,
     RestorePagePedals,
     RestorePageWedges,
+    _direction_entries as _direction_entries,
 )
 from .slurs import (
     MAX_SLUR_BARS,

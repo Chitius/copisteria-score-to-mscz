@@ -21,6 +21,7 @@ from ..core.document import Document
 from ..core.pairing import Endpoint, pair_endpoints
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.positions import between
+from .xml_slur_chains import _free_slur_number as _part_free_slur_number
 
 
 class ReconcileTieSlurs:
@@ -408,14 +409,12 @@ def _add_tie(note, kind: str) -> None:
 
 
 def _free_slur_number(doc: Document, part: ElementTree.Element, staff: str) -> str | None:
-    used = {
-        slur.get("number") or "1"
-        for measure in doc.part_measures(part)
-        for note in measure.iter("note")
-        if (note.findtext("staff") or "1") == staff
-        for slur in note.findall("notations/slur")
-    }
-    return next((str(number) for number in range(1, 17) if str(number) not in used), None)
+    """The smallest slur number free in the whole ``part`` (``staff`` is kept for the caller).
+
+    MuseScore resolves slur numbers per part, not per staff; filtering by staff let a new
+    tie-shaped slur take a number the other staff of the same part already used.
+    """
+    return _part_free_slur_number(doc, part)
 
 
 RECONCILE_TIE_SLURS = ReconcileTieSlurs()

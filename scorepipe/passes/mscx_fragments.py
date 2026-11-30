@@ -128,11 +128,15 @@ def _measure_beats(doc, target) -> float:
 
 
 def _set_type(element, beats: float) -> None:
+    # MuseScore's reader fixes a chord's ticks from ``<durationType>`` using the dots it has read
+    # *so far* (``core/musescore_ticks.element_written``), so the writer emits ``<dots>`` first.
+    # Measured on 4.6.5: writing the type first makes MuseScore read a dotted quarter as a plain
+    # quarter and re-export it with an explicit ``<duration>``.
     for value, name, dots in TYPE_FOR_BEATS:
         if abs(value - beats) < 1e-6:
-            ElementTree.SubElement(element, "durationType").text = name
             if dots:
                 ElementTree.SubElement(element, "dots").text = str(dots)
+            ElementTree.SubElement(element, "durationType").text = name
             return
     ElementTree.SubElement(element, "durationType").text = "quarter"
 

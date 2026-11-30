@@ -12,7 +12,7 @@ from scorepipe.core.pairing import Endpoint, pair_endpoints
 from scorepipe.core.pipeline import run_pipeline
 from scorepipe.loader import load_pages, merge_pages
 from scorepipe.passes import STRUCTURAL_PASSES
-from scorepipe.passes.page_restore import _musical_order, _slur_signature
+from scorepipe.passes.page_restore import _direction_entries, _musical_order, _slur_signature
 
 PAGES = Path(__file__).parent / "fixtures" / "pages_restore"
 
@@ -146,10 +146,18 @@ class PageRestoreTest(unittest.TestCase):
             )
             merged = merge_pages([page])
             run_pipeline(merged.document, Context(pages=merged), structural=STRUCTURAL_PASSES, verifiers=[])
-        directions = merged.document.measures()[0].findall("direction")
+        measure = merged.document.measures()[0]
+        directions = measure.findall("direction")
         pedals = [d for d in directions if d.find("direction-type/pedal") is not None]
         self.assertEqual(len(pedals), 1)
-        self.assertEqual(pedals[0].findtext("offset"), "16")
+        # The page writes the pedal *after* the whole note, so its musical onset is beat 5 (one
+        # whole note in) even though it carries no <offset> at all.  The pass must read it there
+        # and leave it alone; reading the offset alone called it a downbeat mark and rewrote it.
+        self.assertIsNone(pedals[0].find("offset"))
+        self.assertEqual(
+            [entry["onset"] for entry in _direction_entries(measure, "direction-type/pedal", 4.0)],
+            [4.0],
+        )
 
     def test_restoration_is_idempotent(self):
         doc, ctx, _report = run()
@@ -370,10 +378,17 @@ class PageRestoreTest(unittest.TestCase):
             )
             merged = merge_pages([page])
             run_pipeline(merged.document, Context(pages=merged), structural=STRUCTURAL_PASSES, verifiers=[])
-            directions = merged.document.measures()[0].findall("direction")
+            measure_ = merged.document.measures()[0]
+            directions = measure_.findall("direction")
             wedges = [d for d in directions if d.find("direction-type/wedge") is not None]
             self.assertEqual(len(wedges), 1)
-            self.assertEqual(wedges[0].findtext("offset"), "16")
+            # Same contract as the pedal: the wedge stands after the whole note, i.e. on beat 5,
+            # with no explicit offset; the pass reads the cursor and leaves it untouched.
+            self.assertIsNone(wedges[0].find("offset"))
+            self.assertEqual(
+                [entry["onset"] for entry in _direction_entries(measure_, "direction-type/wedge", 4.0)],
+                [4.0],
+            )
 
 
 if __name__ == "__main__":

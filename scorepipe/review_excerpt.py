@@ -9,6 +9,7 @@ from typing import Sequence
 from xml.etree import ElementTree
 
 from .core.document import Document
+from .loader import page_sort_key
 
 
 def sha256_file(path: str | Path) -> str:
@@ -21,11 +22,17 @@ def sha256_file(path: str | Path) -> str:
 
 
 def page_measure_ranges(pages_dir: str | Path, pattern: str = "*.musicxml") -> list[dict]:
-    """Compute 1-based inclusive global measure ranges per page MusicXML in ``pages_dir``."""
+    """Compute 1-based inclusive global measure ranges per page MusicXML in ``pages_dir``.
+
+    The page files are ordered by their **page number**, exactly as :func:`scorepipe.loader.
+    load_pages` merges them (AGENTS.md "MuseScore 多页导出排序"): a plain ``sorted()`` puts
+    ``score_p10`` between ``score_p1`` and ``score_p2``, so the excerpt ranges would point at the
+    wrong pages of the merged score.
+    """
     root = Path(pages_dir)
     if not root.is_dir():
         raise ValueError(f"pages directory not found: {root}")
-    paths = sorted(root.glob(pattern))
+    paths = sorted(root.glob(pattern), key=page_sort_key)
     if not paths:
         raise ValueError(f"no page MusicXML files matching {pattern!r} in {root}")
     ranges: list[dict] = []
@@ -153,9 +160,12 @@ def _describe_direction(direction: ElementTree.Element) -> list[str]:
                 unit = (child.findtext("beat-unit") or "").strip()
                 pm = (child.findtext("per-minute") or "").strip()
                 items.append(f"metronome:{unit}={pm}")
-        sound = direction.find("sound")
-        if sound is not None and sound.get("tempo"):
-            items.append(f"tempo:{sound.get('tempo')}")
+    # ``<sound>`` is a sibling of ``<direction-type>``, not a child: inside the loop above it was
+    # reported once per ``direction-type`` (a double ``tempo:`` for words+dashes) and never for a
+    # direction that carries only ``<sound tempo>``.
+    sound = direction.find("sound")
+    if sound is not None and sound.get("tempo"):
+        items.append(f"tempo:{sound.get('tempo')}")
     return items
 
 

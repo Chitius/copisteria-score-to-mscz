@@ -64,7 +64,10 @@ class PadEmptyStaves:
                     ElementTree.SubElement(rest, "rest", {"measure": "yes"})
                     ElementTree.SubElement(rest, "duration").text = str(int(round(bar * divisions)))
                     ElementTree.SubElement(rest, "voice").text = "1"
-                    ElementTree.SubElement(rest, "type").text = "whole"
+                    # No ``<type>``: MuseScore exports a whole-bar rest as
+                    # ``<note><rest measure="yes"/><duration>…</duration>`` and writes no type at
+                    # all (measured on 4.6.5, e.g. a 3/4 bar).  ``<type>whole</type>`` claimed four
+                    # beats for a three-beat rest and disagreed with ``<duration>``.
                     ElementTree.SubElement(rest, "staff").text = staff
                     _insert_before_right_barline(measure, rest)
                     added += 1

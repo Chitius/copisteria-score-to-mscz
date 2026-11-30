@@ -8,11 +8,14 @@ page-local ``<divisions>`` resolution. Merging rescales all durations to one com
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
 from .core.document import Document
+
+_PAGE_NUMBER = re.compile(r"\d+")
 
 
 @dataclass
@@ -94,6 +97,7 @@ def merge_pages(paths: list[str | Path]) -> MergedPages:
             measures = page_part.findall("measure")
             target_part = merged_parts[part_id]
             active = divisions
+            emitted = False
             for local_index, measure in enumerate(measures, start=1):
                 declared = _declared_divisions(measure)
                 if declared is not None:
@@ -101,7 +105,11 @@ def merge_pages(paths: list[str | Path]) -> MergedPages:
                 copy = ElementTree.fromstring(ElementTree.tostring(measure))
                 factor = divisions / active
                 _rescale_measure(copy, factor)
-                _set_divisions(copy, divisions)
+                # The merged stream has a single rescaled resolution, so the leading measure of
+                # the part declares it and any later declaration is rewritten to the same value
+                # (never appended after `<time>`, never invented for a bar that had none).
+                _set_divisions(copy, divisions, create=not emitted)
+                emitted = True
                 copy.set("number", str(running_number + local_index))
                 target_part.append(copy)
         running_number += page_measure_count
@@ -157,19 +165,52 @@ def _rescale_measure(measure, factor: float) -> None:
             offset.text = str(int(round(int(offset.text) * factor)))
 
 
-def _set_divisions(measure, divisions: int) -> None:
+def _set_divisions(measure, divisions: int, *, create: bool = False) -> None:
+    """Write ``<divisions>`` where MusicXML allows it: **first** child of ``<attributes>``.
+
+    The XSD orders the ``attributes`` children as ``divisions``, ``key``, ``time``, ``staves``,
+    ``part-symbol``, ``instruments``, ``clef``, ... -- appending ``<divisions>`` after ``<time>``
+    produces a document MuseScore only parses by grace.  ``create`` asks for a missing
+    ``<divisions>``/``<attributes>`` to be made, which only the part's leading measure needs; a
+    later bar that declares nothing is left alone and keeps inheriting the value.
+    """
     attributes = measure.find("attributes")
     if attributes is None:
+        if not create:
+            return
         attributes = ElementTree.Element("attributes")
         measure.insert(0, attributes)
     element = attributes.find("divisions")
     if element is None:
-        element = ElementTree.SubElement(attributes, "divisions")
-        element.text = str(divisions)
-    else:
-        element.text = str(divisions)
+        if not create:
+            return
+        element = ElementTree.Element("divisions")
+        attributes.insert(0, element)
+    elif list(attributes).index(element) != 0:
+        attributes.remove(element)
+        attributes.insert(0, element)
+    element.text = str(divisions)
 
 
 def load_pages(directory: str | Path, pattern: str = "*.musicxml") -> MergedPages:
-    paths = sorted(Path(directory).glob(pattern))
+    paths = sorted(Path(directory).glob(pattern), key=page_sort_key)
     return merge_pages(paths)
+
+
+def page_sort_key(path: str | Path) -> tuple[int, str]:
+    """Order page files by the page number in the name, not lexicographically.
+
+    A converter names its pages ``score_p1.musicxml`` .. ``score_p10.musicxml`` (no zero padding is
+    guaranteed), so plain ``sorted()`` puts page 10 between pages 1 and 2 -- the same trap as
+    MuseScore's ``-1.svg`` .. ``-10.svg``.  Mirrors :func:`scorepipe.proof_sheet.page_sort_key`
+    (the last digit group of the stem is the page number; a name without digits sorts first, by
+    name).  Kept local: ``proof_sheet`` pulls in the whole rendering stack, which ``loader`` must
+    not depend on.
+    """
+    name = Path(path).name
+    numbers = _PAGE_NUMBER.findall(Path(name).stem)
+    return (int(numbers[-1]) if numbers else 0), name
+
+
+#: The private spelling the loader's own tests and callers used before it became shared.
+_page_sort_key = page_sort_key

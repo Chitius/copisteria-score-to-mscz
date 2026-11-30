@@ -17,6 +17,52 @@ from .common import (
 )
 
 
+def _int_text(text: str | None) -> int:
+    try:
+        return int(text or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _direction_entries(measure, xpath: str, divisions: float) -> list[dict]:
+    """Every ``<direction>`` carrying ``xpath``, with its onset in whole notes.
+
+    The onset is the **cursor position** at the direction plus its own ``<offset>``: MusicXML
+    writes a direction where it sounds, so a ``<pedal>`` after three beats sits on beat 4 with no
+    ``<offset>`` at all.  Reading the offset alone (as this comparison used to) made every such
+    direction look like a downbeat mark, so a page-accurate direction was rewritten over and over
+    while a genuinely misplaced one was accepted as correct.
+    """
+    cursor = 0
+    entries: list[dict] = []
+    for item in measure:
+        if item.tag in ("backup", "forward"):
+            # AGENTS.md "循环变量作用域": a direction cursor must cover note, backup *and* forward.
+            value = _int_text(item.findtext("duration"))
+            cursor += -value if item.tag == "backup" else value
+            continue
+        if item.tag == "note":
+            if item.find("chord") is None:
+                cursor += _int_text(item.findtext("duration"))
+            continue
+        if item.tag != "direction":
+            continue
+        target = item.find(xpath)
+        if target is None:
+            continue
+        onset = cursor + _int_text(item.findtext("offset"))
+        entries.append(
+            {
+                "type": target.get("type"),
+                "staff": item.findtext("staff") or "1",
+                "onset": onset / divisions if divisions else 0.0,
+                "number": target.get("number") or "1",
+                "placement": item.get("placement") or "below",
+            }
+        )
+    return entries
+
+
 def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassResult:
     """Replace ``direction-type/<direction_tag>`` elements with the page-accurate ones."""
     offsets = _offsets(model)
@@ -38,36 +84,12 @@ def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassRe
                         value = 0.0
                     if value > 0:
                         divisions = value
-                cursor = 0
-                for item in measure:
-                    if item.tag in ("backup", "forward"):
-                        text = item.findtext("duration")
-                        if text is None:
-                            continue
-                        value = int(text)
-                        cursor += -value if item.tag == "backup" else value
-                        continue
-                    if item.tag == "note":
-                        text = item.findtext("duration")
-                        if text is not None and item.find("chord") is None:
-                            cursor += int(text)
-                        continue
-                    if item.tag != "direction":
-                        continue
-                    target = item.find(xpath)
-                    if target is None:
-                        continue
-                    offset = item.findtext("offset")
-                    onset = cursor + (int(offset) if offset else 0)
+                for entry in _direction_entries(measure, xpath, divisions):
                     desired.append(
                         {
                             "part_id": part_id,
                             "measure": offsets[page_index] + measure_index,
-                            "staff": item.findtext("staff") or "1",
-                            "onset": onset / divisions,
-                            "type": target.get("type"),
-                            "number": target.get("number") or "1",
-                            "placement": item.get("placement") or "below",
+                            **entry,
                         }
                     )
     changed = 0
@@ -86,14 +108,8 @@ def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassRe
             for entry in entries
         )
         existing = sorted(
-            (
-                direction.find(xpath).get("type"),
-                direction.findtext("staff") or "1",
-                round(float(direction.findtext("offset") or 0) / divisions, 4),
-                direction.find(xpath).get("number") or "1",
-            )
-            for direction in measure.findall("direction")
-            if direction.find(xpath) is not None
+            (entry["type"], entry["staff"], round(entry["onset"], 4), entry["number"])
+            for entry in _direction_entries(measure, xpath, divisions)
         )
         if wanted == existing:
             continue

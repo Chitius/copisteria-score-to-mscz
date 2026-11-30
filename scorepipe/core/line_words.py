@@ -19,9 +19,42 @@ _LINE_WORD = re.compile(
 #: dotted spellings are what engravers print for the ones that would otherwise collide with plain
 #: words ("cal." must not turn "calm" into a tempo change, "lent." not "lentissimo").
 GRADUAL_ABBREVIATIONS = (
-    "rit.", "rit", "rall.", "rall", "accel.", "accel", "string.", "string",
-    "allarg.", "allarg", "cal.", "lent.", "morendo", "precip.", "precip",
-    "smorz.", "smorz", "sost.", "sost",
+    "rit.", "rit", "ritard.", "riten.", "rall.", "rall", "accel.", "accel",
+    "string.", "string", "allarg.", "allarg", "cal.", "lent.", "morendo",
+    "precip.", "precip", "smorz.", "smorz", "sost.", "sost",
+)
+
+#: The full spellings MuseScore's palette uses for the same changes, so a printed "ritardando"
+#: is a gradual tempo change too (and "Ritmico" is not).
+GRADUAL_SPELLINGS = (
+    "ritardando",
+    "rallentando",
+    "accelerando",
+    "stringendo",
+    "allargando",
+    "calando",
+    "lentando",
+    "morendo",
+    "precipitando",
+    "smorzando",
+    "sostenuto",
+)
+
+#: A gradual word must be a **whole word**: ``str.startswith`` turned "Strings" (a section name)
+#: and "Ritmico" (a character mark) into tempo changes and hid the printed text behind a spanner.
+#: The dot is optional because "rit." and "rit" are both printed; the look-ahead stops a longer
+#: word that merely begins with an abbreviation.
+_GRADUAL_WORD = re.compile(
+    r"^(?:"
+    + "|".join(
+        sorted(
+            {word.rstrip(".") for word in GRADUAL_ABBREVIATIONS} | set(GRADUAL_SPELLINGS),
+            key=len,
+            reverse=True,
+        )
+    )
+    + r")\.?(?![a-z])",
+    re.IGNORECASE,
 )
 
 
@@ -31,6 +64,9 @@ def has_line_word(text: str) -> bool:
 
 
 def is_gradual_word(text: str) -> bool:
-    """True when ``text`` *starts* with a printed gradual-tempo abbreviation ("rit.", "rall.", …)."""
-    lowered = (text or "").strip().lower()
-    return any(lowered.startswith(word) for word in GRADUAL_ABBREVIATIONS)
+    """True when ``text`` *starts with the whole word* of a gradual-tempo abbreviation.
+
+    "rit." / "ritardando" / "rall. molto" match; "Strings" and "Ritmico" do not, and neither does
+    "lentissimo" (which is a tempo word of its own, not "lent.").
+    """
+    return bool(_GRADUAL_WORD.match((text or "").strip()))

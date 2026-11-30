@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
@@ -91,17 +92,27 @@ class UpgradeTempoTexts:
         if not staves:
             return PassResult()
         for fact in facts:
-            tempo = fact.get("tempo")
+            # An explicit tempo or metronome number in the fact is the *printed* number and wins
+            # over the palette BPM (`schemas/facts.schema.json`, tempo_word: "An explicit tempo
+            # number still wins").  Both keys carry the same value: the inject pass reads
+            # `mark["tempo"] or mark["metronome"]` (`passes/xml_facts.py`).
+            printed_tempo = fact.get("tempo")
+            if printed_tempo is None:
+                printed_tempo = fact.get("metronome")
             tempo_word = canonical_tempo_word(fact.get("tempo_word") or "")
+            tempo = printed_tempo
             if tempo is None and tempo_word:
                 tempo = TEMPO_WORDS[tempo_word]
             raw_text = (fact.get("text") or "").strip() or tempo_word or ""
             text = normalize_tempo_text(raw_text)
             if not tempo or not text:
                 continue
-            # A tempo word without a printed metronome mark: print the word alone.  Appending the
-            # palette BPM as a metronome glyph would put a number on the page the source never had.
-            word_only = bool(tempo_word) and not looks_like_tempo_text(text)
+            # A tempo word *with no printed metronome mark*: print the word alone.  Appending the
+            # palette BPM as a metronome glyph would put a number on the page the source never had
+            # (AGENTS.md).  With a printed number the glyph is part of the source, so it is kept.
+            word_only = (
+                bool(tempo_word) and printed_tempo is None and not looks_like_tempo_text(text)
+            )
             # either spelling matches: the shorthand ("q = 72") or the printed glyph ("♩ = 72")
             accepted = {text, raw_text}
             number = int(fact.get("measure") or 0)
@@ -109,7 +120,14 @@ class UpgradeTempoTexts:
             if not 0 < number <= len(measures):
                 continue
             measure = measures[number - 1]
-            if any(_tempo_text(node).strip() in accepted for node in measure.iter("Tempo")):
+            if any(
+                _tempo_settled(node, accepted, printed_tempo, text) for node in measure.iter("Tempo")
+            ):
+                continue
+            # The importer turns `<sound tempo>` into a Tempo that carries the words but no glyph;
+            # when the fact names the *printed* number, that glyph belongs on the page too.
+            if _append_printed_metronome(measure, accepted, printed_tempo, text, fact):
+                changed += 1
                 continue
             # the metronome direction imported from MusicXML becomes its own Tempo with just the
             # glyph and a number; drop it, the real Tempo below carries the words and the glyph.
@@ -125,7 +143,10 @@ class UpgradeTempoTexts:
                 for node in list(voice):
                     if node.tag != "StaffText":
                         continue
-                    if (node.findtext("text") or "").strip() not in accepted:
+                    # `findtext("text")` returns `Element.text` only, so a formatted `<text>`
+                    # (`<text><i>Allegro</i></text>`, `<text><font size="8"/>Allegro</text>`)
+                    # reads as an empty string and the fact never matches.  Join the whole element.
+                    if _node_text(node).strip() not in accepted:
                         continue
                     element = ElementTree.Element("Tempo")
                     ElementTree.SubElement(element, "tempo").text = (
@@ -300,6 +321,73 @@ def _plain_text(tempo_element) -> str:
     return "".join(parts)
 
 
+def _tempo_words(tempo_element) -> str:
+    """Only the printed *words* of a Tempo: the glyph and its ``= 100`` are cut off."""
+    text = tempo_element.find("text")
+    if text is None:
+        return ""
+    parts = [text.text or ""]
+    for child in text:
+        if child.tag == "sym":
+            break  # MuseScore writes the metronome mark last
+        parts.append(child.text or "")
+        parts.append(child.tail or "")
+    return "".join(parts).strip()
+
+
+def _tempo_settled(tempo_element, accepted: set[str], printed, text: str) -> bool:
+    """True when this Tempo already says what the fact says.
+
+    With a printed number the words alone are not enough: the Tempo must carry the glyph *and*
+    that number, otherwise a second run would keep appending (or the imported word-only Tempo
+    would silently stay word-only, losing the printed ``♩ = 100``).
+    """
+    if printed is None or looks_like_tempo_text(text):
+        return _tempo_text(tempo_element).strip() in accepted
+    if _tempo_words(tempo_element) not in accepted:
+        return False
+    symbol = tempo_element.find("text/sym")
+    return symbol is not None and (symbol.tail or "").strip() == _metronome_tail(printed)
+
+
+def _metronome_tail(printed) -> str:
+    return f"= {int(float(printed))}"
+
+
+def _append_printed_metronome(
+    measure, accepted: set[str], printed, text: str, fact: dict
+) -> int:
+    """Give a word-only Tempo the printed metronome glyph; ``1`` when the document changed."""
+    if printed is None or looks_like_tempo_text(text):
+        return 0
+    wanted = _metronome_tail(printed)
+    for node in measure.iter("Tempo"):
+        if _tempo_words(node) not in accepted:
+            continue
+        text_element = node.find("text")
+        if text_element is None:
+            continue
+        symbol = text_element.find("sym")
+        if symbol is None:
+            children = list(text_element)
+            if children:
+                children[-1].tail = (children[-1].tail or "") + " "
+            elif text_element.text:
+                text_element.text = text_element.text.rstrip() + " "
+            symbol = ElementTree.SubElement(text_element, "sym")
+            symbol.text = METRONOME_SYMBOLS.get(fact.get("beat_unit") or "quarter", "metNoteQuarterUp")
+            symbol.tail = f" {wanted}"
+        elif (symbol.tail or "").strip() == wanted:
+            continue
+        else:
+            symbol.tail = f" {wanted}"
+        tempo_element = node.find("tempo")
+        if tempo_element is not None:
+            tempo_element.text = f"{float(printed) / 60:.6f}".rstrip("0").rstrip(".")
+        return 1
+    return 0
+
+
 _LENGTHS = {
     "whole": 4.0,
     "half": 2.0,
@@ -321,24 +409,30 @@ def _duration_quarters(element) -> float:
     return length
 
 
-def _insert_index_at(voice, target_quarters: float) -> int:
-    """Index right after the chord/rest covering the target beat."""
+def _insert_point(voice, target_quarters: float) -> tuple[int, Fraction]:
+    """``(index, cursor)`` for the chord/rest that *starts at or covers* the target beat.
+
+    A voice element is read at the tick the reader has reached, so a spanner inserted **before**
+    the chord at the target beat starts there; the old ``index + 1`` ("right after the covering
+    chord") put it one chord later, which is not where the printed word sits.  The cursor is the
+    sum of the preceding Chord/Rest durations (plus ``<location>`` jumps) in quarter notes, i.e.
+    the tick MuseScore will place the spanner at.
+    """
     ticks = 0.0
     for index, child in enumerate(voice):
         if child.tag in ("Chord", "Rest"):
             length = _duration_quarters(child)
             if ticks + length > target_quarters + 1e-6:
-                return index + 1
+                return index, _exact(ticks)
             ticks += length
         elif child.tag == "location":
-            fraction = child.findtext("fractions") or ""
-            if "/" in fraction:
-                numerator, denominator = fraction.split("/", 1)
-                try:
-                    ticks += float(numerator) / float(denominator) * 4.0
-                except (ValueError, ZeroDivisionError):
-                    pass
-    return len(voice)
+            ticks += _fraction_quarters(child.findtext("fractions") or "")
+    return len(voice), _exact(ticks)
+
+
+def _exact(quarters: float) -> Fraction:
+    """A cursor value as an exact fraction of a quarter note (dyadic durations only)."""
+    return Fraction(quarters).limit_denominator(384)
 
 
 class UpgradeGradualTexts:
@@ -357,6 +451,7 @@ class UpgradeGradualTexts:
         if not staves:
             return PassResult()
         changed = 0
+        notes: list[str] = []
         for fact in facts:
             gradual = fact.get("gradual")
             text = (fact.get("text") or "").strip()
@@ -383,33 +478,48 @@ class UpgradeGradualTexts:
             )
             if start_voice is None or staff_text is None:
                 continue
+            beat = float(fact.get("beat") or 0)
+            span_measures = int(fact.get("length_measures") or 1)
+            span_fractions = str(fact.get("length_fractions") or "").strip()
+            end_measure_index = number - 1 + span_measures
+            if not 0 <= end_measure_index < len(measures):
+                # MuseScore pairs a spanner only with its mirror image; a start with no end is
+                # dropped on the next save, so the word stays staff text and the report says so.
+                notes.append(
+                    f"m{number}: gradual span would end past the last measure "
+                    f"(length_measures={span_measures}); left as staff text"
+                )
+                continue
+            end_measure = measures[end_measure_index]
+            end_voice = next(
+                (voice for voice in end_measure.findall("voice") if voice.findall("Chord")), None
+            )
+            if end_voice is None:
+                continue
             for voice in measure.findall("voice"):
                 if staff_text in list(voice):
                     voice.remove(staff_text)
                     break
-            beat = float(fact.get("beat") or 0)
-            span_measures = int(fact.get("length_measures") or 1)
-            span_fractions = str(fact.get("length_fractions") or "").strip()
-            start = _gradual_start(text, gradual, span_measures, span_fractions)
-            start_voice.insert(_insert_index_at(start_voice, beat), start)
+            start_index, start_cursor = _insert_point(start_voice, beat)
+            end_index, end_cursor = _insert_point(end_voice, _fraction_quarters(span_fractions))
+            # MuseScore stores a spanner end as a *relative* location: ``measures`` is the measure
+            # delta and ``fractions`` the accumulated whole-note offset within that measure
+            # (measured on 4.6.5: a tie from beat 2 of a bar to the next barline is written as
+            # ``<measures>1</measures><fractions>-1/2</fractions>``).  Encoding anything else
+            # leaves the two ends unpaired and MuseScore drops the whole spanner on re-save, so the
+            # location is derived from where the two spanners really sit in the voice.
+            measures_delta = end_measure_index - (number - 1)
+            fractions_delta = (end_cursor - start_cursor) / 4
+            start_voice.insert(
+                start_index, _gradual_start(text, gradual, measures_delta, fractions_delta)
+            )
+            end_voice.insert(end_index, _gradual_end(measures_delta, fractions_delta))
             changed += 1
-
-            end_index = number - 1 + span_measures
-            if 0 <= end_index < len(measures):
-                end_measure = measures[end_index]
-                end_voice = next(
-                    (voice for voice in end_measure.findall("voice") if voice.findall("Chord")), None
-                )
-                if end_voice is not None:
-                    end_voice.insert(
-                        _insert_index_at(end_voice, _fraction_quarters(span_fractions)),
-                        _gradual_end(span_measures, span_fractions),
-                    )
-        return PassResult(changed=changed)
+        return PassResult(changed=changed, notes=notes)
 
 
 def _gradual_start(
-    text: str, gradual: str, span_measures: int, span_fractions: str
+    text: str, gradual: str, span_measures: int, span_fractions: Fraction
 ) -> ElementTree.Element:
     spanner = ElementTree.Element("Spanner", {"type": "GradualTempoChange"})
     change = ElementTree.SubElement(spanner, "GradualTempoChange")
@@ -421,21 +531,30 @@ def _gradual_start(
     ElementTree.SubElement(change, "beginTextOffset", {"x": "0", "y": "0"})
     ElementTree.SubElement(change, "continueText").text = f"({text})"
     next_element = ElementTree.SubElement(spanner, "next")
-    location = ElementTree.SubElement(next_element, "location")
-    ElementTree.SubElement(location, "measures").text = str(span_measures)
-    if span_fractions:
-        ElementTree.SubElement(location, "fractions").text = span_fractions
+    _append_location(next_element, span_measures, span_fractions)
     return spanner
 
 
-def _gradual_end(span_measures: int, span_fractions: str) -> ElementTree.Element:
+def _gradual_end(span_measures: int, span_fractions: Fraction) -> ElementTree.Element:
     spanner = ElementTree.Element("Spanner", {"type": "GradualTempoChange"})
     previous = ElementTree.SubElement(spanner, "prev")
-    location = ElementTree.SubElement(previous, "location")
-    ElementTree.SubElement(location, "measures").text = str(-span_measures)
-    if span_fractions:
-        ElementTree.SubElement(location, "fractions").text = span_fractions.lstrip("-")
+    # The end spanner points back at the start, so *both* fields are the negation of the start's
+    # location.  Writing a positive fraction here (the old ``span_fractions.lstrip("-")``) made
+    # the two ends resolve to different ticks; MuseScore then left the pair unpaired and dropped
+    # the gradual spanner altogether when it re-saved the score (measured on 4.6.5).
+    _append_location(previous, -span_measures, -span_fractions)
     return spanner
+
+
+def _append_location(parent, measures: int, fractions: Fraction) -> None:
+    """Write MuseScore's spanner ``<location>`` (``<measures>`` first, then ``<fractions>``)."""
+    location = ElementTree.SubElement(parent, "location")
+    if measures:
+        ElementTree.SubElement(location, "measures").text = str(measures)
+    if fractions:
+        ElementTree.SubElement(location, "fractions").text = (
+            f"{fractions.numerator}/{fractions.denominator}"
+        )
 
 
 def _spanner_text(spanner) -> str:
@@ -469,28 +588,34 @@ class ApplyDashesStyle:
         staves = doc.staves()
         if not staves:
             return PassResult()
-        measures = staves[0].findall("Measure")
         changed = 0
         for fact in (ctx.facts or {}).get("marks") or []:
             if not fact.get("dashes"):
                 continue
             text = (fact.get("text") or "").strip()
             number = int(fact.get("measure") or 0)
-            if not text or not 0 < number <= len(measures):
+            if not text:
                 continue
-            for spanner in measures[number - 1].iter("Spanner"):
-                if spanner.get("type") != "TextLine":
+            # A dashed line above the lower staff of a grand staff is as common as one above the
+            # top staff ("Ped." / "cresc." under the left hand), so every staff is scanned: the
+            # old ``staves[0]`` scan silently left those lines solid on re-open.
+            for staff in staves:
+                measures = staff.findall("Measure")
+                if not 0 < number <= len(measures):
                     continue
-                line = spanner.find("TextLine")
-                if line is None or (line.findtext("beginText") or "").strip() != text:
-                    continue
-                if line.find("lineStyle") is None:
-                    style = ElementTree.Element("lineStyle")
-                    style.text = "dashed"
-                    begin = line.find("beginText")
-                    line.insert(list(line).index(begin) + 1 if begin is not None else 0, style)
-                    changed += 1
-                break
+                for spanner in measures[number - 1].iter("Spanner"):
+                    if spanner.get("type") != "TextLine":
+                        continue
+                    line = spanner.find("TextLine")
+                    if line is None or (line.findtext("beginText") or "").strip() != text:
+                        continue
+                    if line.find("lineStyle") is None:
+                        style = ElementTree.Element("lineStyle")
+                        style.text = "dashed"
+                        begin = line.find("beginText")
+                        line.insert(list(line).index(begin) + 1 if begin is not None else 0, style)
+                        changed += 1
+                    break
         return PassResult(changed=changed)
 
 

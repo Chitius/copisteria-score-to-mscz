@@ -89,7 +89,7 @@ def _merge_part_slurs(doc: Document, part: ElementTree.Element) -> int:
     for chain in chains:
         first_start = pairs[chain[0]][0]
         last_stop = pairs[chain[-1]][1]
-        number = _free_slur_number(doc, part, first_start.payload[1].staff)
+        number = _free_slur_number(doc, part)
         if number is None:
             continue
         for index in chain:
@@ -148,15 +148,24 @@ def _add_slur(note, kind: str, number: str) -> None:
     ElementTree.SubElement(notations, "slur", {"type": kind, "number": number})
 
 
-def _free_slur_number(doc: Document, part: ElementTree.Element, staff: str) -> str | None:
+def _free_slur_number(doc: Document, part: ElementTree.Element) -> str | None:
+    """The smallest slur number not used anywhere in ``part``, else ``max + 1``.
+
+    MuseScore resolves slur numbers **per part**, not per staff: a number reused on another staff
+    of the same part pairs the treble start with the bass stop and the slur jumps staves.  The old
+    lookup filtered by staff, so the merged chain could take a number the other staff already had.
+    """
     used = {
         slur.get("number") or "1"
         for measure in doc.part_measures(part)
         for note in measure.iter("note")
-        if (note.findtext("staff") or "1") == staff
         for slur in note.findall("notations/slur")
     }
-    return next((str(number) for number in range(1, 17) if str(number) not in used), None)
+    free = next((str(number) for number in range(1, 17) if str(number) not in used), None)
+    if free is not None:
+        return free
+    numbers = [int(number) for number in used if number.isdigit()]
+    return str(max(numbers) + 1) if numbers else None
 
 
 MERGE_ADJACENT_SLURS = MergeAdjacentSlurs()
