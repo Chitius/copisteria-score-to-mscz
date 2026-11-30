@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from xml.etree import ElementTree
 
-from ..core.directions import direction_insertion_index, direction_onsets, set_direction_offset
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from .xml_redundant_voices import (
+    delete_voice_block,
+    measure_segments,
+    replace_note_with_gap,
+)
 
 _NOTE_TYPE_BEATS = {
     "maxima": Fraction(32),
@@ -310,48 +313,39 @@ def _pitch_label(note) -> str:
 
 
 def _remove_voice_events(measure, staff: str, voice: str, events: list) -> bool:
-    onsets = direction_onsets(measure)
+    """Delete the junk voice, keeping every other staff/voice onset exactly where it was.
+
+    A block that holds only the junk voice is deleted whole (shared cursor surgery in
+    :mod:`scorepipe.passes.xml_redundant_voices`, which also refuses a block that carries another
+    voice's notes).  When the block is shared with other staves, only the junk voice's notes go and
+    each base note leaves a ``<forward>`` of its own length behind, so nothing else moves.
+
+    Blocks are collected first and deleted from the last one backwards, so the child indices of the
+    earlier blocks stay valid while the measure changes.
+    """
     elements = {id(event.element) for event in events}
     children = list(measure)
-    starts = [0] + [index + 1 for index, child in enumerate(children) if child.tag == "backup"]
-    ends = [index for index, child in enumerate(children) if child.tag == "backup"] + [len(children)]
-    removed_any = False
-    rescued_directions: list[ElementTree.Element] = []
-    for start, end in zip(starts, ends):
+    blocks = []
+    for start, end in measure_segments(measure):
         segment = children[start:end]
-        matching_notes = [child for child in segment if child.tag == "note" and id(child) in elements]
-        if not matching_notes:
+        matching = [child for child in segment if child.tag == "note" and id(child) in elements]
+        if not matching:
             continue
-        other_notes = [
+        mixed = [
             child
             for child in segment
             if child.tag == "note"
             and ((child.findtext("staff") or "1") != staff or (child.findtext("voice") or "1") != voice)
         ]
-        if not other_notes:
-            for child in segment:
-                if child.tag in ("attributes", "print", "sound", "barline"):
-                    continue
-                if child.tag == "direction":
-                    set_direction_offset(child, onsets.get(id(child), 0))
-                    rescued_directions.append(child)
-                measure.remove(child)
+        blocks.append((start, end, matching, bool(mixed)))
+    removed_any = False
+    for start, end, matching, mixed in reversed(blocks):
+        if mixed:
+            for child in matching:
+                replace_note_with_gap(measure, child)
                 removed_any = True
-            if start > 0 and children[start - 1] in list(measure):
-                measure.remove(children[start - 1])
-            elif end < len(children) and children[end] in list(measure):
-                measure.remove(children[end])
-        else:
-            for child in list(segment):
-                if child.tag in ("note", "forward") and (
-                    (child.findtext("staff") or "1") == staff
-                    and (child.findtext("voice") or "1") == voice
-                ):
-                    measure.remove(child)
-                    removed_any = True
-    if rescued_directions:
-        insert_at = direction_insertion_index(measure)
-        measure[insert_at:insert_at] = rescued_directions
+        elif delete_voice_block(measure, start, end, elements):
+            removed_any = True
     return removed_any
 
 

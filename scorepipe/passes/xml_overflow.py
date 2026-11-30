@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from .xml_redundant_voices import remove_cursor_span
 
 
 class DropOverflowDuplicates:
@@ -38,23 +39,34 @@ class DropOverflowDuplicates:
                         continue
                     target_onset = round(event.onset - bar, 4)
                     key = (event.staff, event.voice, target_onset, pitch)
-                    if key in following:
-                        elements = [event.element]
-                        if event.element.find("chord") is None:
-                            children = list(measure)
-                            position = children.index(event.element) + 1
-                            while (
-                                position < len(children)
-                                and children[position].tag == "note"
-                                and children[position].find("chord") is not None
-                            ):
-                                elements.append(children[position])
-                                position += 1
-                        for element in elements:
-                            if element in list(measure):
-                                measure.remove(element)
-                                changed += 1
+                    if key not in following:
+                        continue
+                    group = _note_group(measure, event.element)
+                    if group is None:
+                        continue
+                    changed += remove_cursor_span(measure, group)
         return PassResult(changed=changed)
+
+
+def _note_group(measure, note) -> list | None:
+    """The overflow note plus the ``<chord/>`` members that hang on it.
+
+    The members have to go with the base note (kept on their own they would be an
+    ``orphan-chord``), and :func:`remove_cursor_span` gives the chord's whole time back to the
+    cursor so the voices after it do not slide.
+    """
+    children = list(measure)
+    index = next((position for position, child in enumerate(children) if child is note), None)
+    if index is None:
+        return None
+    if note.find("chord") is not None:
+        return [note]
+    group = [note]
+    for child in children[index + 1:]:
+        if child.tag != "note" or child.find("chord") is None:
+            break
+        group.append(child)
+    return group
 
 
 def _index_by_key(doc: Document, measure) -> set[tuple[str, str, float, str]]:

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
-from ..core.directions import direction_insertion_index, direction_onsets, set_direction_offset
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from .xml_redundant_voices import delete_voice_block, measure_segments
 
 
 class MergeAlignedVoices:
@@ -96,19 +96,13 @@ def _clean_block(measure, staff: str, voice: str) -> bool:
 
 def _segments(measure) -> list[list]:
     children = list(measure)
-    starts = [0] + [index + 1 for index, child in enumerate(children) if child.tag == "backup"]
-    ends = [index for index, child in enumerate(children) if child.tag == "backup"] + [len(children)]
-    return [children[start:end] for start, end in zip(starts, ends) if start < end]
+    return [children[start:end] for start, end in measure_segments(measure)]
 
 
 def _remove_block(measure, staff: str, voice: str) -> bool:
-    onsets = direction_onsets(measure)
+    """Delete the merged voice's block; the shared helper keeps the later blocks in place."""
     children = list(measure)
-    starts = [0] + [index + 1 for index, child in enumerate(children) if child.tag == "backup"]
-    ends = [index for index, child in enumerate(children) if child.tag == "backup"] + [len(children)]
-    for start, end in zip(starts, ends):
-        if start >= end:
-            continue
+    for start, end in measure_segments(measure):
         segment = children[start:end]
         keys = {
             (note.findtext("staff") or "1", note.findtext("voice") or "1")
@@ -117,21 +111,13 @@ def _remove_block(measure, staff: str, voice: str) -> bool:
         }
         if keys != {(staff, voice)}:
             continue
-        rescued_directions: list[ElementTree.Element] = []
+        elements = {id(note) for note in segment if note.tag == "note"}
+        if not delete_voice_block(measure, start, end, elements):
+            continue
         for child in segment:
-            if child.tag == "direction":
-                set_direction_offset(child, onsets.get(id(child), 0))
-                rescued_directions.append(child)
-                measure.remove(child)
-            elif child.tag in ("note", "forward", "location"):
-                measure.remove(child)
-        if start > 0 and children[start - 1] in list(measure):
-            measure.remove(children[start - 1])
-        elif end < len(children) and children[end] in list(measure):
-            measure.remove(children[end])
-        if rescued_directions:
-            insert_at = direction_insertion_index(measure)
-            measure[insert_at:insert_at] = rescued_directions
+            if child.tag == "location":
+                if any(item is child for item in measure):
+                    measure.remove(child)
         return True
     return False
 

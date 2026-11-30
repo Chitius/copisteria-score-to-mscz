@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from .xml_redundant_voices import remove_cursor_span
 
 
 class DropDuplicateNotes:
@@ -19,7 +20,6 @@ class DropDuplicateNotes:
     def run(self, doc: Document, ctx: Context) -> PassResult:
         changed = 0
         for _part_id, _part, _number, measure in doc.iter_part_measures():
-            children = list(measure)
             groups: dict[tuple[str, str, float, str], list] = {}
             for event in doc.events(measure):
                 if event.rest:
@@ -34,34 +34,53 @@ class DropDuplicateNotes:
                 )
                 key = (event.staff, event.voice, round(event.onset, 4), name)
                 groups.setdefault(key, []).append(event)
+            losers = []
             for events in groups.values():
                 if len(events) < 2:
                     continue
                 keeper = max(events, key=lambda event: event.duration)
-                for event in events:
-                    if event is keeper:
-                        continue
-                    if not _removable(children, event.element):
-                        continue
-                    if event.element in list(measure):
-                        measure.remove(event.element)
-                        changed += 1
+                losers.extend(event for event in events if event is not keeper)
+            changed += _remove_notes(measure, losers)
         return PassResult(changed=changed)
 
 
-def _removable(children: list, element) -> bool:
-    """A base note followed by chord members cannot be removed without orphaning them."""
-    if element.find("chord") is not None:
-        return True
-    try:
-        index = children.index(element)
-    except ValueError:
-        return False
-    if index + 1 < len(children):
-        following = children[index + 1]
-        if following.tag == "note" and following.find("chord") is not None:
-            return False
-    return True
+def _remove_notes(measure, losers: list) -> int:
+    """Delete the duplicate notes and give the cursor back the time they carried.
+
+    A base note takes its ``<chord/>`` members with it (a member without its base is an
+    ``orphan-chord``), and :func:`remove_cursor_span` restores the cursor so the following notes
+    and voices keep their onsets instead of sliding one chord earlier.
+    """
+    doomed = {id(event.element) for event in losers}
+    removed = 0
+    for event in losers:
+        group = _note_group(measure, event.element, doomed)
+        if group is None:
+            continue
+        removed += remove_cursor_span(measure, group)
+    return removed
+
+
+def _note_group(measure, note, doomed: set[int]) -> list | None:
+    """The note plus the ``<chord/>`` members hanging on it, or ``None`` when it cannot go.
+
+    A base note may only be removed together with *all* of its members: keeping a member would
+    orphan it and silently drop a sounding pitch that nothing else doubles.
+    """
+    children = list(measure)
+    index = next((position for position, child in enumerate(children) if child is note), None)
+    if index is None:
+        return None
+    if note.find("chord") is not None:
+        return [note]
+    group = [note]
+    for child in children[index + 1:]:
+        if child.tag != "note" or child.find("chord") is None:
+            break
+        if id(child) not in doomed:
+            return None
+        group.append(child)
+    return group
 
 
 DROP_DUPLICATE_NOTES = DropDuplicateNotes()

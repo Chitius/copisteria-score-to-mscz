@@ -6,7 +6,9 @@ Rules:
 2. a tie that has another pitch between its endpoints in the same voice cannot be a tie
    (a tie is contiguous on one pitch), so it becomes a slur;
 3. a slur whose endpoints are the same pitch and contiguous, with no note between them in the
-   same voice, is a tie;
+   same voice, is a tie -- "contiguous" is checked in (measure, onset) space, so a slur over a
+   barline only becomes a tie when the two bars are adjacent, the start note is held to the
+   barline and the stop note is the first note of the next bar;
 4. a tie between two grace notes is dropped: MuseScore cannot engrave it and materialises the
    second grace as a real note, which lengthens the bar.
 """
@@ -253,6 +255,7 @@ def _marker_key(part_id: str, endpoint, event, pitch) -> tuple:
 
 def _tie_shaped_slurs_to_ties(doc: Document, part: ElementTree.Element) -> int:
     events, _ties, slurs = _collect(doc, part)
+    measures = doc.part_measures(part)
     changed = 0
     for start, stop in pair_endpoints(slurs).pairs:
         start_event = start.payload[1]
@@ -262,23 +265,7 @@ def _tie_shaped_slurs_to_ties(doc: Document, part: ElementTree.Element) -> int:
             continue
         if start_event.voice != stop_event.voice:
             continue
-        if abs(start_event.end - stop_event.onset) > 1e-6:
-            continue
-        between = [
-            event
-            for number, event in events
-            if event.staff == start_event.staff
-            and event.voice == start_event.voice
-            and _lies_between(
-                number,
-                event.onset,
-                start.payload[0],
-                start_event.onset,
-                stop.payload[0],
-                stop_event.onset,
-            )
-        ]
-        if between:
+        if not _is_tie_shaped(doc, part, measures, start, stop, events):
             continue
         _remove_slur(start_event.element, start.payload[2])
         _remove_slur(stop_event.element, stop.payload[2])
@@ -286,6 +273,91 @@ def _tie_shaped_slurs_to_ties(doc: Document, part: ElementTree.Element) -> int:
         _add_tie(stop_event.element, "stop")
         changed += 1
     return changed
+
+
+def _is_tie_shaped(
+    doc: Document,
+    part: ElementTree.Element,
+    measures: list[ElementTree.Element],
+    start,
+    stop,
+    events: list,
+) -> bool:
+    """True when a slur is drawn exactly like a tie: the same note held with nothing in between.
+
+    Same-measure endpoints must meet at the very same position (``start.end == stop.onset``).  A
+    slur over a barline is a tie only when the two measures are *adjacent* in the same part, the
+    start note fills its bar and the stop note is the first thing that voice plays in the next bar.
+    Comparing the numbers alone (as this check used to) treats a phrase that resumes at the same
+    beat of a later bar as a continuation, and never converts a note that is really held over the
+    barline.
+    """
+    start_number = start.payload[0]
+    stop_number = stop.payload[0]
+    start_event = start.payload[1]
+    stop_event = stop.payload[1]
+    if start_number == stop_number:
+        if abs(start_event.end - stop_event.onset) > 1e-6:
+            return False
+    elif stop_number == start_number + 1:
+        if abs(stop_event.onset) > 1e-6:
+            return False
+        if not _ends_at_barline(doc, part, measures[start_number - 1], start_number, start_event, events):
+            return False
+        if not _starts_measure(events, stop_number, stop_event):
+            return False
+    else:
+        return False
+    return not any(
+        event.staff == start_event.staff
+        and event.voice == start_event.voice
+        and _lies_between(
+            number,
+            event.onset,
+            start_number,
+            start_event.onset,
+            stop_number,
+            stop_event.onset,
+        )
+        for number, event in events
+    )
+
+
+def _ends_at_barline(
+    doc: Document,
+    part: ElementTree.Element,
+    measure: ElementTree.Element,
+    number: int,
+    event,
+    events: list,
+) -> bool:
+    """True when the start note is held to the barline (or to the end of an anacrusis)."""
+    beats, beat_type = doc.effective_time_signature(measure, part)
+    bar = beats * 4.0 / beat_type
+    if abs(event.end - bar) <= 1e-6:
+        return True
+    if measure.get("implicit") != "yes":
+        return False
+    ends = [
+        candidate.end
+        for candidate_number, candidate in events
+        if candidate_number == number
+        and candidate.staff == event.staff
+        and candidate.voice == event.voice
+    ]
+    return bool(ends) and event.end >= max(ends) - 1e-6
+
+
+def _starts_measure(events: list, number: int, event) -> bool:
+    """True when ``event`` is the first sounding note of its voice in measure ``number``."""
+    stream = [
+        candidate
+        for candidate_number, candidate in events
+        if candidate_number == number
+        and candidate.staff == event.staff
+        and candidate.voice == event.voice
+    ]
+    return bool(stream) and all(candidate.onset >= event.onset - 1e-6 for candidate in stream)
 
 
 def _remove_slur(note, slur) -> None:
