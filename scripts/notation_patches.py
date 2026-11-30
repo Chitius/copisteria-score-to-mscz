@@ -44,6 +44,25 @@ from scorepipe.notation_patches import (  # noqa: E402
 harden_stdout()
 
 
+def _patch_point(anchor: dict) -> str:
+    return f"m{anchor.get('measure')}b{float(anchor.get('beat') or 0):g}"
+
+
+def _print_retracted_spans(trace: list[dict]) -> None:
+    """Print every existing ottava/glissando span a ``replace``/``remove`` patch deleted.
+
+    Kept in the same shape as ``scorepipe.cli``'s report note: ``retracted ottava staff=1
+    number=1 m1b0-m2b0``.
+    """
+    for entry in trace:
+        start = _patch_point(entry.get("start") or {})
+        end = _patch_point(entry["end"]) if entry.get("end") else "?"
+        print(
+            f"retracted {entry.get('op')} staff={entry.get('staff')} "
+            f"number={entry.get('number')} {start}-{end}"
+        )
+
+
 def make_map(doc: Document) -> dict:
     return score_map(doc)
 
@@ -207,12 +226,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: {warning}")
     if args.strict_bbox and bbox_warnings:
         return 1
+    trace: list[dict] = []
     if args.dry_run:
         preview = Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))
-        changed = apply_patches(preview, payload)
+        changed = apply_patches(preview, payload, trace=trace)
+        _print_retracted_spans(trace)
         print(f"dry-run: {changed} patch change(s); {args.output} not written")
         return 0
-    changed = apply_patches(doc, payload)
+    changed = apply_patches(doc, payload, trace=trace)
+    _print_retracted_spans(trace)
     verify_problems = verify_patches(doc, payload)
     if verify_problems:
         for problem in verify_problems:

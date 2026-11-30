@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from .console import harden_stdout
 from .core.document import Document
 from .core.invariants import ADVISORY_VERIFIERS, LENGTH_CODES, VERIFIERS, Violation
 from .core.mscz import MsczArchive
@@ -18,13 +19,26 @@ from .corrections import apply_corrections, validate_corrections, verify_correct
 from .facts import validate_facts
 from .loader import load_pages, merge_pages
 from .mscz_export import export_and_display
-from .notation_patches import apply_patches, load_patches, validate_patches, verify_patches
+from .notation_patches import (
+    SUPPORTED_PATCH_OPS,
+    apply_patches,
+    load_patches,
+    validate_patches,
+    verify_patches,
+)
 from .omr import run_omr
 from .passes import DISPLAY_PASSES, INJECT_PASSES, STRUCTURAL_PASSES
 from .producers import resolve as resolve_producer
 
+#: Patch ops written *after* the pipeline fixpoint: they add directions/notations the structural
+#: passes must not rewrite.  ``tuplet`` (rewrites durations before the fixpoint) and ``clef`` (must
+#: go through the redundant-clef pass) are applied separately, so both are excluded from the one
+#: supported-op list rather than hand-copied here.
+DIRECTION_PATCH_OPS = tuple(op for op in SUPPORTED_PATCH_OPS if op not in ("tuplet", "clef"))
+
 
 def main(argv: list[str] | None = None) -> int:
+    harden_stdout()
     parser = argparse.ArgumentParser(prog="scorepipe")
     parser.add_argument("input", nargs="?", help="MusicXML file or MuseScore .mscz")
     parser.add_argument("-o", "--output", help="write the repaired score here")
@@ -41,7 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--omr-dir", help="directory for the OMR page output (default: <pdf>_omr)")
     parser.add_argument("--mscz-out", help="also convert to .mscz and run the display phase")
-    parser.add_argument("--patches", help="constrained notation patches JSON (ottava prototype)")
+    parser.add_argument(
+        "--patches",
+        help=(
+            f"constrained notation patches JSON ({len(SUPPORTED_PATCH_OPS)} ops, "
+            "see references/notation-patches.md)"
+        ),
+    )
     parser.add_argument("--musescore", help="MuseScore executable (default: MSCORE or common paths)")
     parser.add_argument("--title", help="title credit to inject (agent-recognised for scans)")
     parser.add_argument("--composer", help="composer credit to inject")
@@ -150,21 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             "patches": [
                 patch
                 for patch in patches_payload.get("patches") or []
-                if patch.get("op")
-                in (
-                    "ottava",
-                    "pedal",
-                    "wedge",
-                    "dynamic",
-                    "repeat",
-                    "volta",
-                    "fermata",
-                    "navigation",
-                    "ornament",
-                    "glissando",
-                    "arpeggio",
-                    "parentheses",
-                )
+                if patch.get("op") in DIRECTION_PATCH_OPS
             ]
         }
         clefs_payload = {
@@ -173,12 +179,13 @@ def main(argv: list[str] | None = None) -> int:
     if accepted_corrections:
         changed = apply_corrections(doc, accepted_corrections)
         print(f"corrections: {changed} note(s) updated")
+    patch_trace: list[dict] = []
     if clefs_payload and clefs_payload["patches"]:
         # before the structural fixpoint: the placed clef must go through the redundant-clef pass
-        changed = apply_patches(doc, clefs_payload)
+        changed = apply_patches(doc, clefs_payload, trace=patch_trace)
         print(f"patches: {changed} clef change(s)")
     if tuplets_payload and tuplets_payload["patches"]:
-        changed = apply_patches(doc, tuplets_payload)
+        changed = apply_patches(doc, tuplets_payload, trace=patch_trace)
         print(f"patches: {changed} tuplet change(s)")
     ctx = Context(
         facts=facts,
@@ -199,12 +206,19 @@ def main(argv: list[str] | None = None) -> int:
         max_rounds=args.max_rounds,
     )
     if direction_payload and direction_payload["patches"]:
-        changed = apply_patches(doc, direction_payload)
+        changed = apply_patches(doc, direction_payload, trace=patch_trace)
         print(f"patches: {changed} direction change(s)")
         if changed:
             report.verifier = [
                 violation for verifier in VERIFIERS for violation in verifier(doc, ctx)
             ]
+    retracted = _describe_retracted_spans(patch_trace)
+    if retracted:
+        # A ``replace``/``remove`` patch deletes existing ottava/glissando spans; the delivery
+        # report must say which ones, otherwise the run looks like it invented the notation.
+        report.analysis.append(
+            {"phase": "patches", "pass": "notation_patches", "notes": retracted}
+        )
     advisory = [
         f"{violation.code} m{violation.measure}: {violation.detail}"
         for verifier in ADVISORY_VERIFIERS
@@ -327,6 +341,23 @@ def _print_report(report: RunReport, trace: bool) -> None:
             print(f"  {violation.code} m{violation.measure}: {violation.detail}")
     else:
         print("verifier: clean")
+
+
+def _describe_retracted_spans(trace: list[dict]) -> list[str]:
+    """One readable line per spanner a patch retracted: ``retracted ottava staff=1 number=1 m1b0-m2b0``."""
+    described = []
+    for entry in trace:
+        start = _patch_point(entry.get("start") or {})
+        end = _patch_point(entry["end"]) if entry.get("end") else "?"
+        described.append(
+            f"retracted {entry.get('op')} staff={entry.get('staff')} "
+            f"number={entry.get('number')} {start}-{end}"
+        )
+    return described
+
+
+def _patch_point(anchor: dict) -> str:
+    return f"m{anchor.get('measure')}b{float(anchor.get('beat') or 0):g}"
 
 
 def _write_report(

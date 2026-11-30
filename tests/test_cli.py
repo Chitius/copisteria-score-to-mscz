@@ -125,7 +125,7 @@ class CliTest(unittest.TestCase):
         )
         events = []
 
-        def fake_apply(doc, payload):
+        def fake_apply(doc, payload, trace=None):
             events.append(payload["patches"][0]["op"])
             return 1
 
