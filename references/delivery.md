@@ -2,8 +2,26 @@
 
 ## Required artifacts
 
+`convert.py` writes a **draft** tree. Its `delivery.json` has `reviewed: false`, and its OMR work
+directory is the input to the later review:
+
 ```text
 out/score/
+  score.musicxml          merged, repaired semantic master
+  score.mscz              draft editable copy
+  score.pdf               draft render
+  report.json             phases + trace + verifier
+  delivery.json           draft manifest; reviewed=false
+  work/
+    pages/                extracted page images
+    copisteria/           page OMR output, reading JSON, HTML
+```
+
+`review.py` reads that per-page OMR directory and writes a separate **reviewed** tree. It does not
+turn the draft and review outputs into one mixed directory:
+
+```text
+review/score/
   score.musicxml          semantic master (untruncated)
   score.mscz              delivered editable copy (truncated when needed)
   score.pdf               render of score.mscz
@@ -14,7 +32,7 @@ out/score/
   report.json             phases + trace + verifier
   review-report.json      page coverage + blockers + artifact paths
   timing-report.json      baseline vs delivered length findings (LENGTH_CODES)
-  work/copisteria/        page OMR output, reading JSON, HTML
+  delivery.json           final review manifest
   semantic/               only when truncated: untruncated reviewed tree
     score.musicxml
     score.mscz
@@ -32,19 +50,34 @@ out/score/
     truncation-report.json
 ```
 
-The reviewed artifacts are the root files; `mechanical/` is the no-agent-proposal baseline kept for
-comparison and audit. `forced-truncation/` is the default overfull-voice repair: when it had to trim
-something it *is* the delivery (root `score.mscz`/`score.pdf`), the untruncated reviewed tree is kept
-in `semantic/`, and root `score.musicxml` stays the untruncated semantic master because the trim is
-an mscx display repair. Do not deliver only one of these trees.
+The reviewed artifacts are the root files under `review/score/`; `mechanical/` is the
+no-agent-proposal baseline kept for comparison and audit. `forced-truncation/` is the default
+overfull-voice repair: when it had to trim something it *is* the delivery (root
+`score.mscz`/`score.pdf`), the untruncated reviewed tree is kept in `semantic/`, and root
+`score.musicxml` stays the untruncated semantic master because the trim is an mscx display repair.
+Do not deliver only one of these trees. Keep `out/score/work/copisteria/` with the review evidence.
 
-If MuseScore is unavailable, deliver MusicXML + report and state that the `.mscz`/PDF were not
-produced. Do not fabricate a render.
+If MuseScore is unavailable, use this explicit MusicXML-only fallback:
 
-A run with `--skip-facts` is a **mechanical-only** delivery: no credits or tempo marks were
-injected, `review-report.json` has `facts_skipped: true` and a matching finding, and the reviewed
-tree equals the baseline. It is a legitimate first pass for someone exploring the pipeline, but it
-must be described as "mechanical, facts not applied", never as a reviewed edition.
+```bash
+python scripts/convert.py "score.pdf" --outdir "out/score" --no-mscz --no-pdf
+
+python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
+  --facts-dir "review/facts" --outdir "review/score" \
+  --no-mscz --no-pdf --allow-incomplete-delivery
+```
+
+This is an **interim** MusicXML + report delivery: state that `.mscz`, score PDF, and rendered visual
+review were not produced. `--allow-incomplete-delivery` records the missing artifacts rather than
+making them complete. Do not fabricate a render.
+
+A run with `--skip-facts` is a **mechanical-only** delivery: no per-page agent facts or tempo
+marks are injected, but explicit CLI `--title` / `--composer` / `--arranger` credits still apply.
+Existing `agent-page*.json` files in the facts directory are an error rather than being silently
+reused. `review-report.json` has `facts_skipped: true` and a matching finding; explicit CLI credits
+can make the reviewed tree differ from the baseline. It is a legitimate first pass for someone
+exploring the pipeline, but it must be described as "mechanical, facts not applied", never as a
+reviewed edition.
 
 ## Acceptance
 

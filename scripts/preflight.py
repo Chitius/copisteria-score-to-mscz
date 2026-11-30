@@ -149,6 +149,7 @@ def _default_env_file() -> Path | None:
 def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
     checks: list[Check] = []
     config = config or {}
+    musicxml_only = getattr(args, "musicxml_only", False)
     py = _pick(args.python, "SCOREPIPE_PYTHON", config, "python") or sys.executable
     ok, detail = _run(py, "import sys; print(sys.version.split()[0])")
     checks.append(Check("pipeline python", ok, True, detail, py))
@@ -172,7 +173,7 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
             Check(
                 "copisteria weights",
                 bool(models),
-                False,
+                True,
                 f"{len(models)} .pt file(s) under {models_dir}",
                 str(models_dir),
             )
@@ -182,17 +183,18 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
         Check(
             "MuseScore 4",
             musescore is not None,
-            False,
+            not musicxml_only,
             str(musescore or "not found; MusicXML-only delivery"),
             str(musescore or ""),
         )
     )
-    # poppler: pdfinfo/pdftoppm/pdfimages drive extraction; pdftotext and pdftocairo are the
-    # optional pair references/environment.md lists (the ``pdf-text-layer`` producer and
-    # ``page_probe.py vector-spans``).  All five stay advisory so a MusicXML-only delivery passes.
+    # Full delivery additionally requires MuseScore. Both PDF modes need OMR weights and the
+    # page-count/raster tools; pdfimages is optional because pdftoppm is the extraction fallback.
+    # pdftotext/pdftocairo remain optional producer/vector-forensics tools.
     for tool in ("pdfinfo", "pdftoppm", "pdfimages", "pdftotext", "pdftocairo"):
         found = shutil.which(tool)
-        checks.append(Check(tool, bool(found), False, found or "not found", found or ""))
+        required = tool in ("pdfinfo", "pdftoppm")
+        checks.append(Check(tool, bool(found), required, found or "not found", found or ""))
     return checks
 
 
@@ -213,6 +215,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--save", help="write resolved paths to this JSON file")
     parser.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    parser.add_argument(
+        "--musicxml-only",
+        action="store_true",
+        help="allow missing MuseScore; OMR weights, pdfinfo and pdftoppm are still required",
+    )
     args = parser.parse_args(argv)
 
     if args.env and not Path(args.env).is_file():
@@ -247,7 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         print("missing required: " + ", ".join(missing), file=human)
         return 1
-    print("environment ready", file=human)
+    mode = "MusicXML-only" if args.musicxml_only else "full PDF/MSCZ delivery"
+    print(f"environment ready ({mode})", file=human)
     return 0
 
 

@@ -189,16 +189,28 @@ class ConvertConfigPriorityTest(_TempCase):
 class PreflightJsonOutputTest(_TempCase):
     """``--json`` must leave stdout a single parseable JSON array."""
 
-    def _run(self, work: Path, *, repo, extra: list[str] | None = None):
+    def _run(
+        self,
+        work: Path,
+        *,
+        repo,
+        extra: list[str] | None = None,
+        musescore: str | None = "musescore",
+        weights: bool = True,
+    ):
         # An explicitly named --env must exist (a typo is an error, an absent autodetected
         # env.local.json is not), so the fixture writes the empty file the CLI expects.
         env_file = work / "env.local.json"
         env_file.write_text("{}", encoding="utf-8")
+        if repo is not None and weights:
+            models = repo / "models"
+            models.mkdir(parents=True, exist_ok=True)
+            (models / "evidence.pt").write_bytes(b"pt")
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
             patch.object(preflight_script, "_run", return_value=(True, "3.12.7")),
-            patch.object(preflight_script, "_find_musescore", return_value=None),
+            patch.object(preflight_script, "_find_musescore", return_value=musescore),
             patch.object(preflight_script, "_find_repo", return_value=repo),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
@@ -250,6 +262,37 @@ class PreflightJsonOutputTest(_TempCase):
         self.assertEqual(code, 0)
         self.assertIn("[OK ] pipeline python", out)
         self.assertIn("environment ready", out)
+    def test_full_mode_requires_musescore(self):
+        work = self._tmp()
+        code, _out, err = self._run(
+            work, repo=work / "copisteria-checkout", musescore=None, extra=["--json"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("MuseScore 4", err)
+
+    def test_musicxml_only_allows_missing_musescore(self):
+        work = self._tmp()
+        code, out, _err = self._run(
+            work,
+            repo=work / "copisteria-checkout",
+            musescore=None,
+            extra=["--musicxml-only", "--json"],
+        )
+        self.assertEqual(code, 0)
+        checks = {check["name"]: check for check in json.loads(out)}
+        self.assertFalse(checks["MuseScore 4"]["required"])
+
+    def test_musicxml_only_still_requires_weights(self):
+        work = self._tmp()
+        code, _out, err = self._run(
+            work,
+            repo=work / "copisteria-checkout",
+            musescore=None,
+            weights=False,
+            extra=["--musicxml-only", "--json"],
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("copisteria weights", err)
 
 
 def _dynamic_patch(measure: int, mark: str) -> dict:

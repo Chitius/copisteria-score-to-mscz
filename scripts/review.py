@@ -114,8 +114,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--skip-facts",
         action="store_true",
-        help="no per-page facts yet: skip the page-coverage gate and deliver the mechanical "
-        "tree; the report records that no credits/tempo were injected",
+        help="skip per-page agent facts and their coverage gate; explicit CLI credits are still "
+        "injected, and existing agent-page JSON files are an error",
     )
     parser.add_argument(
         "--allow-incomplete-delivery",

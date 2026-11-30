@@ -304,6 +304,7 @@ class ExplicitEnvFileTest(_TempCase):
             argv.extend(["--env", env])
         with (
             patch.object(convert_script, "_run", return_value=(0, "")),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
             patch.object(convert_script, "_find_musescore", return_value=None),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
@@ -373,7 +374,7 @@ class ReviewSheetEnvTest(_TempCase):
         _page_png(pages / "page1.png", (40, 60))
         return pages
 
-    def _run(self, work: Path, argv: list[str]) -> tuple[int, dict, str]:
+    def _run(self, work: Path, argv: list[str], *, raw: bool = True) -> tuple[int, dict, str]:
         pages = self._pages(work)
         out = work / "sheet"
         seen: dict = {}
@@ -397,7 +398,10 @@ class ReviewSheetEnvTest(_TempCase):
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stdout),
         ):
-            code = review_sheet_script.main(["--pages", str(pages), "--out", str(out), *argv])
+            command = ["--pages", str(pages), "--out", str(out), *argv]
+            if raw:
+                command.append("--raw-pages")
+            code = review_sheet_script.main(command)
             seen["probe"] = probe.call_args
         return code, seen, stdout.getvalue()
 
@@ -434,6 +438,34 @@ class ReviewSheetEnvTest(_TempCase):
 
         self.assertEqual(code, 0, text)
         self.assertEqual(seen["musescore"], "env-mscore")
+
+    def test_default_mode_requires_a_final_score(self):
+        work = self._tmp()
+        with self.assertRaises(SystemExit) as raised:
+            self._run(work, [], raw=False)
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_default_mode_requires_musescore(self):
+        work = self._tmp()
+        shutil.copyfile(FIXTURE, work / "score.musicxml")
+        with self.assertRaises(SystemExit) as raised:
+            self._run(work, [], raw=False)
+        self.assertEqual(raised.exception.code, 2)
+
+
+# ---------------------------------------------------------------------------
+# review_sheet.py numeric page order
+# ---------------------------------------------------------------------------
+
+
+class ReviewSheetPageOrderTest(_TempCase):
+    def test_page_stems_are_ordered_numerically_past_nine(self):
+        pages = self._tmp()
+        for stem in ("p10", "p2", "p1"):
+            (pages / f"{stem}.musicxml").write_text("", encoding="utf-8")
+            (pages / f"{stem}.reading.json").write_text("{}", encoding="utf-8")
+
+        self.assertEqual(review_sheet_script._stems(pages), ["p1", "p2", "p10"])
 
 
 # ---------------------------------------------------------------------------
@@ -808,7 +840,7 @@ class PreflightPopplerToolsTest(_TempCase):
 
         checks = json.loads(stdout.getvalue())
         names = [check["name"] for check in checks]
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1, "missing OMR weights and core poppler tools now fail the gate")
         self.assertIn("pdftotext", names)
         self.assertIn("pdftocairo", names)
 

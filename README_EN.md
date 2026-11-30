@@ -83,7 +83,7 @@ Keeping the "per-page" layer matters: cross-page ties, slurs, and other continuo
 - **MuseScore 4**: generates the `.mscz` and renders the PDF.
 - **poppler**: provides `pdfinfo`, `pdftoppm`, and `pdfimages` for page counts and page image extraction.
 
-`preflight.py` only checks the environment — it downloads no models, installs no system software, and does not modify your original PDF.
+By default, `preflight.py` checks the environment for a complete PDF + MuseScore delivery; only an explicit `--musicxml-only` allows MuseScore to be absent. It only checks the environment — it downloads no models, installs no system software, and does not modify your original PDF.
 
 ### 2. Install and check
 
@@ -119,7 +119,15 @@ python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
   --skip-facts --title "Title" --composer "Composer" --outdir "review/score"
 ```
 
-Open `review/score/review-sheets.pdf` and check it. `--skip-facts` means no per-page facts such as title or tempo were injected, so this version must not be described as "fully human-reviewed."
+Open `review/score/review-sheets.pdf` and check it. `--skip-facts` does not read per-page agent facts, but explicit CLI credits such as the title and composer are still injected. Existing `agent-page*.json` files in the facts directory are an error, preventing accidental reuse. This version must not be described as "fully human-reviewed."
+
+Between the mechanical baseline and formal review, prepare the per-page facts packet:
+
+```bash
+python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
+```
+
+`prepare` only generates page images, `manifest.json`, and `instructions.md`; it does not recognize content automatically or create `agent-pageNN.json`. A human or agent must write those files page by page and validate each one with `agent_facts.py validate`. See [`references/facts.md`](references/facts.md) for the full workflow.
 
 Once facts are ready, run the formal review:
 
@@ -155,7 +163,7 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 - [`SKILL.md`](SKILL.md): the operational contract for agents/operators.
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) and [`docs/DESIGN.md`](docs/DESIGN.md): architecture and development notes.
 - [`references/`](references/): detailed references on environment, OMR, facts, review, and delivery.
-- Run tests: `python -m pytest tests -q`.
+- Before running tests, install the development dependencies with `python -m pip install -e ".[dev]"`; then run `python -m pytest tests -q`.
 - When filing an issue, include the page/measure number, the corresponding comparison page, and that page's OMR `reading.json`; do not attach local configuration such as `env.local.json`.
 
 ## License and acknowledgments

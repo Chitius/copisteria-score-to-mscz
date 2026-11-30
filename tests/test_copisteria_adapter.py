@@ -63,6 +63,35 @@ class CopisteriaAdapterTest(unittest.TestCase):
                 self.assertEqual(second.mode, "L")
                 self.assertEqual(second.size, (20, 40))
 
+    def test_force_reextracts_an_existing_page_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = root / "Sample.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+            out = root / "pages"
+            out.mkdir()
+            target = out / "Sample_p01.png"
+            Image.new("L", (8, 8), 255).save(target)
+
+            def fake_pdftoppm(_pdf, number, prefix, dpi):
+                part = prefix.parent / f"{prefix.name}-{number}.png"
+                Image.new("RGB", (8, 8), (0, 0, 0)).save(part)
+                return [part]
+
+            with (
+                patch.object(copisteria, "pdf_page_count", return_value=1),
+                patch.object(copisteria, "pdf_page_rotations", return_value={1: 0}),
+                patch.object(copisteria, "pdf_page_sizes", return_value={}),
+                patch.object(copisteria, "_run_pdfimages", return_value=[]),
+                patch.object(copisteria, "_run_pdftoppm", side_effect=fake_pdftoppm) as render,
+            ):
+                copisteria.extract_pdf_pages(pdf, out)
+                self.assertEqual(render.call_count, 0)
+                copisteria.extract_pdf_pages(pdf, out, force=True)
+                self.assertEqual(render.call_count, 1)
+            with Image.open(target) as image:
+                self.assertEqual(image.getpixel((0, 0)), 0)
+
     def test_page_render_dpi_keeps_a4_and_caps_oversized_pages(self):
         # A4 at 300 dpi is the target; a 5x-A4 page (2976x4209 pt) must not rasterise to 217 MP.
         self.assertEqual(copisteria.page_render_dpi(595.28, 841.89), 300)
@@ -172,7 +201,7 @@ class CopisteriaAdapterTest(unittest.TestCase):
 
             with (
                 patch.object(copisteria, "check_copisteria_import"),
-                patch.object(copisteria, "extract_pdf_pages", side_effect=fake_extract),
+                patch.object(copisteria, "extract_pdf_pages", side_effect=fake_extract) as extract,
                 patch("subprocess.run", side_effect=fake_subproc),
             ):
                 raw_dir, cmd = copisteria.run_copisteria(
@@ -182,8 +211,10 @@ class CopisteriaAdapterTest(unittest.TestCase):
                     repo=repo,
                     detector="2m",
                     device="cuda",
+                    force=True,
                 )
 
+            self.assertTrue(extract.call_args.kwargs["force"])
             self.assertEqual(raw_dir, (work / "copisteria").resolve())
             self.assertEqual(recorded["cwd"], str(repo.resolve()))
             self.assertEqual(cmd[:3], ["omr-py", "-m", "copisteria.pipeline"])
@@ -230,11 +261,13 @@ class CopisteriaAdapterTest(unittest.TestCase):
                         "--outdir",
                         str(outdir),
                         "--no-mscz",
+                        "--force",
                     ]
                 )
 
             self.assertEqual(code, 0)
             adapter.assert_called_once()
+            self.assertTrue(adapter.call_args.kwargs["force"])
             manifest = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["omr_command"], ["omr-py", "-m", "copisteria.pipeline"])
 
@@ -272,7 +305,22 @@ class CopisteriaAdapterTest(unittest.TestCase):
             self.assertIn("copisteria import", names)
             self.assertTrue(names["copisteria weights"].ok)
             self.assertIn("2 .pt file(s)", names["copisteria weights"].detail)
+            self.assertTrue(names["copisteria weights"].required)
+            self.assertTrue(names["MuseScore 4"].required)
+            self.assertTrue(names["pdfinfo"].required)
+            self.assertTrue(names["pdftoppm"].required)
+            self.assertFalse(names["pdfimages"].required)
+            self.assertFalse(names["pdftotext"].required)
+            self.assertFalse(names["pdftocairo"].required)
             self.assertFalse(any("music21" in code for _, code in probes))
+
+            args.musicxml_only = True
+            with patch.object(preflight_script, "_find_musescore", return_value=None):
+                musicxml_checks = preflight_script.probe(args, {})
+            musicxml_names = {check.name: check for check in musicxml_checks}
+            self.assertFalse(musicxml_names["MuseScore 4"].required)
+            self.assertTrue(musicxml_names["pdfinfo"].required)
+            self.assertTrue(musicxml_names["pdftoppm"].required)
 
 
 if __name__ == "__main__":

@@ -189,5 +189,17 @@ Agent 是 producer，不是最终改谱者：
 - [ ] 对照图已打开检查，首尾、至少一个密集页和一个页缝已人工复核。
 - [ ] 已知缺陷按小节列出；保留源 PDF、`work/copisteria/` 和审查证据，不附带本机配置。
 
-按 [`references/delivery.md`](references/delivery.md) 完成交付。若 MuseScore 不可用，只交付
-MusicXML 与报告，并明确说明未生成 `.mscz`/PDF；不要伪造渲染或视觉验收结论。
+按 [`references/delivery.md`](references/delivery.md) 完成交付。若 MuseScore 不可用，使用显式的
+MusicXML-only 回退：
+
+```bash
+python scripts/convert.py "score.pdf" --outdir "out/score" --no-mscz --no-pdf
+
+python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
+  --facts-dir "review/facts" --outdir "review/score" \
+  --no-mscz --no-pdf --allow-incomplete-delivery
+```
+
+这只是 **interim** MusicXML 与报告交付；`--allow-incomplete-delivery` 会保留缺失产物记录。
+必须明确说明未生成 `.mscz`、乐谱 PDF 和渲染视觉复核，不要伪造渲染或视觉验收结论，也不得
+将其描述为完整交付。

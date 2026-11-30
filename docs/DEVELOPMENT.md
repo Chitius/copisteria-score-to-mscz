@@ -239,7 +239,10 @@ tests/                   regression suite and Lieder corpus
 
 ## Development
 
+Install the development extra before running the tests:
+
 ```bash
+python -m pip install -e ".[dev]"
 python -m unittest discover -s tests
 python -m pytest tests -q -p no:cacheprovider
 ```

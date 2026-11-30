@@ -5,7 +5,9 @@
 We borrow three ideas from an optimising compiler:
 
 1. **An IR with a stable hash.** Two states are equal iff their canonical serialisation is equal.
-   The runner never relies on "the last pass said it changed nothing" alone.
+   When a pass reports `changed > 0`, the runner recomputes the hash; `changed == 0` is treated as
+   "unmodified" by the pass contract and carries the previous hash forward.
+   `tests/test_pass_sanity.py` checks that every registered mechanical pass honours this contract.
 2. **Passes with a declared ownership.** One property, one writer. If two passes can write voice
    order, the pipeline is non-confluent and will oscillate.
 3. **Fixed-point iteration plus a verifier.** Mechanical passes run until a full round leaves the

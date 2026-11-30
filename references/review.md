@@ -193,10 +193,15 @@ doubtful, the sheet says whether the delivered score and the scan agree bar for 
 runs it automatically after the delivery is chosen (passing the delivered `score.mscz`) and writes
 `review/sheets/` (skip with `--no-sheets`); a failure is recorded as a finding, never a blocker.
 
+For standalone use, pass `--score` and `--report` explicitly:
+
 ```bash
 python scripts/review_sheet.py --pages out/song/work/copisteria --score out/song/score.mscz --report out/song/report.json
-python scripts/review_sheet.py --pages review/pages --scan-dir review/scans --musescore "...\MuseScore4.exe"
+python scripts/review_sheet.py --pages review/pages --scan-dir review/scans --score review/score/score.mscz --report review/score/report.json --musescore "...\MuseScore4.exe"
 ```
+
+In the default delivered-score mode, failing to auto-discover a score or MuseScore is an error; it
+does not silently fall back to raw OMR pages. Only `--raw-pages` selects that debugging mode.
 
 What gets tinted: a bar's score is its strongest **content-doubt** symbol -- class, position,
 accidental, tuplet or existence. Routine `voice`/`dots`/`onset` fixes are numerous on dense piano

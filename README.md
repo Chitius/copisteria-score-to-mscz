@@ -83,7 +83,7 @@ PDF
 - **MuseScore 4**：生成 `.mscz` 并渲染 PDF。
 - **poppler**：提供 `pdfinfo`、`pdftoppm` 和 `pdfimages`，用于 PDF 页数与页面图像提取。
 
-`preflight.py` 只检查环境，不会下载模型、安装系统软件或修改原始 PDF。
+`preflight.py` 默认按完整 PDF + MuseScore 交付检查环境；只有显式传入 `--musicxml-only` 才允许缺少 MuseScore。它只检查环境，不会下载模型、安装系统软件或修改原始 PDF。
 
 ### 2. 安装并检查
 
@@ -119,7 +119,15 @@ python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
   --skip-facts --title "标题" --composer "作曲" --outdir "review/score"
 ```
 
-打开 `review/score/review-sheets.pdf` 核对。`--skip-facts` 表示没有注入标题、速度等逐页事实，因此不能把这一版描述为“已完成完整人工复核”。
+打开 `review/score/review-sheets.pdf` 核对。`--skip-facts` 表示不读取逐页 agent facts；命令行显式传入的标题、作曲等 credits 仍会注入。facts 目录中若已有 `agent-page*.json`，命令会报错，避免误用。这一版不能描述为“已完成完整人工复核”。
+
+在机械基线与正式 review 之间准备逐页 facts：
+
+```bash
+python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
+```
+
+`prepare` 只生成页图、`manifest.json` 和 `instructions.md`，不会自动识别内容或生成 `agent-pageNN.json`。人或 agent 必须逐页编写这些文件，并用 `agent_facts.py validate` 校验；完整流程见 [`references/facts.md`](references/facts.md)。
 
 准备好 facts 后，运行正式 review：
 
@@ -155,7 +163,7 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 - [`SKILL.md`](SKILL.md)：agent/运维操作契约。
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 与 [`docs/DESIGN.md`](docs/DESIGN.md)：架构和开发说明。
 - [`references/`](references/)：环境、OMR、facts、复核与交付的详细参考。
-- 运行测试：`python -m pytest tests -q`。
+- 运行测试前先安装开发依赖：`python -m pip install -e ".[dev]"`；然后运行 `python -m pytest tests -q`。
 - 报告问题时，请附上页码/小节号、对应对照页，以及该页的 OMR `reading.json`；不要附带 `env.local.json` 等本机配置。
 
 ## 许可证与致谢

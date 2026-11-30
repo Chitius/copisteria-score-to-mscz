@@ -34,6 +34,7 @@ from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
 from scorepipe.core.env import pick  # noqa: E402
+from scorepipe.core.page_order import page_sort_key  # noqa: E402
 from scorepipe.discovery import find_musescore  # noqa: E402
 
 harden_stdout()
@@ -55,15 +56,16 @@ def _stems(directory: Path) -> list[str]:
     A merged ``score.musicxml`` may sit in the same directory (it is the title source); it is not
     a page and must not become one just because it is a MusicXML.
     """
-    return sorted(
+    stems = (
         path.name[: -len(".musicxml")]
         for path in directory.glob("*.musicxml")
         if (directory / f"{path.stem}.reading.json").is_file()
     )
+    return sorted(stems, key=page_sort_key)
 
 
 def build_pages(directory: Path, scan_dir: Path | None) -> list[proof_sheet.SheetPage]:
-    """Pair each page MusicXML with its reading, scan and detection cache, in name order."""
+    """Pair each page MusicXML with its reading, scan and detection cache, in numeric page order."""
     pages: list[proof_sheet.SheetPage] = []
     offset = 0
     for stem in _stems(directory):
@@ -183,6 +185,11 @@ def main(argv: list[str] | None = None) -> int:
                         break
                 if score_path is not None:
                     break
+        if score_path is None:
+            parser.error(
+                "final score not found; pass --score score.mscz/score.musicxml "
+                "or explicitly use --raw-pages for OMR debugging"
+            )
 
     title_source = args.title_from
     if title_source is None:
@@ -192,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
                 break
 
     musescore = _resolve_musescore(args.musescore, config)
+    if not args.raw_pages and not musescore:
+        parser.error("MuseScore is required for delivered-score sheets; use --raw-pages for OMR debugging")
     out_dir = args.out or (directory / "sheet")
     summary = proof_sheet.review_sheets(
         pages,
