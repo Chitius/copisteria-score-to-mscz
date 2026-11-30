@@ -21,7 +21,7 @@ class SanitizeSlurs:
         if getattr(ctx, "pages", None) is not None:
             # The page slurs are authoritative on a page run: re-pairing them here with the generic
             # staff/number pairing can orphan a valid page slur, which restore_page_slurs then
-            # re-adds forever (laputa m54).
+            # re-adds forever (one scan, m54).
             return PassResult()
         max_bars = int(ctx.options.get("max_slur_bars", 6))
         orphans = 0

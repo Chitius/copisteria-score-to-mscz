@@ -31,7 +31,7 @@ def _needs_cjk(text: str) -> bool:
 #: Font candidates per script, most specific first.  Windows ships all of them; a file that is
 #: not installed simply falls through to the next candidate.  Ordering matters: Malgun Gothic is
 #: a Korean face and draws simplified-Chinese characters as ``.notdef`` boxes (measured on
-#: "红莲华", which the cover printed as three boxes), so the Chinese faces must come first for
+#: "简体中文", which the cover printed as four boxes), so the Chinese faces must come first for
 #: Han text.
 _LATIN_FONTS = (
     "DejaVuSans.ttf",

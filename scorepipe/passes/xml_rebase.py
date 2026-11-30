@@ -53,7 +53,7 @@ class RebaseMeasures:
                     if event.onset >= bar - 1e-6:
                         if event.rest:
                             # Stray padding rests after the barline are not musical overflow; moving
-                            # them into the next measure corrupts that measure (Sincerely m24→m25).
+                            # them into the next measure corrupts that measure (one scan, m24→m25).
                             removals.append(event.element)
                             continue
                         groups.setdefault((event.staff, event.voice), []).append(event)
@@ -164,7 +164,7 @@ def _shrink_backups(measure) -> None:
     """After removing overflow notes, the block's closing backup must match what is left.
 
     Only shorten: a backup may legitimately be shorter than the block before it (the OMR writes
-    a partial rewind for an overlapping rest, e.g. Suzume m16 backup 4 after 28 ticks). Rewriting
+    a partial rewind for an overlapping rest, e.g. one scan, m16 backup 4 after 28 ticks). Rewriting
     such a backup to the block length moved that rest to the barline.
     """
     children = list(measure)

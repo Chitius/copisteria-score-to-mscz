@@ -91,7 +91,7 @@ class RestorePageSlurs(PageRestoreMixin):
             )
         # MuseScore resolves slur numbers across staves within a part. Page numbers are only
         # unique within a staff, so they must be reassigned per part; otherwise the treble slur 1
-        # pairs with the bass stop 1 and jumps staves (laputa m29-m30).
+        # pairs with the bass stop 1 and jumps staves (one scan, m29-m30).
         # Page OMR often splits one long phrase at a shared note; join those before numbering.
         pairs = _merge_adjacent_pairs(pairs)
         desired = _assign_slur_numbers(pairs)
@@ -134,7 +134,7 @@ def _tied_span_covers(
 
 
 def _musical_order(endpoints: list[Endpoint]) -> list[Endpoint]:
-    """Pair by when the marks sound, not by XML block order (laputa m35 stop appears first)."""
+    """Pair by when the marks sound, not by XML block order (one scan, m35 stop appears first)."""
     return sorted(
         endpoints,
         key=lambda endpoint: (endpoint.position, 0 if endpoint.kind == "stop" else 1),
@@ -244,8 +244,8 @@ def _slur_signature(doc: Document) -> frozenset[tuple]:
 
     Merge/rebuild passes replace note elements even when the music is unchanged.  An id(note)-based
     signature would then look different on every round and force the page pass to clear and re-add
-    every slur (laputa's page slurs oscillated).  Position + pitch lets a slur follow a note when its
-    voice changes.
+    every slur (on one scan, the page slurs oscillated).  Position + pitch lets a slur follow a
+    note when its voice changes.
     """
     signature: set[tuple] = set()
     for part_id, _part, number, measure in doc.iter_part_measures():

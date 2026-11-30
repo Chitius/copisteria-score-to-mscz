@@ -2,7 +2,7 @@
 
 Facts document the shorthand (``q = 72``) because a JSON claim should not have to carry a music
 glyph, but MuseScore prints a ``<words>`` text verbatim: a delivery therefore showed a literal
-"q = 135" where the source had a quarter note (Gurenge page 1).  Expanding the shorthand before the
+"q = 135" where the source had a quarter note (one scan, page 1).  Expanding the shorthand before the
 text is written gives MuseScore the character it prints with its own music font.
 
 Italian tempo words (:data:`TEMPO_WORDS`, :func:`canonical_tempo_word`, :func:`leading_tempo_word`)

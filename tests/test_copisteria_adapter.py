@@ -27,13 +27,13 @@ class CopisteriaAdapterTest(unittest.TestCase):
             copisteria.parse_page_range("1-6", 5)
 
     def test_safe_page_stem_keeps_ascii_and_disambiguates_non_ascii(self):
-        self.assertEqual(copisteria.safe_page_stem(Path("FirstStep.pdf")), "FirstStep")
-        a = copisteria.safe_page_stem(Path("夜に駆ける.pdf"))
-        b = copisteria.safe_page_stem(Path("千本桜.pdf"))
+        self.assertEqual(copisteria.safe_page_stem(Path("SampleScore.pdf")), "SampleScore")
+        a = copisteria.safe_page_stem(Path("テスト楽譜.pdf"))
+        b = copisteria.safe_page_stem(Path("测试乐谱.pdf"))
         self.assertTrue(a.isascii())
         self.assertTrue(b.isascii())
         self.assertNotEqual(a, b)
-        self.assertEqual(a, copisteria.safe_page_stem(Path("夜に駆ける.pdf")))
+        self.assertEqual(a, copisteria.safe_page_stem(Path("テスト楽譜.pdf")))
 
     def test_extract_pdf_pages_applies_rotation_and_falls_back_to_pdftoppm(self):
         with tempfile.TemporaryDirectory() as tmp:

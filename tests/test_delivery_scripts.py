@@ -430,9 +430,9 @@ class TimingReportTest(_TempWorkMixin, unittest.TestCase):
 class ReviewLengthToleranceTest(_TempWorkMixin, unittest.TestCase):
     """A reviewed tree that only complains about length is repaired by the editable copy.
 
-    Gurenge m42/m76 produced a one-voice overfull bar *and* a short tuplet inside it; the forced
-    copy trims/retimes both, so the delivery must not be blocked and the reviewed exit must stay
-    visible in its own field.
+    One measured score, m42/m76, produced a one-voice overfull bar *and* a short tuplet inside it;
+    the forced copy trims/retimes both, so the delivery must not be blocked and the reviewed exit
+    must stay visible in its own field.
     """
 
     TRUNCATION_NOTE = "m12 staff 1: 4.25->4 beats; remove 0.25"

@@ -56,7 +56,7 @@ class MergeStaffVoicesTest(unittest.TestCase):
 
     def test_other_staff_keeps_its_forward_gap(self):
         # staff 1 has two voices (a sustained chord and a run); staff 2 starts on beat 3.
-        # The rebuild must not swallow staff 2's <forward> (laputa m31).
+        # The rebuild must not swallow staff 2's <forward> (one scan, m31).
         body = (
             note("C", 4, 16)
             + "<backup><duration>16</duration></backup>"
@@ -260,9 +260,10 @@ class MergeStaffVoicesTest(unittest.TestCase):
         self.assertEqual([event.duration for event in rests], [0.5])
 
     def test_source_backup_inside_one_staff_is_kept(self):
-        # Suzume m16: staff 1 is one voice whose padding rest starts half a beat early, so the
-        # source splits that staff's stream with its own <backup 2>. Rebuilding staff 2 must not
-        # re-insert the two halves as independent blocks: that moved the rest to the barline.
+        # One measured score, m16: staff 1 is one voice whose padding rest starts half a beat
+        # early, so the source splits that staff's stream with its own <backup 2>. Rebuilding
+        # staff 2 must not re-insert the two halves as independent blocks: that moved the rest to
+        # the barline.
         staff_one = (
             note("D", 5, 2)
             + note("E", 5, 1)

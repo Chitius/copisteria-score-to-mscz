@@ -1,7 +1,7 @@
 """Normalize grace-note notation to the spelling MuseScore's MusicXML importer round-trips.
 
 MuseScore 4.6 imports ``<grace/>`` + ``<type>eighth</type>`` as a *real* eighth note: the grace
-becomes time in the bar.  On the Gurenge scan that lengthened m111 and m112 by half a beat each
+becomes time in the bar.  On one scan that lengthened m111 and m112 by half a beat each
 (``mscx-measure-length``).  MuseScore's own MusicXML export writes every acciaccatura as a 16th
 grace, so rewriting the type is the importer-compatible spelling rather than a rhythmic change:
 a grace note has no ``<duration>`` and never advances the cursor.

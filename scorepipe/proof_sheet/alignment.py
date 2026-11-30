@@ -23,7 +23,7 @@ def reconcile_scan_rows(
     The render side is exact (SVG geometry); the scan side depends on copisteria's barline
     detections and can miss one.  Two measured shapes:
 
-    * the **final** barline of a system is missing (First Step page 1, system 1): the reader's
+    * the **final** barline of a system is missing (one scan, page 1, system 1): the reader's
       change records still place a symbol past the last detected barline, so the row gets one more
       cell from that barline to the staff's right edge -- that edge *is* where the final barline
       stands, so this cell is not a guess;

@@ -146,9 +146,9 @@ class RebaseMeasuresTest(unittest.TestCase):
         self.assertIsNone(note.find("time-modification"))
 
     def test_partial_source_backup_is_not_lengthened(self):
-        # Suzume m16: a block of 8 ticks closes with <backup 4> because the padding rest after it
-        # starts half a beat early. The overflow sweep must only shorten backups, never stretch
-        # them to the block length (that moved the rest to the barline).
+        # One measured score, m16: a block of 8 ticks closes with <backup 4> because the padding
+        # rest after it starts half a beat early. The overflow sweep must only shorten backups,
+        # never stretch them to the block length (that moved the rest to the barline).
         rest = '<note><rest/><duration>4</duration><voice>1</voice></note>'
         body = (
             note("C", 16)

@@ -96,7 +96,7 @@ def measure_scores(
     priority list).  ``content_score`` keeps only symbols whose doubt can change the *content* --
     class, position, accidental, tuplet, existence -- because ``voice``/``dots`` reassignments are
     routine and the reader is usually right: on a dense piano page they occur on nearly every
-    eighth note and made 33 of 40 bars tint (First Step page 2).  The sheet tints by
+    eighth note and made 33 of 40 bars tint (one scan, page 2).  The sheet tints by
     ``content_score``; the heat map still shows every routine symbol.
     """
     data = json.loads(Path(reading).read_text(encoding="utf-8"))

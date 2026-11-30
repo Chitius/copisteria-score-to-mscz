@@ -48,7 +48,7 @@ def _drop_ties_between_graces(doc: Document, part: ElementTree.Element) -> int:
     """Remove a tie whose two ends are grace notes.
 
     MuseScore cannot engrave a tied grace pair: on import it turns the second grace into a real
-    note, which silently lengthens the bar (Gurenge m111/m112).  A tie between graces carries no
+    note, which silently lengthens the bar (one scan, m111/m112).  A tie between graces carries no
     rhythmic meaning, so it is removed at the source instead.
 
     ``Document.events`` skips notes without ``<duration>``, so graces are scanned directly.
@@ -96,7 +96,7 @@ def _lies_between(
     """True when (number, onset) is strictly inside the endpoint span.
 
     Delegates to the shared absolute-position contract; comparing measure-local onsets alone makes
-    a note in the next measure look like it lies between two notes of the current measure (laputa
+    a note in the next measure look like it lies between two notes of the current measure (one scan
     m59: it turned a contiguous D4 tie into a slur because m60 had an onset between 0 and 2).
     """
     return between(number, onset, start_measure, start_onset, stop_measure, stop_onset)

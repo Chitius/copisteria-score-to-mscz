@@ -314,7 +314,7 @@ def facts_marks():
 
 
 def facts_credits():
-    return Context(facts={"credits": [{"type": "title", "text": "Innocent"}]}), simple()
+    return Context(facts={"credits": [{"type": "title", "text": "Song Title"}]}), simple()
 
 
 def facts_parts():

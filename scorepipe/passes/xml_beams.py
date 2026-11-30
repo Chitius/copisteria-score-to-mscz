@@ -1,6 +1,6 @@
 """Rebuild beam groups after voice merging.
 
-OMR often leaves beams only on some of the notes it recognised (laputa m50: only the G3 eighths
+OMR often leaves beams only on some of the notes it recognised (one scan, m50: only the G3 eighths
 carry ``begin``/``end``, while the C3/E4/D4 notes in the same run have none). Merging voices makes
 that visible as disconnected stems. This pass groups consecutive eighth-or-shorter notes per
 staff/voice, extends existing edge groups and fills internal gaps, then writes the whole beam level
@@ -270,7 +270,7 @@ def _source_pairs(run: list[dict]) -> dict[int, list[tuple[int, int]]]:
 
     A level is "broken" when a begin opens while another group is open, or when continue/end
     arrives without one.  That level cannot be trusted as a boundary, but a well-formed level
-    beside it (Suzume m31: level 1 groups the beats, level 2 has a stray end) still can.
+    beside it (one scan, m31: level 1 groups the beats, level 2 has a stray end) still can.
     """
     levels: dict[int, dict[int, str]] = {}
     for index, record in enumerate(run):
@@ -483,9 +483,9 @@ def _split_by_beat(run: list[dict], beat_length: float) -> list[list[dict]]:
 def _split_isolated_eighths(run: list[dict]) -> list[list[dict]]:
     """Keep an explicit un-beamed eighth out of surrounding sixteenth groups.
 
-    OMR often leaves an eighth with no beam between two beamed sixteenth runs (Sincerely m3's
+    OMR often leaves an eighth with no beam between two beamed sixteenth runs (one scan, m3's
     low B3). Rebuilding the whole contiguous run would beam across it. Only an un-beamed level-1
-    note next to a shorter-value note is split out; fully beamed eighth runs (laputa m50) still
+    note next to a shorter-value note is split out; fully beamed eighth runs (one scan, m50) still
     go through the normal rebuild.
     """
     if not any(record["element"].findall("beam") for record in run):
@@ -526,7 +526,7 @@ def _clear_beams(element) -> int:
 
 def _complete_run(run: list[dict], divisions: float, beat_origin: float = 0.0) -> int:
     # Rebuild the whole contiguous run. Keeping the old partial groups is what left the first
-    # eighth of laputa m51 on a separate `begin` while the next note also started a group.
+    # eighth of m51 (one scan) on a separate `begin` while the next note also started a group.
     targets = [(0, len(run))]
     changed = 0
     for start, end in targets:

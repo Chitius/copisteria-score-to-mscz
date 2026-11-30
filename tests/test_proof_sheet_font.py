@@ -18,8 +18,8 @@ def _load(name: str, size: int = 24):
 
 class CjkFontTest(unittest.TestCase):
     def test_simplified_chinese_text_gets_a_font_that_covers_it(self):
-        """The cover prints the source filename; 红莲华 must not become .notdef boxes."""
-        text = "Animenz - 红莲华.pdf"
+        """The cover prints the source filename; 简体中文 must not become .notdef boxes."""
+        text = "Sample - 简体中文.pdf"
         font = _font(20, text)
         if not _covers(font, text):
             # Only skip when no candidate on this host covers Han (e.g., bare Linux CI).
@@ -30,15 +30,15 @@ class CjkFontTest(unittest.TestCase):
 
     def test_a_glyphless_face_is_not_chosen_when_a_covering_one_exists(self):
         malgun = _load("malgun.ttf")
-        if malgun is None or _covers(malgun, "红"):
+        if malgun is None or _covers(malgun, "简"):
             self.skipTest("no Korean-only face that lacks simplified Chinese glyphs")
-        chosen = _font(20, "红莲华")
+        chosen = _font(20, "简体中文")
         self.assertNotEqual(
             chosen.getname(),
             malgun.getname(),
-            "Malgun Gothic draws 红莲华 as .notdef and must not win for Han text",
+            "Malgun Gothic draws 简体中文 as .notdef and must not win for Han text",
         )
-        self.assertTrue(_covers(chosen, "红莲华"))
+        self.assertTrue(_covers(chosen, "简体中文"))
 
     def test_font_skips_glyphless_candidate_in_favor_of_covering_one(self):
         class FakeFont:
@@ -51,7 +51,7 @@ class CjkFontTest(unittest.TestCase):
 
         fonts = {
             "msyh.ttc": FakeFont("msyh", set()),
-            "simsun.ttc": FakeFont("simsun", {"红", "莲", "华"}),
+            "simsun.ttc": FakeFont("simsun", {"简", "体", "中", "文"}),
         }
 
         def fake_truetype(name: str, _size: int):
@@ -60,19 +60,19 @@ class CjkFontTest(unittest.TestCase):
             raise OSError(f"missing {name}")
 
         with patch("PIL.ImageFont.truetype", side_effect=fake_truetype):
-            chosen = _font(20, "Animenz - 红莲华.pdf")
+            chosen = _font(20, "Sample - 简体中文.pdf")
         self.assertEqual(chosen.name, "simsun")
 
     def test_korean_and_japanese_text_keep_their_own_script_first(self):
-        for text in ("Animenz - 심즈.pdf", "Animenz - ひらがな.pdf"):
+        for text in ("Sample - 한글.pdf", "Sample - ひらがな.pdf"):
             font = _font(20, text)
             if not _covers(font, text):
                 self.skipTest(f"no installed font covers {text!r}")
             self.assertTrue(_covers(font, text), f"{font.getname()} cannot draw {text!r}")
 
     def test_latin_text_keeps_the_plain_candidates(self):
-        font = _font(20, "Animenz - Gurenge.pdf")
-        self.assertTrue(_covers(font, "Gurenge"))
+        font = _font(20, "Sample - Song.pdf")
+        self.assertTrue(_covers(font, "Song"))
 
 
 if __name__ == "__main__":

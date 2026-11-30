@@ -110,7 +110,7 @@ def copy_header(source: Path, page: Path, target: Path) -> list[tuple[str, str]]
             index += 1
             copied.append(element)
         # MuseScore puts every right-justified credit on the same baseline, so a separate composer
-        # and arranger line print on top of each other ("Hans Zimmer" over "PianiCast").  Join them
+        # and arranger line print on top of each other ("Hans Zimmer" over "Arranger").  Join them
         # into one credit with a newline, which is how its own title frame spells the pair.
         _join_role_credits(page_root, copied)
         added = [

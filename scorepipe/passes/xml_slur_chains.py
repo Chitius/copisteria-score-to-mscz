@@ -1,6 +1,6 @@
 """Merge slurs that meet on the same note.
 
-OMR sometimes splits one long phrase into two slurs that share a boundary note (laputa m53 G4 →
+OMR sometimes splits one long phrase into two slurs that share a boundary note (one scan, m53 G4 →
 m54 A4, m54 A4 → m55 E5). When exactly one slur stops and one starts on the same note/voice, the
 two are almost certainly one phrase; join the chain into a single slur.
 """

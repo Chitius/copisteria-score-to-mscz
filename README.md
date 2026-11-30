@@ -28,7 +28,7 @@
 
 ## 先看效果：OMR 草稿之后发生了什么
 
-下面是《Sincerely》m16–18，依次放入原谱、OMR 原始 MusicXML 和修复后 MusicXML。两份 XML 都由 MuseScore 直接渲染；原谱在此处跨页，因此第一组包含两条谱表。
+下面是示例乐谱 m16–18，依次放入原谱、OMR 原始 MusicXML 和修复后 MusicXML。两份 XML 都由 MuseScore 直接渲染；原谱在此处跨页，因此第一组包含两条谱表。
 
 ![原谱、OMR 原始 MusicXML 与修复后 MusicXML 的单行对照](docs/images/demo-omr-xml.png)
 

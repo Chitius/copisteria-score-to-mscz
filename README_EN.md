@@ -28,7 +28,7 @@ This project's job is to take over those per-page drafts: merge them into a full
 
 ## See the effect first: what happens after the OMR draft
 
-Below is *Sincerely* m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML side by side. Both XML files are rendered directly by MuseScore; the original happens to span a page turn here, so the first group includes two systems.
+Below is the demo score, m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML side by side. Both XML files are rendered directly by MuseScore; the original happens to span a page turn here, so the first group includes two systems.
 
 ![Single-system comparison of the original, raw OMR MusicXML, and repaired MusicXML](docs/images/demo-omr-xml.png)
 

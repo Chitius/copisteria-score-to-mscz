@@ -8,9 +8,9 @@ edits to the score; an inject pass applies them mechanically.
 ```json
 {
   "credits": [
-    {"type": "title", "text": "Sincerely"},
-    {"type": "subtitle", "text": "Violet Evergarden OP"},
-    {"type": "composer", "text": "Original Artist: TRUE", "justify": "right"},
+    {"type": "title", "text": "Song Title"},
+    {"type": "subtitle", "text": "Original Soundtrack"},
+    {"type": "composer", "text": "Original Artist: <artist>", "justify": "right"},
     {"type": "arranger", "text": "Arranged by: Arranger", "justify": "left"}
   ],
   "marks": [
@@ -111,7 +111,7 @@ The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). 
 | `PdfTextProducer` | PDF text layer + measure boxes | available; garbled on some PDFs |
 | agent/vision | rendered page + explicit transcript | available via `scripts/agent_facts.py` |
 
-The text layer is not automatically correct. Sincerely's PDF text layer produced spaced/garbled
+The text layer is not automatically correct. The demo score's PDF text layer produced spaced/garbled
 tokens; do not trust it without checking the rendered page. The agent hand-off rules (per-page
 coverage, proposal status, no direct score edits) are in [`agent-review.md`](agent-review.md).
 
@@ -133,7 +133,7 @@ This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (whi
 {
   "producer": {"name": "agent-visual", "pages": [1]},
   "credits": [
-    {"type": "title", "text": "Sincerely", "page": 1,
+    {"type": "title", "text": "Song Title", "page": 1,
      "bbox": [240, 20, 360, 60],
      "evidence": "top centre title", "confidence": 0.98}
   ],

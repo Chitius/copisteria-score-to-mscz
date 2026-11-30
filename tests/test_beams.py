@@ -142,9 +142,9 @@ class RestoreBeamsTest(unittest.TestCase):
         self.assertEqual(RestoreBeams().run(doc, Context()).changed, 0)
 
     def test_malformed_source_pairs_are_not_trusted(self):
-        # Suzume m33 beat 4: level 1 is begin,continue,end,end and level 2 is begin,begin,end,end.
-        # Trusting those pairs rebuilt only the middle two sixteenths and left the outer two with
-        # dangling begin/end beams; the whole beat must be one group.
+        # One measured score, m33 beat 4: level 1 is begin,continue,end,end and level 2 is
+        # begin,begin,end,end. Trusting those pairs rebuilt only the middle two sixteenths and left
+        # the outer two with dangling begin/end beams; the whole beat must be one group.
         def sixteenth(step, beams):
             tags = "".join(f'<beam number="{number}">{kind}</beam>' for number, kind in beams)
             return (

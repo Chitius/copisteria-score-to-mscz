@@ -39,7 +39,7 @@ class ContentTierTest(unittest.TestCase):
 
 class LengthMeasuresTest(unittest.TestCase):
     def test_tuplet_length_counts_as_a_length_finding(self):
-        """An overfull voice reports its bar *and* the short tuplet inside it (Gurenge m42)."""
+        """An overfull voice reports its bar *and* the short tuplet inside it (one scan, m42)."""
         from scorepipe.proof_sheet import length_measures
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,7 +63,7 @@ class LengthMeasuresTest(unittest.TestCase):
 
 class ScanReconcileTest(unittest.TestCase):
     def test_missed_final_barline_is_closed_at_the_staff_edge(self):
-        # First Step page 1: six detected cells, the reader still places bar 6 past the last one.
+        # One scan, page 1: six detected cells, the reader still places bar 6 past the last one.
         rows = [[(0, 0, 300, 100), (300, 0, 600, 100)]]
         with tempfile.TemporaryDirectory() as tmp:
             reading = _reading(Path(tmp), [{"sym": 1, "bar": 6, "box": [700, 40, 720, 60]}])
@@ -167,7 +167,7 @@ class CombinedSheetPdfTest(unittest.TestCase):
     def test_cover_page_is_a4_landscape_and_handles_cjk_source(self):
         cover = build_cover_page(
             "Test Score",
-            "인터스텔라 - First Step 악보(최종).pdf",
+            "가상의 악보 - Song 악보(최종).pdf",
             [{"page": 1, "pdf_page": 2, "label": "p01", "measures": 3, "red": 0, "yellow": 0,
               "aligned": True}],
         )

@@ -169,7 +169,7 @@ def measure_lengths(doc: MsxcDocument, ctx: Context) -> list[Violation]:
             # MuseScore writes ``len`` from the imported content, so a ``len`` longer than the
             # metre is the import of an overfull bar, not an independent expectation.  The
             # truncation pass already treats it as stale (mscx_truncate.py); comparing the
-            # content against that len made this check circular -- First Step m82 shipped a
+            # content against that len made this check circular -- on one scan, m82 shipped a
             # 3.25-beat bar as ``len=13/16`` and the verifier stayed clean.
             expected = meter
         # MuseScore writes ``len`` when it had to make a measure irregular on import.  The
@@ -190,7 +190,7 @@ def measure_lengths(doc: MsxcDocument, ctx: Context) -> list[Violation]:
             if actual <= 0:
                 if voice is primary_voice and expected > 0 and not voice.findall("Chord"):
                     # A measure with no written time at all is an incomplete bar, not a short
-                    # secondary voice: MuseScore shows it as 0/1 (Suzume m1 before the fix).
+                    # secondary voice: MuseScore shows it as 0/1 (one scan, m1 before the fix).
                     out.append(
                         Violation(
                             "mscx-measure-length",

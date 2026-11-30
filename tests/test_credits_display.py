@@ -16,7 +16,7 @@ MSCX = """
 
 FACTS = {
     "credits": [
-        {"type": "title", "text": "Innocent"},
+        {"type": "title", "text": "Song Title"},
         {"type": "composer", "text": "Joe Hisaishi"},
     ]
 }
@@ -41,7 +41,7 @@ class CreditsDisplayTest(unittest.TestCase):
     def test_arranger_is_appended_to_the_composer_line(self):
         facts = {
             "credits": [
-                {"type": "title", "text": "Innocent"},
+                {"type": "title", "text": "Song Title"},
                 {"type": "composer", "text": "Joe Hisaishi"},
                 {"type": "arranger", "text": "Arranger Name"},
             ]
@@ -57,19 +57,19 @@ class CreditsDisplayTest(unittest.TestCase):
     def test_imported_credit_frame_goes_before_the_first_measure(self):
         # MuseScore imports MusicXML credits as a VBox after the measures.  The credit order must
         # not matter: convert.py --arranger used to list the arranger first, which put the title
-        # frame after measure 1 on First Step.
+        # frame after measure 1 on one scan.
         imported = """
         <museScore><Score><Staff id="1">
           <Measure><voice><Chord><durationType>whole</durationType>
             <Note><pitch>60</pitch></Note></Chord></voice></Measure>
-          <VBox><Text><style>title</style><text>Innocent</text></Text>
+          <VBox><Text><style>title</style><text>Song Title</text></Text>
             <Text><style>composer</style><text>Joe Hisaishi</text></Text></VBox>
         </Staff></Score></museScore>
         """
         facts = {
             "credits": [
                 {"type": "arranger", "text": "Arranger Name"},
-                {"type": "title", "text": "Innocent"},
+                {"type": "title", "text": "Song Title"},
                 {"type": "composer", "text": "Joe Hisaishi"},
             ]
         }
@@ -83,17 +83,17 @@ class CreditsDisplayTest(unittest.TestCase):
     def test_left_justified_arranger_uses_poet_slot_and_stays_separate(self):
         facts = {
             "credits": [
-                {"type": "title", "text": "The World is Made from Cuteness"},
-                {"type": "arranger", "text": "Arranged by: snekmuffin", "justify": "left"},
-                {"type": "composer", "text": "Composed by: ZUN", "justify": "right"},
+                {"type": "title", "text": "Original Soundtrack"},
+                {"type": "arranger", "text": "Arranged by: <arranger>", "justify": "left"},
+                {"type": "composer", "text": "Composed by: <composer>", "justify": "right"},
             ]
         }
         doc = MsxcDocument(ElementTree.fromstring(MSCX))
         run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
         styles = [box.findtext("Text/style") for box in doc.root.findall("Score/Staff/VBox")]
         self.assertEqual(styles, ["title", "poet", "composer"])
-        self.assertEqual(doc.root.findtext(".//Text[style='poet']/text"), "Arranged by: snekmuffin")
-        self.assertEqual(doc.root.findtext(".//Text[style='composer']/text"), "Composed by: ZUN")
+        self.assertEqual(doc.root.findtext(".//Text[style='poet']/text"), "Arranged by: <arranger>")
+        self.assertEqual(doc.root.findtext(".//Text[style='composer']/text"), "Composed by: <composer>")
         again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 

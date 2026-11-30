@@ -13,7 +13,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 FACTS = {
     "marks": [],
     "credits": [
-        {"type": "title", "text": "Innocent"},
+        {"type": "title", "text": "Song Title"},
         {"type": "composer", "text": "Joe Hisaishi"},
     ],
 }
@@ -25,7 +25,7 @@ class CreditsTest(unittest.TestCase):
         ctx = Context(facts=FACTS)
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
         texts = [credit.findtext("credit-words") for credit in doc.root.findall("credit")]
-        self.assertIn("Innocent", texts)
+        self.assertIn("Song Title", texts)
         self.assertIn("Joe Hisaishi", texts)
         tags = [child.tag for child in doc.root]
         self.assertLess(tags.index("credit"), tags.index("part-list"))

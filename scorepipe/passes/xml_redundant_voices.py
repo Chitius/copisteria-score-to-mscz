@@ -1,6 +1,6 @@
 """Remove a voice whose every note is already sounded by another voice on the same staff.
 
-OMR sometimes leaves a second voice that merely repeats notes from the first one (laputa m27: the
+OMR sometimes leaves a second voice that merely repeats notes from the first one (one scan, m27: the
 bass line's second voice duplicated G3/E4 an octave below the melody). The duplicate voice is not
 music; it makes MuseScore store cross-staff notes (``<staffMove>1</staffMove>``) that appear to
 belong to the other staff.

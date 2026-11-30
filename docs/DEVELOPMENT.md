@@ -132,8 +132,8 @@ Facts are JSON data, never direct edits:
 ```json
 {
   "credits": [
-    {"type": "title", "text": "Sincerely"},
-    {"type": "composer", "text": "TRUE"}
+    {"type": "title", "text": "Song Title"},
+    {"type": "composer", "text": "<artist>"}
   ],
   "marks": [
     {"measure": 1, "beat": 0, "placement": "above", "text": "q = 72", "tempo": 72},
@@ -160,7 +160,7 @@ python scripts/convert.py score.pdf --pages path/to/omr-pages \
 ```
 
 Every agent credit/mark must carry `page`, `evidence`, and `bbox`/`crop`; ambiguous items go in
-`unresolved`. `merge` strips printed role labels (`Original Artist:TRUE` → `TRUE`) and keeps the
+`unresolved`. `merge` strips printed role labels (`Original Artist: <artist>` → `<artist>`) and keeps the
 original wording in evidence. See [`references/facts.md`](../references/facts.md).
 
 ### Constrained notation patches

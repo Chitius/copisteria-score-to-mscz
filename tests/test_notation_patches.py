@@ -219,7 +219,7 @@ class NotationPatchesTest(unittest.TestCase):
         self.assertEqual(verify_patches(doc, patch(mode="remove")), [])
 
     def test_clef_patch_places_and_retires_a_staff_clef(self):
-        # Suzume m56/m58: copisteria put the bass clef three bars late; the patch moves it.
+        # One measured score, m56/m58: copisteria put the bass clef three bars late; the patch moves it.
         root = ElementTree.fromstring(
             """<score-partwise version="4.0">
             <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>

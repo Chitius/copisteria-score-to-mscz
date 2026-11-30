@@ -85,7 +85,7 @@ def _trim_overlapping_padding_rests(
     """Trim a padding rest that starts before the note it follows in the same voice.
 
     OMR sometimes writes a bar-filling rest one grid step early, so it overlaps the end of the
-    note before it in the same voice (Suzume m16: rest 3.0-4.0 under a note ending at 3.5). The
+    note before it in the same voice (one scan, m16: rest 3.0-4.0 under a note ending at 3.5). The
     rest's end is authoritative for a padding rest; move only its start to the note's end.
     """
     active_divisions = divisions if divisions is not None else doc.effective_divisions(measure)

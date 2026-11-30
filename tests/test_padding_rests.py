@@ -40,8 +40,8 @@ def build(body: str) -> Document:
     return Document(ElementTree.fromstring(PART.format(measures=measure(1, body) + LAST)))
 
 
-# Suzume m16: eighth, 16th, 16th, eighth, 16th, 16th, dotted quarter = 14 ticks (3.5 beats); the
-# OMR padding rest starts at beat 3 instead of 3.5 and runs to the barline.
+# One measured score, m16: eighth, 16th, 16th, eighth, 16th, 16th, dotted quarter = 14 ticks
+# (3.5 beats); the OMR padding rest starts at beat 3 instead of 3.5 and runs to the barline.
 MELODY = (
     note("D", 5, 2)
     + note("E", 5, 1)

@@ -32,7 +32,7 @@ class DropTextVoiceRests:
                     continue
                 if not any(other.findall("Chord") for other in doc.voices(measure) if other is not voice):
                     # The text voice is the staff's only content: its whole-measure rest *is* the
-                    # measure (Suzume m1: Tempo + Dynamic + Rest). Removing it left a 0-length
+                    # measure (one scan, m1: Tempo + Dynamic + Rest). Removing it left a 0-length
                     # measure, which MuseScore shows as an incomplete bar.
                     continue
                 for rest in list(voice.findall("Rest")):
@@ -86,7 +86,7 @@ class DropPaddingVoices:
                 if voice.findall("Chord") or has_text(voice):
                     continue
                 # a spanner or dynamic is real content. Clef/KeySig/TimeSig are measure metadata
-                # that MuseScore sometimes parks in the padding voice (laputa m26 voice 2 was a
+                # that MuseScore sometimes parks in the padding voice (one scan, m26 voice 2 was a
                 # measure rest + Clef, so the whole voice looked non-empty and survived).
                 metadata_tags = ("Clef", "KeySig", "TimeSig")
                 if any(

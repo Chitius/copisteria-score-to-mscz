@@ -286,7 +286,7 @@ def _replace_staff(
                     rescued_directions.append(child)
             continue
         # keep the whole block (forwards, gaps, directions), not only its notes, otherwise the
-        # other staff's onsets move (laputa m31: bass D3 from beat 3 to beat 1)
+        # other staff's onsets move (one scan, m31: bass D3 from beat 3 to beat 1)
         block = [child for child in segment if child.tag not in leading_tags]
         if not block:
             continue
@@ -298,7 +298,7 @@ def _replace_staff(
         ):
             # The source split one staff's stream on a backup of its own (an overlapping rest).
             # Re-inserting the halves as separate blocks moves that rest to the barline; keep the
-            # backup so the rest stays where the OMR put it (Suzume m16).
+            # backup so the rest stays where the OMR put it (one scan, m16).
             other_blocks[-1].append(ElementTree.fromstring(ElementTree.tostring(preceding_backup)))
             other_blocks[-1].extend(block)
             continue

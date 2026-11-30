@@ -9,10 +9,10 @@ from scorepipe.proof_sheet import copy_header
 
 SOURCE = """<?xml version="1.0"?>
 <score-partwise version="4.0">
-  <credit page="1"><credit-type>title</credit-type><credit-words>First Step</credit-words></credit>
-  <credit page="1"><credit-type>subtitle</credit-type><credit-words>Interstellar OST</credit-words></credit>
+  <credit page="1"><credit-type>title</credit-type><credit-words>Song Title</credit-words></credit>
+  <credit page="1"><credit-type>subtitle</credit-type><credit-words>Original Soundtrack</credit-words></credit>
   <credit page="1"><credit-type>composer</credit-type><credit-words>Hans Zimmer</credit-words></credit>
-  <credit page="1"><credit-type>arranger</credit-type><credit-words>PianiCast</credit-words></credit>
+  <credit page="1"><credit-type>arranger</credit-type><credit-words>Arranger</credit-words></credit>
   <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
   <part id="P1"><measure number="1"/></part>
 </score-partwise>
@@ -40,8 +40,8 @@ class CreditHeaderTest(unittest.TestCase):
             added = copy_header(source, page, target)
             self.assertEqual(
                 added,
-                [("title", "First Step"), ("subtitle", "Interstellar OST"),
-                 ("composer", "Hans Zimmer\nPianiCast")],
+                [("title", "Song Title"), ("subtitle", "Original Soundtrack"),
+                 ("composer", "Hans Zimmer\nArranger")],
             )
             root = ElementTree.parse(target).getroot()
             types = [credit.findtext("credit-type") for credit in root.findall("credit")]
@@ -51,8 +51,8 @@ class CreditHeaderTest(unittest.TestCase):
         source_xml = """<?xml version="1.0"?>
         <score-partwise version="4.0">
           <credit page="1"><credit-type>title</credit-type><credit-words>Title</credit-words></credit>
-          <credit page="1"><credit-type>arranger</credit-type><credit-words justify="left">Arranged by: snekmuffin</credit-words></credit>
-          <credit page="1"><credit-type>composer</credit-type><credit-words justify="right">Composed by: ZUN</credit-words></credit>
+          <credit page="1"><credit-type>arranger</credit-type><credit-words justify="left">Arranged by: &lt;arranger&gt;</credit-words></credit>
+          <credit page="1"><credit-type>composer</credit-type><credit-words justify="right">Composed by: &lt;composer&gt;</credit-words></credit>
           <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
           <part id="P1"><measure number="1"/></part>
         </score-partwise>
@@ -69,8 +69,8 @@ class CreditHeaderTest(unittest.TestCase):
                 added,
                 [
                     ("title", "Title"),
-                    ("arranger", "Arranged by: snekmuffin"),
-                    ("composer", "Composed by: ZUN"),
+                    ("arranger", "Arranged by: <arranger>"),
+                    ("composer", "Composed by: <composer>"),
                 ],
             )
             root = ElementTree.parse(target).getroot()

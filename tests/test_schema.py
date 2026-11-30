@@ -142,7 +142,7 @@ class JsonSchemaContractTest(unittest.TestCase):
             "credits": [
                 {
                     "type": "title",
-                    "text": "Sincerely",
+                    "text": "Song Title",
                     "page": 1,
                     "bbox": [200, 20, 400, 60],
                     "evidence": "top title",

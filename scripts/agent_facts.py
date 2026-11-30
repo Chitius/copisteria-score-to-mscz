@@ -121,7 +121,7 @@ def _instructions(payload: dict) -> str:
 
 - 每个 credit/mark/correction 必须有 `page`、`evidence`，以及 PDF 坐标 `bbox` 或裁图 `crop`；
 - `bbox` 默认使用 `pdf-points`（与 `manifest.json` 的 `dpi` 对应）；若测量的是像素坐标，必须显式写 `"bbox_space": "image-px"`，不可眼估；
-- `credits[].text` 保留原谱印刷字样（如 `"Composed by: ZUN"`、`"Arranged by: <arranger>"`），可用可选字段 `"justify": "left" | "center" | "right"` 标注对齐侧；`type` 取 `title | subtitle | composer | arranger | transcriber | lyricist | translator | copyright`，页脚/页首的 `© …` 版权行必须用 `copyright`（validate 会拒绝标成 composer/arranger 的版权行）；
+- `credits[].text` 保留原谱印刷字样（如 `"Composed by: <composer>"`、`"Arranged by: <arranger>"`），可用可选字段 `"justify": "left" | "center" | "right"` 标注对齐侧；`type` 取 `title | subtitle | composer | arranger | transcriber | lyricist | translator | copyright`，页脚/页首的 `© …` 版权行必须用 `copyright`（validate 会拒绝标成 composer/arranger 的版权行）；
 - `confidence` 是 0–1 的小数；
 - `measure` 从 1 开始，`beat` 从 0 开始；
 - `rit.`/`rall.`/`accel.`/`string.`/`allarg.`/`cal.`/`smorz.`/`sost.` 这类渐慢/渐快术语，除 `text` 外必须加

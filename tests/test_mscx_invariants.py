@@ -166,7 +166,7 @@ class MscxMeasureLengthTest(unittest.TestCase):
         self.assertEqual(len(text_voice_rests(doc, Context())), 1)
 
     def test_lone_text_voice_keeps_its_measure_rest(self):
-        # Suzume m1: Tempo + Dynamic + a whole-measure rest is the staff's only content.
+        # One scan, m1: Tempo + Dynamic + a whole-measure rest is the staff's only content.
         doc = _doc_with_voices(
             "<voice><Tempo><tempo>1.3</tempo><text>q = 78</text></Tempo>"
             "<Rest><durationType>measure</durationType><duration>1/1</duration></Rest></voice>"
@@ -181,8 +181,8 @@ class MscxMeasureLengthTest(unittest.TestCase):
         self.assertEqual([violation.code for violation in violations], ["mscx-measure-length"])
 
     def test_irregular_len_longer_than_the_metre_is_reported(self):
-        # First Step m82: MuseScore imported a 3.25-beat bar and wrote len=13/16 in 3/4.  The
-        # len came from the content, so comparing against it hid the overfull voice.
+        # One measured score, m82: MuseScore imported a 3.25-beat bar and wrote len=13/16 in 3/4.
+        # The len came from the content, so comparing against it hid the overfull voice.
         doc = MsxcDocument(
             ElementTree.fromstring(
                 "<museScore><Score><Staff id='1'><Measure len='13/16'>"

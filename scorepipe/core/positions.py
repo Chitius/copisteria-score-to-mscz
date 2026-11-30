@@ -1,7 +1,7 @@
 """Absolute musical positions for cross-measure comparisons.
 
 Onsets in MusicXML are measure-local.  Comparing two ``onset`` values without the measure number
-silently treats notes in different measures as if they shared one timeline (laputa m59: a note in
+silently treats notes in different measures as if they shared one timeline (one scan, m59: a note in
 m60 was considered to lie between two D4 notes of m59).  Use ``between`` whenever a check spans
 more than one measure; same-measure grouping can continue to use the raw onset.
 """

@@ -46,7 +46,7 @@ copy, `rendered/` is rasterised again from it, and the untruncated reviewed tree
 `semantic/` (root MusicXML stays the untruncated semantic master). A reviewed failure is tolerated
 only when every finding is a length complaint and the editable copy repairs it; any other verifier
 finding still blocks. "Length complaint" covers `measure-length` *and* `tuplet-length`: a tuplet
-that does not add up inside an overfull voice is the same OMR defect one level lower (Gurenge
+that does not add up inside an overfull voice is the same OMR defect one level lower (one scan
 m42/m76), and the truncation pass retimes it. The tolerated codes are listed in the report's
 `findings` and in `reviewed_verifier_codes`. This keeps the page comparison byte-identical to the
 file the user opens.
@@ -173,7 +173,7 @@ What gets tinted: a bar's score is its strongest **content-doubt** symbol -- cla
 accidental, tuplet or existence. Routine `voice`/`dots`/`onset` fixes are numerous on dense piano
 pages (they occur on nearly every eighth note) and the reader is usually right, so they stay in the
 symbol heat map and in `score` but do not tint a bar; tinting by all suspects painted 33 of 40 bars
-on First Step page 2, versus 11 after the split. Tiers stay absolute (`red >= 3.0`,
+on one scan, page 2, versus 11 after the split. Tiers stay absolute (`red >= 3.0`,
 `yellow >= 1.5`) and the priority list is ranked across the whole score.
 
 How the two sides are aligned:
@@ -219,7 +219,7 @@ How the two sides are aligned:
   glance. The copy is written next to the render, never over the OMR page file.
 
 Known limit: the scan side depends on the reader's barline detections. A missed final barline is
-closed at the staff edge (measured: First Step page 1); a missed internal barline splits the widest
+closed at the staff edge (measured: one scan, page 1); a missed internal barline splits the widest
 cell, and both halves of that split are marked `scan_cells_inferred` and left untinted so a guessed
 boundary never paints a bar. The render column stays exact either way.
 

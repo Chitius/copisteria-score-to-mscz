@@ -85,7 +85,7 @@ ottavas.
   `work/pages/*.png`), you **must** declare `"bbox_space": "image-px"` on that item; never mix the
   two silently.
 - **Printed credits**: Preserve printed role prefixes verbatim in `credits[].text` (e.g.
-  `"Composed by: ZUN"`, `"Arranged by: <arranger>"`), and set `"justify": "left" | "center" | "right"`
+  `"Composed by: <composer>"`, `"Arranged by: <arranger>"`), and set `"justify": "left" | "center" | "right"`
   to match the page layout (left-aligned credits land in MuseScore's `poet` slot, separate from
   right-aligned `composer`).
 - **Source hashes**: Always record `producer.pdf_sha256` on facts and `source_pdf_sha256` +

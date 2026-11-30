@@ -135,7 +135,7 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
                 )
                 # The rest belongs to this staff/voice block; MusicXML would inherit both from
                 # the preceding note, but scorepipe's own readers default a missing <staff> to
-                # "1", so an explicit staff/voice keeps the file self-describing (First Step
+                # "1", so an explicit staff/voice keeps the file self-describing (one scan,
                 # m82: the unattributed rest was read as staff 1 and later trimmed into a
                 # stray <forward>, giving MuseScore a 3.25-beat bar).
                 ElementTree.SubElement(rest, "voice").text = str(index + 1)

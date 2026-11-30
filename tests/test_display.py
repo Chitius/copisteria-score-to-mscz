@@ -119,8 +119,8 @@ class DisplayPassesTest(unittest.TestCase):
         self.assertEqual(text_voices[0].findall("Rest"), [])
 
     def test_lone_text_voice_keeps_its_measure_rest(self):
-        # Suzume m1: one voice holds Tempo + Dynamic + a whole-measure rest; there is no chord
-        # voice to carry the measure, so dropping the rest left a 0-length bar.
+        # One measured score, m1: one voice holds Tempo + Dynamic + a whole-measure rest; there is
+        # no chord voice to carry the measure, so dropping the rest left a 0-length bar.
         doc = MsxcDocument(
             ElementTree.fromstring(
                 """
@@ -293,7 +293,7 @@ class InitialTimeSignatureTest(unittest.TestCase):
 
     MuseScore writes ``<visible>0</visible>`` for a MusicXML ``<time print-object="no">``, so an
     unprinted metre is already hidden.  Deleting a *printed* 4/4 is the one thing that cannot be
-    recovered: Gurenge page 1 prints 4/4 and its first delivery had no time signature at all.
+    recovered: one scan, page 1 prints 4/4 and its first delivery had no time signature at all.
     """
 
     def _doc(self, beats: str, visible: bool = True) -> MsxcDocument:

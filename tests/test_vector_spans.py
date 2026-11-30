@@ -84,7 +84,7 @@ class MatchSpansTest(unittest.TestCase):
         self.assertIn("8va and 8vb", spans[0].note)
 
     def test_left_margin_systems_pair_top_to_bottom(self):
-        # Gurenge p5: five systems start 8va within 3 pt of each other.
+        # One scan, p5: five systems start 8va within 3 pt of each other.
         anchors = [Anchor("ottava", "8", 74.3, 80.2, 155.0), Anchor("ottava", "8", 74.1, 80.0, 279.0),
                    Anchor("ottava", "8", 73.4, 79.3, 396.0), Anchor("ottava", "8", 63.0, 69.0, 521.0),
                    Anchor("ottava", "8", 75.8, 81.7, 655.0)]

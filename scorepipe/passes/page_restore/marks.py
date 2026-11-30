@@ -172,7 +172,7 @@ class RestorePageArpeggios(PageRestoreMixin):
         offsets = _offsets(model)
         # An arpeggio belongs to a chord, not to one note. Page marks are collapsed per position,
         # then written once on the merged chord's base note; a single-note fragment that inherited
-        # the mark (laputa m1 F6 after voice protection) loses it.
+        # the mark (one scan, m1 F6 after voice protection) loses it.
         page_marks: dict[tuple, tuple[ElementTree.Element, set[str]]] = {}
         for page_index, path in enumerate(model.pages):
             root = ElementTree.parse(str(path)).getroot()
