@@ -21,6 +21,8 @@ CREDIT_TYPES = {
 CREDIT_JUSTIFY = {"left", "center", "right"}
 MARK_KEYS = ("text", "rehearsal", "tempo", "metronome", "tempo_word")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
+#: Provenance hashes a page may declare on ``producer``; they must agree across a merged set.
+PRODUCER_HASH_FIELDS = ("pdf_sha256", "musicxml_sha256")
 #: MuseScore's GradualTempoChangeType values (``<tempoChangeType>``), all lowercase XML names.
 GRADUAL_TYPES = {
     "ritardando",
@@ -220,7 +222,14 @@ def _common_evidence(item, prefix: str, problems: list[str], page_count: int | N
 
 
 def merge_agent_facts(parts: list[dict]) -> dict:
-    """Merge agent page/part outputs, preserving first evidence for duplicate claims."""
+    """Merge agent page/part outputs, preserving first evidence for duplicate claims.
+
+    ``producer.pdf_sha256`` / ``producer.musicxml_sha256`` are provenance, not claim data: a page
+    that declares one pins the source document it was read from.  Dropping them here silently
+    disabled the "facts were produced for a different source PDF" gate in the review loop, so the
+    merge keeps the one value every page agrees on and refuses a mixed set.
+    """
+    normalized_parts = [normalize_agent_facts(part) for part in parts]
     merged = {
         "producer": {"name": "agent-visual", "pages": []},
         "credits": [],
@@ -234,9 +243,10 @@ def merge_agent_facts(parts: list[dict]) -> dict:
     seen_marks: set[tuple] = set()
     seen_parts: set[str] = set()
     seen_corrections: set[tuple] = set()
-    for part in parts:
-        part = normalize_agent_facts(part)
+    for part in normalized_parts:
         producer = part.get("producer") or {}
+        if not isinstance(producer, dict):
+            producer = {}
         for page in producer.get("pages") or []:
             if isinstance(page, int):
                 pages.add(page)
@@ -279,7 +289,37 @@ def merge_agent_facts(parts: list[dict]) -> dict:
             merged["corrections"].append(correction)
         merged["unresolved"].extend(part.get("unresolved") or [])
     merged["producer"]["pages"] = sorted(pages)
+    for field in PRODUCER_HASH_FIELDS:
+        value = _merged_producer_hash(normalized_parts, field)
+        if value is not None:
+            merged["producer"][field] = value
     return merged
+
+
+def _merged_producer_hash(parts: list[dict], field: str) -> str | None:
+    """Return the single ``producer.<field>`` value every declaring page shares.
+
+    A missing hash on some page is not an error (an older page file may not record one); two
+    different hashes are, because the merged facts would then describe two source documents.
+    """
+    declared: dict[str, list[str]] = {}
+    for index, part in enumerate(parts):
+        producer = part.get("producer")
+        if not isinstance(producer, dict):
+            continue
+        value = producer.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        page_labels = [
+            str(page) for page in producer.get("pages") or [] if isinstance(page, int)
+        ]
+        declared.setdefault(value, []).append("/".join(page_labels) or f"#{index + 1}")
+    if len(declared) > 1:
+        detail = "; ".join(
+            f"pages {', '.join(labels)}: {value}" for value, labels in declared.items()
+        )
+        raise ValueError(f"agent facts disagree on producer.{field}: {detail}")
+    return next(iter(declared), None)
 
 
 def validate_agent_facts_bboxes(

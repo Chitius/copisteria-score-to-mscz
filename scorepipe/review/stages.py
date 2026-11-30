@@ -22,7 +22,9 @@ from .helpers import (
     _format_accepted_finding,
     _parts,
     _partition_violations,
+    _pipeline_verification_failures,
     _report_violations,
+    _source_verifier,
     _timing,
     _timing_report,
     _truncation_notes,
@@ -69,7 +71,19 @@ def prepare_facts_and_gates(
             for problem in problems:
                 print(problem)
             return None
-        facts = merge_agent_facts(normalized)
+        try:
+            facts = merge_agent_facts(normalized)
+        except ValueError as exc:
+            # Pages that disagree about which source PDF/MusicXML they read are not mergeable:
+            # keeping one page's hash silently would disable the stale-facts gate.
+            problems = [str(exc)]
+            _write(
+                outdir / "review-report.json",
+                {"ready": False, "blockers": problems, "errors": problems},
+            )
+            for problem in problems:
+                print(problem)
+            return None
 
     if args.title:
         facts.setdefault("credits", []).append({"type": "title", "text": args.title})
@@ -340,9 +354,21 @@ def run_reviewed_pipeline(
     reviewed_accepted, reviewed_remaining = _partition_violations(
         reviewed_violations, accepted_specs or set()
     )
+    # A failed patch/correction verification also exits 1 but writes only to ``analysis``; it is
+    # not a finding the human can accept away, so it must never count as "all accepted".
+    reviewed_failures = _pipeline_verification_failures(report_json)
     reviewed_all_accepted = (
-        reviewed_exit == 1 and bool(reviewed_violations) and not reviewed_remaining
+        reviewed_exit == 1
+        and bool(reviewed_violations)
+        and not reviewed_remaining
+        and not reviewed_failures
     )
+    if reviewed_failures:
+        report["reviewed_pipeline_failures"] = reviewed_failures
+        report["blockers"].append(
+            "reviewed pipeline failed patch/correction verification: "
+            + "; ".join(reviewed_failures)
+        )
     reviewed_only_overfull = bool(reviewed_remaining) and all(
         violation.get("code") in LENGTH_CODES for violation in reviewed_remaining
     )
@@ -385,6 +411,9 @@ def run_reviewed_pipeline(
             except RuntimeError as exc:
                 report["render_error"] = str(exc)
                 report["ready"] = False
+                # ``ready`` is recomputed from ``blockers`` after the forced copy; a raster
+                # failure must be a blocker or it would be overwritten back to True.
+                report["blockers"].append(f"rendered pages failed: {exc}")
     return reviewed_exit, reviewed_only_overfull, reviewed_all_accepted
 
 
@@ -473,9 +502,33 @@ def run_forced_truncation(
     forced_accepted, forced_remaining = _partition_violations(
         forced_violations, accepted_specs or set()
     )
+    # The root MusicXML is the untruncated semantic master, so its length findings survive any
+    # mscx trim.  They are the reason this copy exists and must not block promotion; any other
+    # source finding, or anything still wrong in the delivered (truncated) tree, does.
+    forced_source_violations = _source_verifier(forced_report)
+    _, forced_source_remaining = _partition_violations(
+        forced_source_violations, accepted_specs or set()
+    )
+    forced_non_length = [
+        violation
+        for violation in (*forced_remaining, *forced_source_remaining)
+        if violation.get("code") not in LENGTH_CODES
+    ]
+    forced_failures = _pipeline_verification_failures(forced_report)
     forced_verifier_count = _verifier_count(forced_report)
-    forced_clean = (forced_exit == 0 and forced_verifier_count == 0) or (
-        forced_exit in (0, 1) and bool(forced_violations) and not forced_remaining
+    accepted_only_failure = (
+        forced_exit == 1
+        and bool(forced_violations or forced_source_violations)
+        and not forced_remaining
+        and not forced_source_remaining
+    )
+    forced_clean = (
+        forced_report.is_file()
+        and forced_violations is not None
+        and not forced_failures
+        and not forced_remaining
+        and not forced_non_length
+        and (forced_exit == 0 or accepted_only_failure)
     )
     forced = {
         "semantic_authority": False,
@@ -502,6 +555,8 @@ def run_forced_truncation(
         "irregular_durations": irregular,
         "spanner_risks": spanner_risks,
         "verifier_count": forced_verifier_count,
+        "source_verifier_count": len(forced_source_violations),
+        "pipeline_failures": forced_failures,
         "accepted_findings": [
             _format_accepted_finding(violation, stage="forced", reason=accept_reason)
             for violation in forced_accepted
@@ -556,6 +611,7 @@ def run_forced_truncation(
             except RuntimeError as exc:
                 report["render_error"] = str(exc)
                 report["ready"] = False
+                report["blockers"].append(f"rendered pages failed: {exc}")
         report["timing"] = _timing_report(
             (mechanical or {}).get("timing"), _timing(outdir / "report.json")
         )

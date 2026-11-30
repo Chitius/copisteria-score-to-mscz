@@ -100,13 +100,22 @@ def _load_config(path: str | Path | None) -> dict:
 
 
 def _timing(report_path: Path) -> dict:
-    """Extract measure-length findings from a scorepipe report."""
+    """Extract measure-length findings from a scorepipe report.
+
+    A forced-truncation report lists the *delivered* (truncated) tree in ``verifier`` and the
+    untruncated MusicXML in ``source_verifier``; both layers are real findable length defects, so
+    the timing comparison reads both (otherwise the semantic master's overfull bar would look
+    "resolved" only because the mscx copy was trimmed).
+    """
     if not report_path.is_file():
         return {"count": 0, "violations": []}
     data = json.loads(report_path.read_text(encoding="utf-8"))
     violations = [
         {"measure": violation.get("measure"), "detail": violation.get("detail")}
-        for violation in data.get("verifier") or []
+        for violation in [
+            *(data.get("verifier") or []),
+            *(data.get("source_verifier") or []),
+        ]
         if violation.get("code") in LENGTH_CODES
     ]
     return {"count": len(violations), "violations": violations}
@@ -290,6 +299,46 @@ def _verifier_count(report_path: Path) -> int:
         return 0
     data = json.loads(report_path.read_text(encoding="utf-8"))
     return len(data.get("verifier") or [])
+
+
+def _source_verifier(report_path: Path) -> list[dict]:
+    """The untruncated MusicXML findings a forced-truncation report keeps beside ``verifier``.
+
+    ``verifier`` of a ``--truncate-overfull`` report describes the delivered (truncated) tree;
+    the source master is never trimmed, so its own findings live in ``source_verifier``.  A plain
+    run or an older report has no such key: that is an empty list, not an unreadable report.
+    """
+    if not report_path.is_file():
+        return []
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    violations = data.get("source_verifier") if isinstance(data, dict) else None
+    return list(violations) if isinstance(violations, list) else []
+
+
+#: ``analysis`` entries ``scorepipe.cli`` writes only when its post-run verification fails.
+_VERIFICATION_FAILURE_PASSES = frozenset({"verify_patches", "verify_corrections"})
+
+
+def _pipeline_verification_failures(report_path: Path) -> list[str]:
+    """Patch/correction verification problems that made the pipeline exit non-zero.
+
+    ``cli.py`` records these in ``analysis`` (not in ``verifier``), so a review gate that only
+    looks at the verifier list would mistake "all findings accepted" for a clean run.
+    """
+    if not report_path.is_file():
+        return []
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    problems: list[str] = []
+    for entry in data.get("analysis") or []:
+        if isinstance(entry, dict) and entry.get("pass") in _VERIFICATION_FAILURE_PASSES:
+            problems.extend(str(note) for note in entry.get("notes") or [])
+    return problems
 
 
 def _confidence_map(page_dir: Path, outdir: Path) -> dict:

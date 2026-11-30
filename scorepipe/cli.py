@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .core.document import Document
-from .core.invariants import ADVISORY_VERIFIERS, VERIFIERS, Violation
+from .core.invariants import ADVISORY_VERIFIERS, LENGTH_CODES, VERIFIERS, Violation
 from .core.mscz import MsczArchive
 from .core.mscx_invariants import MSCX_VERIFIERS
 from .core.pass_base import Context, Phase
@@ -249,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"compare: worst missing {result['missing_by_measure']}")
             print(f"compare: worst extra   {result['extra_by_measure']}")
-    status = 0 if not report.verifier else 1
+    # The MusicXML findings of this run: for a forced-truncation run this list is the *source*
+    # layer (the semantic master is never trimmed) and must be kept beside the delivered tree.
+    source_verifier = report.verifier
+    status = 0 if not source_verifier else 1
     if patch_failed:
         status = 1
     if args.mscz_out and not args.check:
@@ -258,18 +261,37 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"mscz: {args.mscz_out}")
         _print_report(display_report, args.trace)
-        report = RunReport(
-            phases=report.phases + display_report.phases,
-            trace=report.trace + display_report.trace,
-            verifier=report.verifier + display_report.verifier,
-            analysis=report.analysis + display_report.analysis,
-        )
-        _write_report(report, args.report)
-        if display_report.verifier:
-            status = 1
-        elif args.truncate_overfull and not patch_failed:
-            # The pre-display overfull measure is the condition the forced pass exists to repair.
-            status = 0
+        if args.truncate_overfull:
+            # A forced run's report describes the delivered editable tree: ``verifier`` lists what
+            # is still wrong *after* the mscx truncation, while the untruncated MusicXML's own
+            # findings stay in ``source_verifier`` (dropping them would lose the real overfull
+            # bar, which is exactly the operation the report must record honestly).
+            report = RunReport(
+                phases=report.phases + display_report.phases,
+                trace=report.trace + display_report.trace,
+                verifier=display_report.verifier,
+                analysis=report.analysis + display_report.analysis,
+            )
+            _write_report(report, args.report, source_verifier=source_verifier)
+            # Exit zero means "nothing left except the overfull-bar condition": the length
+            # findings of the to-be-truncated source are why this copy exists, but any other
+            # violation -- or a failed patch/correction verification -- keeps the run red.
+            residual_codes = {
+                violation.code
+                for violation in (*source_verifier, *display_report.verifier)
+            }
+            non_length_codes = sorted(residual_codes - LENGTH_CODES)
+            status = 1 if (patch_failed or non_length_codes) else 0
+        else:
+            report = RunReport(
+                phases=report.phases + display_report.phases,
+                trace=report.trace + display_report.trace,
+                verifier=source_verifier + display_report.verifier,
+                analysis=report.analysis + display_report.analysis,
+            )
+            _write_report(report, args.report)
+            if display_report.verifier:
+                status = 1
     return status
 
 
@@ -307,7 +329,13 @@ def _print_report(report: RunReport, trace: bool) -> None:
         print("verifier: clean")
 
 
-def _write_report(report: RunReport, path: str | None) -> None:
+def _write_report(
+    report: RunReport,
+    path: str | None,
+    *,
+    source_verifier: list[Violation] | None = None,
+) -> None:
+    """Write the run report; a forced run also records the untruncated source findings."""
     if not path:
         return
     payload = {
@@ -336,6 +364,11 @@ def _write_report(report: RunReport, path: str | None) -> None:
             for violation in report.verifier
         ],
     }
+    if source_verifier is not None:
+        payload["source_verifier"] = [
+            {"code": violation.code, "measure": violation.measure, "detail": violation.detail}
+            for violation in source_verifier
+        ]
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -1,0 +1,556 @@
+"""Regression tests for the Batch 2-A delivery-gate / review contract fixes.
+
+Three audited defects:
+
+1. ``merge_agent_facts`` dropped ``producer.pdf_sha256`` / ``musicxml_sha256``, which silently
+   disabled the "facts were produced for a different source PDF" gate;
+2. ``--truncate-overfull`` wrote the *pre-truncation* MusicXML findings into the delivered
+   report and zeroed the exit code unconditionally, while the review's ``forced_clean`` demanded
+   an empty verifier -- so a forced copy could never promote;
+3. a render-raster failure and a failed patch/correction verification could be overwritten by
+   ``ready = not blockers`` / mistaken for "all findings accepted".
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import review as review_script
+from scorepipe.agent_facts import merge_agent_facts
+from scorepipe.cli import main as cli_main
+from scorepipe.core.invariants import Violation
+from scorepipe.core.pipeline import RunReport
+
+try:
+    from jsonschema import Draft202012Validator
+except ImportError:  # pragma: no cover - optional dependency
+    Draft202012Validator = None
+
+FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+FACTS_SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "facts.schema.json"
+PDF_SHA = "a" * 64
+MUSICXML_SHA = "b" * 64
+OTHER_SHA = "c" * 64
+
+
+def _page(pages: list[int], **producer) -> dict:
+    payload = {"name": "agent-visual", "pages": pages}
+    payload.update(producer)
+    return {"producer": payload}
+
+
+def _finding(code: str, measure: int, detail: str = "detail") -> dict:
+    return {"code": code, "measure": measure, "detail": detail}
+
+
+# ---------------------------------------------------------------------------
+# 1. merge_agent_facts keeps the provenance hashes (and refuses a mixed set)
+# ---------------------------------------------------------------------------
+
+
+class MergeProducerHashTest(unittest.TestCase):
+    def test_shared_pdf_and_musicxml_hash_survive_the_merge(self):
+        merged = merge_agent_facts(
+            [
+                _page([1], pdf_sha256=PDF_SHA, musicxml_sha256=MUSICXML_SHA),
+                _page([2], pdf_sha256=PDF_SHA, musicxml_sha256=MUSICXML_SHA),
+            ]
+        )
+
+        self.assertEqual(merged["producer"]["name"], "agent-visual")
+        self.assertEqual(merged["producer"]["pages"], [1, 2])
+        self.assertEqual(merged["producer"]["pdf_sha256"], PDF_SHA)
+        self.assertEqual(merged["producer"]["musicxml_sha256"], MUSICXML_SHA)
+
+    def test_conflicting_pdf_hash_names_the_pages(self):
+        with self.assertRaises(ValueError) as raised:
+            merge_agent_facts(
+                [
+                    _page([1], pdf_sha256=PDF_SHA),
+                    _page([2], pdf_sha256=OTHER_SHA),
+                ]
+            )
+
+        message = str(raised.exception)
+        self.assertIn("producer.pdf_sha256", message)
+        self.assertIn("pages 1", message)
+        self.assertIn("pages 2", message)
+
+    def test_conflicting_musicxml_hash_names_the_pages(self):
+        with self.assertRaises(ValueError) as raised:
+            merge_agent_facts(
+                [
+                    _page([1], musicxml_sha256=MUSICXML_SHA),
+                    _page([3], musicxml_sha256=OTHER_SHA),
+                ]
+            )
+
+        message = str(raised.exception)
+        self.assertIn("producer.musicxml_sha256", message)
+        self.assertIn("pages 1", message)
+        self.assertIn("pages 3", message)
+
+    def test_a_page_without_a_hash_does_not_erase_the_declared_one(self):
+        merged = merge_agent_facts(
+            [_page([1], pdf_sha256=PDF_SHA), _page([2])]
+        )
+
+        self.assertEqual(merged["producer"]["pdf_sha256"], PDF_SHA)
+        self.assertNotIn("musicxml_sha256", merged["producer"])
+
+    @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+    def test_the_merged_producer_matches_the_facts_schema(self):
+        schema = json.loads(FACTS_SCHEMA.read_text(encoding="utf-8"))
+        merged = merge_agent_facts(
+            [
+                _page([1], pdf_sha256=PDF_SHA, musicxml_sha256=MUSICXML_SHA),
+                _page([2], pdf_sha256=PDF_SHA, musicxml_sha256=MUSICXML_SHA),
+            ]
+        )
+
+        self.assertEqual(list(Draft202012Validator(schema).iter_errors(merged)), [])
+
+
+class _ReviewHarness(unittest.TestCase):
+    """Drive ``scripts.review.main`` with fake external tools and scripted CLI reports."""
+
+    def _run_review(
+        self,
+        *,
+        reviewed_payload: dict | None = None,
+        reviewed_exit: int = 0,
+        forced_payload: dict | None = None,
+        forced_exit: int = 0,
+        render_pages=None,
+        extra_args: tuple[str, ...] = (),
+        facts_payload: dict | None = None,
+    ):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        pages = work / "pages"
+        pages.mkdir(parents=True)
+        shutil.copyfile(FIXTURE, pages / "page1.musicxml")
+        facts_dir = work / "facts"
+        facts_dir.mkdir()
+        (facts_dir / "agent-page1.json").write_text(
+            json.dumps(
+                facts_payload or {"producer": {"name": "agent-visual", "pages": [1]}}
+            ),
+            encoding="utf-8",
+        )
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+        outdir = work / "out"
+        calls: list[list[str]] = []
+        reviewed_payload = dict(reviewed_payload or {"verifier": []})
+        forced_payload = dict(forced_payload or {"verifier": []})
+
+        def fake_run(command, cwd):
+            calls.append(command)
+            if "scorepipe.cli" in command:
+                if "--truncate-overfull" in command:
+                    _write_run(command, forced_payload)
+                    return forced_exit
+                _write_run(command, reviewed_payload)
+                return reviewed_exit
+            Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+            return 0
+
+        def default_render_pages(pdf, out_pages):
+            return 1
+
+        with (
+            patch.object(review_script, "_pdf_pages", return_value=1),
+            patch.object(review_script, "_render_pages", side_effect=render_pages or default_render_pages),
+            patch.object(review_script, "find_musescore", return_value="musescore"),
+            patch.object(review_script, "_run", side_effect=fake_run),
+        ):
+            code = review_script.main(
+                [
+                    str(source),
+                    "--pages",
+                    str(pages),
+                    "--facts-dir",
+                    str(facts_dir),
+                    "--outdir",
+                    str(outdir),
+                    "--musescore",
+                    "musescore",
+                    "--no-mechanical",
+                    "--no-confidence",
+                    "--no-sheets",
+                    "--allow-incomplete-delivery",
+                    *extra_args,
+                ]
+            )
+        report_path = outdir / "review-report.json"
+        delivery_path = outdir / "delivery.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        delivery = (
+            json.loads(delivery_path.read_text(encoding="utf-8"))
+            if delivery_path.is_file()
+            else None
+        )
+        return code, report, delivery, outdir, calls
+
+
+def _write_run(command: list[str], payload: dict) -> None:
+    out = Path(command[command.index("-o") + 1])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("musicxml", encoding="utf-8")
+    Path(command[command.index("--report") + 1]).write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+    if "--mscz-out" in command:
+        Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
+
+
+class StaleFactsGateTest(_ReviewHarness):
+    def test_facts_merged_from_another_pdf_exit_two_and_never_run_the_pipeline(self):
+        facts_payload = {
+            "producer": {"name": "agent-visual", "pages": [1], "pdf_sha256": "0" * 64}
+        }
+        code, report, _delivery, _outdir, calls = self._run_review(
+            reviewed_payload={"verifier": []}, reviewed_exit=0, facts_payload=facts_payload
+        )
+
+        self.assertEqual(code, 2, report["blockers"])
+        self.assertFalse(report["ready"])
+        self.assertTrue(
+            any("different source PDF" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+        self.assertEqual([call for call in calls if "scorepipe.cli" in call], [])
+
+    def test_page_files_disagreeing_on_the_pdf_hash_are_a_blocker(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        pages = work / "pages"
+        pages.mkdir(parents=True)
+        shutil.copyfile(FIXTURE, pages / "page1.musicxml")
+        facts_dir = work / "facts"
+        facts_dir.mkdir()
+        (facts_dir / "agent-page1.json").write_text(
+            json.dumps({"producer": {"name": "agent-visual", "pages": [1], "pdf_sha256": PDF_SHA}}),
+            encoding="utf-8",
+        )
+        (facts_dir / "agent-page2.json").write_text(
+            json.dumps({"producer": {"name": "agent-visual", "pages": [2], "pdf_sha256": OTHER_SHA}}),
+            encoding="utf-8",
+        )
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+
+        with (
+            patch.object(review_script, "_pdf_pages", return_value=2),
+            patch.object(review_script, "_render_pages", return_value=2),
+            patch.object(review_script, "find_musescore", return_value="musescore"),
+            patch.object(review_script, "_run", side_effect=AssertionError("must not run")),
+        ):
+            code = review_script.main(
+                [
+                    str(source),
+                    "--pages",
+                    str(pages),
+                    "--facts-dir",
+                    str(facts_dir),
+                    "--outdir",
+                    str(work / "out"),
+                    "--musescore",
+                    "musescore",
+                    "--no-mechanical",
+                    "--no-confidence",
+                    "--no-sheets",
+                    "--allow-incomplete-delivery",
+                ]
+            )
+
+        report = json.loads((work / "out" / "review-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 1, report["blockers"])
+        self.assertFalse(report["ready"])
+        self.assertTrue(
+            any("pdf_sha256" in blocker and "pages" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+
+
+# ---------------------------------------------------------------------------
+# 2a. cli --truncate-overfull: post-truncation verifier + honest source_verifier
+# ---------------------------------------------------------------------------
+
+
+class TruncateReportContractTest(unittest.TestCase):
+    def _run_cli(self, *, source_verifier, display_verifier, truncate=True):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        report_path = work / "report.json"
+        argv = [
+            str(FIXTURE),
+            "-o",
+            str(work / "score.musicxml"),
+            "--mscz-out",
+            str(work / "score.mscz"),
+            "--report",
+            str(report_path),
+        ]
+        if truncate:
+            argv.append("--truncate-overfull")
+        with (
+            patch(
+                "scorepipe.cli.run_pipeline",
+                return_value=RunReport(verifier=list(source_verifier)),
+            ),
+            patch(
+                "scorepipe.cli.export_and_display",
+                return_value=RunReport(verifier=list(display_verifier)),
+            ),
+        ):
+            code = cli_main(argv)
+        return code, json.loads(report_path.read_text(encoding="utf-8")), work
+
+    def test_report_describes_the_truncated_tree_and_keeps_the_source_findings(self):
+        length = Violation("measure-length", 12, "voice 4.25 beats")
+        code, payload, _work = self._run_cli(source_verifier=[length], display_verifier=[])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["verifier"], [])
+        self.assertEqual(
+            payload["source_verifier"],
+            [{"code": "measure-length", "measure": 12, "detail": "voice 4.25 beats"}],
+        )
+
+    def test_non_length_source_finding_keeps_the_exit_nonzero(self):
+        code, payload, _work = self._run_cli(
+            source_verifier=[
+                Violation("measure-length", 12, "voice 4.25 beats"),
+                Violation("missing-clef", 3, "no clef on staff 2"),
+            ],
+            display_verifier=[],
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["verifier"], [])
+        self.assertEqual(
+            [entry["code"] for entry in payload["source_verifier"]],
+            ["measure-length", "missing-clef"],
+        )
+
+    def test_non_length_display_finding_keeps_the_exit_nonzero(self):
+        code, payload, _work = self._run_cli(
+            source_verifier=[Violation("measure-length", 12, "voice 4.25 beats")],
+            display_verifier=[Violation("octave-shift-size-unsupported", 5, "size 22")],
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [entry["code"] for entry in payload["verifier"]],
+            ["octave-shift-size-unsupported"],
+        )
+        self.assertEqual(
+            [entry["code"] for entry in payload["source_verifier"]], ["measure-length"]
+        )
+
+    def test_a_plain_run_keeps_the_combined_report_without_source_verifier(self):
+        code, payload, _work = self._run_cli(
+            source_verifier=[Violation("measure-length", 12, "voice 4.25 beats")],
+            display_verifier=[Violation("mscx-measure-length", 12, "voice 4.25 beats")],
+            truncate=False,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [entry["code"] for entry in payload["verifier"]],
+            ["measure-length", "mscx-measure-length"],
+        )
+        self.assertNotIn("source_verifier", payload)
+
+
+# ---------------------------------------------------------------------------
+# 2b. review forced_clean: source length findings are the reason the copy
+#     exists, any other residual finding (either layer) blocks promotion
+# ---------------------------------------------------------------------------
+
+TRUNCATION_TRACE = [
+    {
+        "pass": "truncate_overfull_mscx",
+        "notes": ["m12 staff 1: 4.25->4 beats; remove 0.25"],
+    }
+]
+REVIEWED_LENGTH = [_finding("measure-length", 12, "voice 4.25 beats")]
+FORCED_SOURCE_LENGTH = {"verifier": [], "source_verifier": REVIEWED_LENGTH, "trace": TRUNCATION_TRACE}
+
+
+class ForcedTruncationGateTest(_ReviewHarness):
+    def test_length_only_source_findings_let_the_forced_copy_promote(self):
+        code, report, delivery, outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload=FORCED_SOURCE_LENGTH,
+            forced_exit=0,
+        )
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertTrue(delivery["ready"])
+        self.assertFalse(report["semantic_authority"])
+        self.assertEqual(report["forced_truncation"]["status"], "applied")
+        self.assertTrue(report["forced_truncation"]["ready"])
+        self.assertEqual(report["forced_truncation"]["verifier_count"], 0)
+        self.assertEqual(report["forced_truncation"]["source_verifier_count"], 1)
+        self.assertEqual(report["pipeline_exit"], 0)
+        self.assertEqual(report["reviewed_pipeline_exit"], 1)
+        self.assertTrue((outdir / "truncation-report.json").is_file())
+        self.assertTrue((outdir / "semantic" / "score.musicxml").is_file())
+        self.assertTrue(any("length complaints" in text for text in report["findings"]))
+
+    def test_source_non_length_finding_blocks_promotion(self):
+        code, report, _delivery, _outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload={
+                "verifier": [],
+                "source_verifier": [
+                    _finding("measure-length", 12, "voice 4.25 beats"),
+                    _finding("missing-clef", 3, "no clef on staff 2"),
+                ],
+                "trace": TRUNCATION_TRACE,
+            },
+            forced_exit=0,
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertFalse(report["forced_truncation"]["ready"])
+        self.assertIn(
+            "forced-truncation copy is not clean/complete", report["blockers"]
+        )
+
+    def test_forced_patch_verification_failure_cannot_hide_behind_an_empty_verifier(self):
+        code, report, _delivery, _outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload={
+                "verifier": [],
+                "source_verifier": REVIEWED_LENGTH,
+                "analysis": [
+                    {
+                        "phase": "patches",
+                        "pass": "verify_patches",
+                        "notes": ["m12: ottava stop missing"],
+                    }
+                ],
+                "trace": TRUNCATION_TRACE,
+            },
+            forced_exit=0,
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertEqual(
+            report["forced_truncation"]["pipeline_failures"],
+            ["m12: ottava stop missing"],
+        )
+        self.assertFalse(report["forced_truncation"]["ready"])
+
+
+# ---------------------------------------------------------------------------
+# 3. render_error / patch_failed must not be overwritten or accepted away
+# ---------------------------------------------------------------------------
+
+
+class ReviewBlockerPersistenceTest(_ReviewHarness):
+    def test_reviewed_raster_failure_is_a_blocker(self):
+        def render_pages(pdf, out_pages):
+            if Path(out_pages).name == "rendered":
+                raise RuntimeError("pdftoppm failed: boom")
+            return 1
+
+        code, report, _delivery, outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": []},
+            reviewed_exit=0,
+            render_pages=render_pages,
+            extra_args=("--no-forced-truncation",),
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertIn("pdftoppm failed: boom", report["render_error"])
+        self.assertTrue(
+            any("rendered pages failed" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+
+    def test_promoted_copy_raster_failure_is_a_blocker(self):
+        def render_pages(pdf, out_pages):
+            path = Path(out_pages)
+            if path.name == "rendered" and "forced-truncation" not in path.parts:
+                raise RuntimeError("pdftoppm failed after promotion")
+            return 1
+
+        code, report, _delivery, _outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload=FORCED_SOURCE_LENGTH,
+            forced_exit=0,
+            render_pages=render_pages,
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertIn("pdftoppm failed after promotion", report["render_error"])
+        self.assertTrue(
+            any("rendered pages failed" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+
+    def test_patch_or_correction_verification_failure_is_not_all_accepted(self):
+        for pass_name, phase in (
+            ("verify_patches", "patches"),
+            ("verify_corrections", "corrections"),
+        ):
+            with self.subTest(pass_name=pass_name):
+                code, report, delivery, _outdir, _calls = self._run_review(
+                    reviewed_payload={
+                        "verifier": [_finding("measure-length", 130, "short voice")],
+                        "analysis": [
+                            {
+                                "phase": phase,
+                                "pass": pass_name,
+                                "notes": ["m130: accepted finding could not be verified"],
+                            }
+                        ],
+                    },
+                    reviewed_exit=1,
+                    extra_args=(
+                        "--no-forced-truncation",
+                        "--accept-verifier",
+                        "m130:measure-length",
+                    ),
+                )
+
+                self.assertNotEqual(code, 0)
+                self.assertFalse(report["ready"])
+                self.assertFalse(delivery["ready"])
+                self.assertEqual(
+                    report["reviewed_pipeline_failures"],
+                    ["m130: accepted finding could not be verified"],
+                )
+                self.assertTrue(
+                    any(
+                        "patch/correction verification" in blocker
+                        for blocker in report["blockers"]
+                    ),
+                    report["blockers"],
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
