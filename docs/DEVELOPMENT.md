@@ -165,7 +165,7 @@ original wording in evidence. See [`references/facts.md`](../references/facts.md
 
 ### Constrained notation patches
 
-Long-tail symbols are not forced into facts. The prototype supports `ottava` (`8va`/`8vb`/`15ma`/`15mb`/`22ma`/`22mb`),
+Long-tail symbols are not forced into facts. The prototype supports `ottava` (`8va`/`8vb`/`15ma`/`15mb`),
 constrained `tuplet`, and `clef` patches as musical-anchor operations; the compiler writes MusicXML
 `<octave-shift>` / tuplet notation / `<clef>` and MuseScore builds the spanner/bracket:
 

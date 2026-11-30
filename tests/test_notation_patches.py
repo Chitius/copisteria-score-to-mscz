@@ -115,12 +115,10 @@ class NotationPatchesTest(unittest.TestCase):
         ]
         self.assertEqual(placements, ["below", "below"])
 
-    def test_double_and_triple_octave_lines_carry_their_size(self):
+    def test_double_octave_lines_carry_their_size(self):
         for subtype, way, size, placement in (
             ("15ma", "down", "15", "above"),
             ("15mb", "up", "15", "below"),
-            ("22ma", "down", "22", "above"),
-            ("22mb", "up", "22", "below"),
         ):
             with self.subTest(subtype=subtype):
                 doc = Document.load(TINY)
@@ -135,6 +133,25 @@ class NotationPatchesTest(unittest.TestCase):
                     if direction.find(".//octave-shift") is not None
                 ]
                 self.assertEqual(set(placements), {placement})
+
+    def test_22ma_is_refused_because_musescore_drops_it_on_import(self):
+        # MuseScore 4.6.5 logs "unknown octave-shift size" and discards the spanner (measured).
+        from scorepipe.core.invariants import unsupported_octave_shifts
+
+        for subtype in ("22ma", "22mb"):
+            with self.subTest(subtype=subtype):
+                doc = Document.load(TINY)
+                problems = validate_patches(patch(subtype=subtype), doc)
+                self.assertTrue(any("MuseScore 4.6 drops" in p for p in problems), problems)
+                self.assertEqual(apply_patches(doc, {"patches": []}), 0)
+        # The verifier catches a size-22 shift that arrived by any other route.
+        doc = Document.load(TINY)
+        apply_patches(doc, patch(subtype="15ma"))
+        doc.root.find(".//octave-shift[@size]").set("size", "22")
+        findings = unsupported_octave_shifts(doc, Context())
+        self.assertEqual([v.code for v in findings], ["octave-shift-size-unsupported"])
+        doc.root.find(".//octave-shift[@size]").set("size", "15")
+        self.assertEqual(unsupported_octave_shifts(doc, Context()), [])
 
     def test_ottava_verification_matches_the_subtype_size(self):
         doc = Document.load(TINY)

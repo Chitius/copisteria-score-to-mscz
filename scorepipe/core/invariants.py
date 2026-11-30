@@ -47,6 +47,12 @@ LENGTH_CODES = frozenset(
     {"measure-length", "mscx-measure-length", "tuplet-length", "mscx-tuplet-length"}
 )
 
+#: Octave-shift sizes MuseScore 4.6 imports.  Any other size is logged as "unknown octave-shift
+#: size" and the whole spanner is dropped, so the delivered score prints the notes at the written
+#: octave with no bracket (measured on 4.6.5 with size 22; 4.7 adds it).  Ottava patches and the
+#: verifier below share this set.
+SUPPORTED_OCTAVE_SHIFT_SIZES = frozenset({8, 15})
+
 
 def _prefix(doc: Document, part_id: str, detail: str) -> str:
     return f"{part_id} {detail}" if len(doc.parts()) > 1 else detail
@@ -639,6 +645,34 @@ def line_words_without_span(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+def unsupported_octave_shifts(doc: Document, ctx: Context) -> list[Violation]:
+    """An ``<octave-shift>`` whose size MuseScore does not import would vanish from the delivery.
+
+    MuseScore 4.6 keeps sizes 8 and 15 only; a size-22 start is dropped on import and nothing
+    in the display layer would notice.  Reporting it here keeps the MusicXML honest before the
+    converter runs.
+    """
+    out: list[Violation] = []
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        for shift in measure.iter("octave-shift"):
+            # A start carries type up/down and the size; a stop carries only type="stop".
+            if shift.get("type") == "stop":
+                continue
+            try:
+                size = int(shift.get("size") or 8)
+            except ValueError:
+                size = 0
+            if size not in SUPPORTED_OCTAVE_SHIFT_SIZES:
+                out.append(
+                    Violation(
+                        "octave-shift-size-unsupported",
+                        number,
+                        _prefix(doc, part_id, f"octave-shift size {size}: MuseScore 4.6 imports 8 and 15 only"),
+                    )
+                )
+    return out
+
+
 VERIFIERS = (
     duplicate_ties,
     redundant_time_signatures,
@@ -649,6 +683,7 @@ VERIFIERS = (
     tuplet_structure,
     direction_conflicts,
     tempo_words_as_text,
+    unsupported_octave_shifts,
 )
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI

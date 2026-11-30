@@ -10,18 +10,23 @@ from xml.etree import ElementTree
 from ..core.document import Document
 
 # MusicXML 4.0 spec (and MuseScore 4): octave-shift type indicates how written pitches are
-# shifted from sounding pitch -- 8va/15ma/22ma shift notated pitches down ("down"), 8vb/15mb/22mb
-# shift up ("up").  The size is the interval in the octave-shift's ``size`` attribute; MuseScore
-# maps 8/15/22 onto its Ottava 8va..22mb types.
+# shifted from sounding pitch -- 8va/15ma shift notated pitches down ("down"), 8vb/15mb shift
+# up ("up").  The size is the interval in the octave-shift's ``size`` attribute; MuseScore maps
+# 8/15 onto its Ottava 8va..15mb types.  22ma/22mb (size 22) are deliberately absent: MuseScore
+# 4.6 logs "unknown octave-shift size" and drops the whole spanner on import (measured on 4.6.5;
+# 4.7 adds it), so a delivered score would print the notes two octaves off with no bracket.
 OTTAAVA_SUBTYPES = {
     "8va": "down",
     "8vb": "up",
     "15ma": "down",
     "15mb": "up",
-    "22ma": "down",
-    "22mb": "up",
 }
-OTTAVA_SIZES = {"8va": 8, "8vb": 8, "15ma": 15, "15mb": 15, "22ma": 22, "22mb": 22}
+OTTAVA_SIZES = {"8va": 8, "8vb": 8, "15ma": 15, "15mb": 15}
+#: Subtypes that exist in MusicXML but not in this pipeline, with the reason.
+UNSUPPORTED_OTTAVA_SUBTYPES = {
+    "22ma": "MuseScore 4.6 drops octave-shift size 22 on import; leave it unresolved or notate it as 8va",
+    "22mb": "MuseScore 4.6 drops octave-shift size 22 on import; leave it unresolved or notate it as 8vb",
+}
 CLEF_SIGNS = {"G", "F", "C"}
 WEDGE_SUBTYPES = ("crescendo", "diminuendo")
 REPEAT_DIRECTIONS = ("forward", "backward")

@@ -38,7 +38,9 @@ MAX_GAP = 6.0
 #: Anchors whose right edges are within this distance form one column.
 COLUMN_TOLERANCE = 6.0
 
-#: SMuFL ottava numerals (U+E510..U+E517): 8va and 8vb both print as "8", 15ma/15mb as "15".
+#: Ottava numerals as MuseScore 4 prints them (measured on 4.6.5): 8va and 8vb both print "8"
+#: (U+E510), 15ma and 15mb both "15" (U+E514), 22ma and 22mb both "22" (U+E517).  U+E511..E513
+#: and U+E516 are the SMuFL alternates and are accepted too, in case another engraver uses them.
 OTTAVA_NUMERALS = {
     "\ue510": "8", "\ue511": "8", "\ue512": "8", "\ue513": "8",
     "\ue514": "15", "\ue515": "15", "\ue516": "22", "\ue517": "22",

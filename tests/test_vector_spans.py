@@ -46,6 +46,12 @@ class ParseAnchorsTest(unittest.TestCase):
         anchor = parse_anchors(_bbox_xml((63.0, 410.0, "\ue514")))[0]
         self.assertEqual(anchor.codepoint, "U+E514")
 
+    def test_musescore_4_prints_22ma_as_u_e517(self):
+        # Measured on 4.6.5: 8 -> E510, 15 -> E514, 22 -> E517 (va/vb do not change the glyph).
+        labels = {a.codepoint: a.label for a in parse_anchors(
+            _bbox_xml((10.0, 10.0, "\ue510"), (20.0, 10.0, "\ue514"), (30.0, 10.0, "\ue517")))}
+        self.assertEqual(labels, {"U+E510": "8", "U+E514": "15", "U+E517": "22"})
+
 
 class ParseDashedLinesTest(unittest.TestCase):
     def test_only_dashed_horizontal_strokes_become_lines_in_page_points(self):

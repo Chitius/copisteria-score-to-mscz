@@ -94,7 +94,7 @@
             "op": {"const": "ottava"},
             "part": {"type": "string", "minLength": 1},
             "mode": {"enum": ["add", "replace", "remove"]},
-            "subtype": {"enum": ["8va", "8vb", "15ma", "15mb", "22ma", "22mb"]},
+            "subtype": {"enum": ["8va", "8vb", "15ma", "15mb"]},
             "staff": {"type": "integer", "minimum": 1},
             "start": {"$ref": "#/$defs/anchor"},
             "end": {"$ref": "#/$defs/anchor"}

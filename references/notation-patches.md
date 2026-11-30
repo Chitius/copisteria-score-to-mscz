@@ -7,7 +7,7 @@ The agent proposes an operation at musical anchors; the compiler writes standard
 MuseScore builds the real object. The agent never writes mscx ids or location fractions. The JSON
 shape is in `schemas/notation-patches.schema.json`.
 
-## Ottava (`8va` / `8vb` / `15ma` / `15mb` / `22ma` / `22mb`)
+## Ottava (`8va` / `8vb` / `15ma` / `15mb`)
 
 `subtype` is compiled to MusicXML `<octave-shift>` directions; MuseScore turns them into an
 Ottava spanner of the matching type.
@@ -38,11 +38,16 @@ MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches s
 sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated
 pitches shifted up so they sound an octave lower, `placement="below"`). Verified against MuseScore
 4.6 round-trip export/import: `type="down"` imports as `.mscx` `<subtype>8va</subtype>`, and
-`type="up"` imports as `<subtype>8vb</subtype>`. The double- and triple-octave spellings follow the
-same rule with `size="15"` / `size="22"`: `15ma`/`22ma` are `type="down"` above the staff,
-`15mb`/`22mb` are `type="up"` below it. Verified on MuseScore 4.6: `size="15"` imports as
-`<subtype>15ma</subtype>` and renders as a "15" bracket; 22 follows the same rule but has not been
-rendered yet, so review the first score that uses one.
+`type="up"` imports as `<subtype>8vb</subtype>`. The double-octave spellings follow the same rule
+with `size="15"`: `15ma` is `type="down"` above the staff, `15mb` is `type="up"` below it.
+Verified on MuseScore 4.6: `size="15"` imports as `<subtype>15ma</subtype>` and renders as a "15"
+bracket.
+
+`22ma` / `22mb` are **refused** with a reason: MuseScore 4.6 logs "unknown octave-shift size" and
+drops the whole spanner on import (4.7 adds size 22), so the delivered score would print the notes
+two octaves off with no bracket. Leave such a bracket unresolved, or notate it as `8va`/`8vb`. A
+size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) is
+reported by the verifier as `octave-shift-size-unsupported`.
 
 ## Modes
 

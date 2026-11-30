@@ -1,11 +1,11 @@
-"""Ottava (8va/8vb/15ma/15mb/22ma/22mb) notation patch validation, application, and verification."""
+"""Ottava (8va/8vb/15ma/15mb) notation patch validation, application, and verification."""
 
 from __future__ import annotations
 
 from xml.etree import ElementTree
 
 from ..core.document import Document
-from .common import OTTAAVA_SUBTYPES, OTTAVA_SIZES, _resolve_patch_part
+from .common import OTTAAVA_SUBTYPES, OTTAVA_SIZES, UNSUPPORTED_OTTAVA_SUBTYPES, _resolve_patch_part
 
 
 def _validate_ottava(
@@ -22,7 +22,11 @@ def _validate_ottava(
     if patch.get("mode") not in (None, "add", "replace", "remove"):
         problems.append(f"{prefix}: mode must be add/replace/remove")
     if patch.get("subtype") not in OTTAAVA_SUBTYPES:
-        problems.append(f"{prefix}: subtype must be one of {sorted(OTTAAVA_SUBTYPES)}")
+        reason = UNSUPPORTED_OTTAVA_SUBTYPES.get(patch.get("subtype"))
+        if reason:
+            problems.append(f"{prefix}: subtype {patch.get('subtype')!r} is not supported: {reason}")
+        else:
+            problems.append(f"{prefix}: subtype must be one of {sorted(OTTAAVA_SUBTYPES)}")
     if not isinstance(patch.get("staff"), int) or patch["staff"] < 1:
         problems.append(f"{prefix}: staff must be a positive integer")
     start = patch.get("start") or {}
