@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 from ..core.document import Document
 from .common import (
     WEDGE_SUBTYPES,
+    _chord_run_end,
     _direction_insertion_index,
     _next_direction_number,
     _positive_integer,
@@ -98,9 +99,10 @@ def _apply_wedge(
         start_measure, start_beat, staff, doc.effective_divisions(start_measure, part)
     )
     if start["measure"] == end["measure"] and abs(end_beat - start_beat) <= 1e-6:
-        # Insert stop first at start_index + 1 (if a chord/note exists at start_index), or after start
-        end_index = min(len(start_measure), start_index + 1)
-        start_measure.insert(end_index, stop_el)
+        # A same-beat hairpin brackets one sonority: the stop belongs *after* the whole chord run,
+        # never between the base note and its <chord/> members (that orphans every member).
+        stop_index = _chord_run_end(start_measure, start_index)
+        start_measure.insert(stop_index, stop_el)
         start_measure.insert(start_index, start_el)
     else:
         start_measure.insert(start_index, start_el)

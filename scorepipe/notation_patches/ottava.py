@@ -5,7 +5,17 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document
-from .common import OTTAAVA_SUBTYPES, OTTAVA_SIZES, UNSUPPORTED_OTTAVA_SUBTYPES, _resolve_patch_part
+from .common import (
+    OTTAAVA_SUBTYPES,
+    OTTAVA_SIZES,
+    UNSUPPORTED_OTTAVA_SUBTYPES,
+    _anchor_point,
+    _chord_run_end,
+    _direction_insertion_index,
+    _measure_slots,
+    _overlaps_range,
+    _resolve_patch_part,
+)
 
 
 def _validate_ottava(
@@ -59,6 +69,7 @@ def _apply_ottava(
     part: ElementTree.Element,
     patch: dict,
     next_number: int,
+    trace: list | None = None,
 ) -> tuple[int, int]:
     measures = doc.part_measures(part)
     start = patch["start"]
@@ -68,7 +79,9 @@ def _apply_ottava(
     mode = patch.get("mode") or "add"
     changed = 0
     if mode in ("replace", "remove"):
-        changed += remove_octave_shifts(doc, staff, part_id=part_id)
+        changed += remove_octave_shifts(
+            doc, staff, part_id=part_id, start=start, end=end, trace=trace
+        )
     if mode == "remove":
         return changed, next_number
     number = str(patch.get("number") or next_number)
@@ -81,8 +94,8 @@ def _apply_ottava(
     size = OTTAVA_SIZES[subtype]
     if start["measure"] == end["measure"] and abs(end_beat - start_beat) <= 1e-6:
         divisions = doc.effective_divisions(start_measure, part)
-        start_index = _insertion_index(start_measure, start_beat, staff, divisions)
-        stop_index = _chord_end_index(start_measure, start_index, staff)
+        start_index = _direction_insertion_index(start_measure, start_beat, staff, divisions)
+        stop_index = _chord_run_end(start_measure, start_index)
         start_measure.insert(stop_index, _octave_direction(staff, "stop", way, number, size))
         start_measure.insert(start_index, _octave_direction(staff, "start", way, number, size))
         return changed + 2, next_number
@@ -113,14 +126,26 @@ def _verify_ottava(doc: Document, patch: dict, prefix: str) -> list[str]:
     part_id, part, part_problems = _resolve_patch_part(patch, doc, prefix)
     if part_problems or part is None:
         return part_problems
-    if patch.get("mode") == "remove":
-        return []
-    shifts = list_octave_shifts(doc, part_id=part_id)
     staff = str(patch.get("staff"))
-    expected_type = OTTAAVA_SUBTYPES.get(patch.get("subtype"))
-    expected_size = str(OTTAVA_SIZES.get(patch.get("subtype")))
     start_measure = (patch.get("start") or {}).get("measure")
     end_measure = (patch.get("end") or {}).get("measure")
+    if patch.get("mode") == "remove":
+        spans = _octave_shift_spans(doc, part_id=part_id, staff=staff)
+        bounds = _patch_bounds(patch)
+        remaining = [
+            span
+            for span in spans
+            if bounds is None
+            or _overlaps_range(span["start"], span["end"], bounds[0], bounds[1])
+        ]
+        return (
+            [f"{prefix}: octave shift still present in m{start_measure}..m{end_measure}"]
+            if remaining
+            else []
+        )
+    shifts = list_octave_shifts(doc, part_id=part_id)
+    expected_type = OTTAAVA_SUBTYPES.get(patch.get("subtype"))
+    expected_size = str(OTTAVA_SIZES.get(patch.get("subtype")))
     starts = [
         (index, shift)
         for index, shift in enumerate(shifts)
@@ -146,16 +171,136 @@ def _verify_ottava(doc: Document, patch: dict, prefix: str) -> list[str]:
     return []
 
 
-def remove_octave_shifts(doc: Document, staff: str, part_id: str | None = None) -> int:
-    """Remove all octave-shift directions on one staff; returns directions removed."""
+def _octave_shift_spans(
+    doc: Document, part_id: str | None = None, staff: str | None = None
+) -> list[dict]:
+    """Pair start/stop octave-shift directions into spanners with honest bounds.
+
+    ``start``/``end`` are ``{"measure": n, "beat": b}`` points; ``end`` stays ``None`` for a start
+    that was never stopped (the spanner then extends to the end of the part).  The private keys
+    keep the element and its measure so the caller can retract exactly these directions.
+    """
+    spans: list[dict] = []
+    open_spans: dict[str, dict] = {}
+    active_part = None
+    for current_part, part, number, measure in doc.iter_part_measures():
+        if part_id is not None and current_part != part_id:
+            continue
+        if active_part is not None and current_part != active_part:
+            # Spanner numbers are per part; never pair a start with another part's stop.
+            spans.extend(open_spans.values())
+            open_spans.clear()
+        active_part = current_part
+        divisions = doc.effective_divisions(measure, part)
+        slots = _measure_slots(measure)
+        children = list(measure)
+        for index, child in enumerate(children):
+            if child.tag != "direction":
+                continue
+            shift = child.find("direction-type/octave-shift")
+            if shift is None:
+                continue
+            note_staff = child.findtext("staff") or "1"
+            if staff is not None and note_staff != staff:
+                continue
+            key = shift.get("number") or "1"
+            point = {"measure": number, "beat": round(slots[index][1] / divisions, 4)}
+            if shift.get("type") == "stop":
+                span = open_spans.pop(key, None)
+                if span is None:
+                    # A stop with no start: keep it removable, as a zero-length span at its point.
+                    spans.append(
+                        {
+                            "part": current_part,
+                            "staff": note_staff,
+                            "number": key,
+                            "start": point,
+                            "end": point,
+                            "_start_measure": None,
+                            "_start_element": None,
+                            "_stop_measure": measure,
+                            "_stop_element": child,
+                        }
+                    )
+                    continue
+                span["end"] = point
+                span["_stop_measure"] = measure
+                span["_stop_element"] = child
+                spans.append(span)
+            else:
+                open_spans[key] = {
+                    "part": current_part,
+                    "staff": note_staff,
+                    "number": key,
+                    "start": point,
+                    "end": None,
+                    "_start_measure": measure,
+                    "_start_element": child,
+                    "_stop_measure": None,
+                    "_stop_element": None,
+                }
+    spans.extend(open_spans.values())
+    return spans
+
+
+def _patch_bounds(patch: dict) -> tuple[tuple[int, float], tuple[int, float]] | None:
+    start = patch.get("start")
+    end = patch.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    if not isinstance(start.get("measure"), int) or not isinstance(end.get("measure"), int):
+        return None
+    return _anchor_point(start), _anchor_point(end)
+
+
+def remove_octave_shifts(
+    doc: Document,
+    staff: str,
+    part_id: str | None = None,
+    *,
+    start: dict | None = None,
+    end: dict | None = None,
+    trace: list | None = None,
+) -> int:
+    """Remove octave-shift directions on one staff; returns directions removed.
+
+    With ``start``/``end`` anchors only the spanners that overlap that range go away, so two
+    non-overlapping ``replace`` patches on the same staff no longer overwrite each other.  Every
+    removed spanner is written to ``trace`` (range included) before it is dropped.
+    """
+    spans = _octave_shift_spans(doc, part_id=part_id, staff=staff)
+    bounds = None
+    if isinstance(start, dict) and isinstance(end, dict):
+        bounds = (_anchor_point(start), _anchor_point(end))
     removed = 0
-    for measure in doc.measures(part_id):
-        for direction in list(measure.findall("direction")):
-            if direction.find("direction-type/octave-shift") is None:
-                continue
-            if (direction.findtext("staff") or "1") != staff:
-                continue
-            measure.remove(direction)
+    for span in spans:
+        if bounds is not None and not _overlaps_range(span["start"], span["end"], *bounds):
+            continue
+        if trace is not None:
+            trace.append(
+                {
+                    "op": "ottava",
+                    "action": "remove-span",
+                    "staff": span["staff"],
+                    "number": span["number"],
+                    "start": dict(span["start"]),
+                    "end": dict(span["end"]) if span["end"] else None,
+                }
+            )
+        removed += _drop_span(span)
+    return removed
+
+
+def _drop_span(span: dict) -> int:
+    removed = 0
+    for measure_key, element_key in (
+        ("_start_measure", "_start_element"),
+        ("_stop_measure", "_stop_element"),
+    ):
+        measure = span.get(measure_key)
+        element = span.get(element_key)
+        if measure is not None and element is not None:
+            measure.remove(element)
             removed += 1
     return removed
 
@@ -211,52 +356,8 @@ def _insert_octave(
     size: int = 8,
 ) -> None:
     direction_element = _octave_direction(staff, kind, direction, number, size)
-    index = _insertion_index(measure, beat, staff, divisions)
+    index = _direction_insertion_index(measure, beat, staff, divisions)
     measure.insert(index, direction_element)
-
-
-def _chord_end_index(measure, start_index: int, staff: str) -> int:
-    """Return the index immediately after the note/chord starting at ``start_index``."""
-    children = list(measure)
-    if start_index >= len(children):
-        return len(children)
-    index = start_index + 1
-    while index < len(children):
-        child = children[index]
-        if child.tag != "note" or child.find("chord") is None:
-            break
-        if (child.findtext("staff") or "1") != staff:
-            break
-        index += 1
-    return index
-
-
-def _insertion_index(measure, beat: float, staff: str, divisions: float) -> int:
-    target = beat * divisions
-    cursor = 0.0
-    previous = None
-    children = list(measure)
-    for index, child in enumerate(children):
-        if child.tag in ("backup", "forward"):
-            value = int(child.findtext("duration") or 0)
-            cursor += -value if child.tag == "backup" else value
-            previous = None
-            continue
-        if child.tag != "note":
-            continue
-        text = child.findtext("duration")
-        if text is None:
-            continue
-        duration = int(text)
-        chord = child.find("chord") is not None
-        onset = previous if chord and previous is not None else cursor
-        if not chord:
-            cursor += duration
-        previous = onset
-        note_staff = child.findtext("staff") or "1"
-        if note_staff == staff and onset >= target - 1e-6:
-            return index
-    return len(children)
 
 
 def _next_octave_number(doc: Document, part_id: str | None = None) -> int:

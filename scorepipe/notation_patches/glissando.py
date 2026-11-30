@@ -7,9 +7,11 @@ from xml.etree import ElementTree
 from ..core.document import Document
 from .common import (
     GLISSANDO_LINE_TYPES,
+    _anchor_point,
     _find_base_events_at,
     _insert_notation_child,
     _next_direction_number,
+    _overlaps_range,
     _positive_integer,
     _resolve_patch_part,
     _validate_anchor,
@@ -98,6 +100,7 @@ def _apply_glissando(
     part: ElementTree.Element,
     patch: dict,
     next_number: int,
+    trace: list | None = None,
 ) -> tuple[int, int]:
     measures = doc.part_measures(part)
     start = patch["start"]
@@ -110,7 +113,9 @@ def _apply_glissando(
     changed = 0
 
     if mode in ("replace", "remove"):
-        changed += remove_glissandos(doc, staff, part_id=part_id)
+        changed += remove_glissandos(
+            doc, staff, part_id=part_id, start=start, end=end, trace=trace
+        )
     if mode == "remove":
         return changed, next_number
 
@@ -148,20 +153,133 @@ def _apply_glissando(
     return changed + 2, next_number + 1
 
 
-def remove_glissandos(doc: Document, staff: str, *, part_id: str | None = None) -> int:
-    removed = 0
-    for current_part, _part, _number, measure in doc.iter_part_measures():
+def _glissando_spans(
+    doc: Document, part_id: str | None = None, staff: str | None = None
+) -> list[dict]:
+    """Pair start/stop glissando notations into spanners with honest ``(measure, beat)`` bounds.
+
+    ``end`` stays ``None`` for a start that was never stopped (the line then extends to the end of
+    the part).  The private keys keep the note and the ``<glissando>`` element so the caller can
+    retract exactly these lines.
+    """
+    spans: list[dict] = []
+    open_spans: dict[str, dict] = {}
+    active_part = None
+    for current_part, part, number, measure in doc.iter_part_measures():
         if part_id is not None and current_part != part_id:
             continue
-        for note in measure.iter("note"):
-            if (note.findtext("staff") or "1") != staff:
+        if active_part is not None and current_part != active_part:
+            # Spanner numbers are per part; never pair a start with another part's stop.
+            spans.extend(open_spans.values())
+            open_spans.clear()
+        active_part = current_part
+        divisions = doc.effective_divisions(measure, part)
+        for event in doc.events(measure, divisions):
+            if staff is not None and event.staff != staff:
                 continue
-            notations = note.find("notations")
-            if notations is None:
-                continue
-            for child in list(notations.findall("glissando")):
-                notations.remove(child)
-                removed += 1
+            for gliss in event.element.findall("notations/glissando"):
+                key = gliss.get("number") or "1"
+                point = {"measure": number, "beat": round(event.onset, 4)}
+                if gliss.get("type") == "stop":
+                    span = open_spans.pop(key, None)
+                    if span is None:
+                        # A stop with no start: keep it removable, as a zero-length span.
+                        spans.append(
+                            {
+                                "part": current_part,
+                                "staff": event.staff,
+                                "number": key,
+                                "start": point,
+                                "end": point,
+                                "_start_note": None,
+                                "_start_element": None,
+                                "_stop_note": event.element,
+                                "_stop_element": gliss,
+                            }
+                        )
+                        continue
+                    span["end"] = point
+                    span["_stop_note"] = event.element
+                    span["_stop_element"] = gliss
+                    spans.append(span)
+                else:
+                    open_spans[key] = {
+                        "part": current_part,
+                        "staff": event.staff,
+                        "number": key,
+                        "start": point,
+                        "end": None,
+                        "_start_note": event.element,
+                        "_start_element": gliss,
+                        "_stop_note": None,
+                        "_stop_element": None,
+                    }
+    spans.extend(open_spans.values())
+    return spans
+
+
+def _patch_bounds(patch: dict) -> tuple[tuple[int, float], tuple[int, float]] | None:
+    start = patch.get("start")
+    end = patch.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    if not isinstance(start.get("measure"), int) or not isinstance(end.get("measure"), int):
+        return None
+    return _anchor_point(start), _anchor_point(end)
+
+
+def remove_glissandos(
+    doc: Document,
+    staff: str,
+    *,
+    part_id: str | None = None,
+    start: dict | None = None,
+    end: dict | None = None,
+    trace: list | None = None,
+) -> int:
+    """Remove glissando notations on one staff; returns notations removed.
+
+    With ``start``/``end`` anchors only the lines that overlap that range are retracted, so a
+    ``remove`` for one passage leaves the other glissandi of the same staff alone.  Every removed
+    span is written to ``trace`` before it is dropped.
+    """
+    spans = _glissando_spans(doc, part_id=part_id, staff=staff)
+    bounds = None
+    if isinstance(start, dict) and isinstance(end, dict):
+        bounds = (_anchor_point(start), _anchor_point(end))
+    removed = 0
+    for span in spans:
+        if bounds is not None and not _overlaps_range(span["start"], span["end"], *bounds):
+            continue
+        if trace is not None:
+            trace.append(
+                {
+                    "op": "glissando",
+                    "action": "remove-span",
+                    "staff": span["staff"],
+                    "number": span["number"],
+                    "start": dict(span["start"]),
+                    "end": dict(span["end"]) if span["end"] else None,
+                }
+            )
+        removed += _drop_span(span)
+    return removed
+
+
+def _drop_span(span: dict) -> int:
+    removed = 0
+    for note_key, element_key in (
+        ("_start_note", "_start_element"),
+        ("_stop_note", "_stop_element"),
+    ):
+        note = span.get(note_key)
+        element = span.get(element_key)
+        if note is None or element is None:
+            continue
+        notations = note.find("notations")
+        if notations is not None and element in list(notations):
+            notations.remove(element)
+            removed += 1
             if len(notations) == 0:
                 note.remove(notations)
     return removed
@@ -176,8 +294,18 @@ def _verify_glissando(doc: Document, patch: dict, prefix: str) -> list[str]:
     end = patch["end"]
     items = [item for item in list_glissandos(doc, part_id=part_id) if item["staff"] == staff]
     if patch.get("mode") == "remove":
-        if items:
-            return [f"{prefix}: glissando remains on staff {staff}"]
+        bounds = _patch_bounds(patch)
+        remaining = [
+            span
+            for span in _glissando_spans(doc, part_id=part_id, staff=staff)
+            if bounds is None
+            or _overlaps_range(span["start"], span["end"], bounds[0], bounds[1])
+        ]
+        if remaining:
+            return [
+                f"{prefix}: glissando still present in m{start['measure']}..m{end['measure']} "
+                f"staff {staff}"
+            ]
         return []
     starts = {
         item["number"]: item

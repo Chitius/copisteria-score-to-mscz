@@ -208,32 +208,167 @@ def _integer_text(element, path: str) -> int | None:
         return None
 
 
-def _direction_insertion_index(measure, beat: float, staff: str, divisions: float) -> int:
-    target = beat * divisions
+def _duration_ticks(element) -> int:
+    text = element.findtext("duration")
+    try:
+        return int(text) if text is not None else 0
+    except ValueError:
+        return 0
+
+
+def _measure_slots(measure) -> list[tuple[int, float, str, str, bool]]:
+    """``(index, onset in ticks, tag, staff, is-chord)`` for every child of one measure.
+
+    The cursor walk is the same one :meth:`scorepipe.core.document.Document.events` performs, so
+    an element's onset here is exactly the onset a MusicXML reader assigns to it: ``backup`` and
+    ``forward`` move the cursor, ``<chord/>`` members keep the onset of the note they belong to.
+    """
+    slots: list[tuple[int, float, str, str, bool]] = []
     cursor = 0.0
     previous = None
-    children = list(measure)
-    for index, child in enumerate(children):
+    for index, child in enumerate(measure):
         if child.tag in ("backup", "forward"):
-            value = int(child.findtext("duration") or 0)
+            slots.append((index, float(cursor), child.tag, "", False))
+            value = _duration_ticks(child)
             cursor += -value if child.tag == "backup" else value
             previous = None
             continue
         if child.tag != "note":
+            slots.append((index, float(cursor), child.tag, "", False))
+            previous = None
             continue
         text = child.findtext("duration")
         if text is None:
+            slots.append((index, float(cursor), child.tag, child.findtext("staff") or "1", False))
+            previous = None
             continue
-        duration = int(text)
         chord = child.find("chord") is not None
         onset = previous if chord and previous is not None else cursor
+        slots.append((index, float(onset), "note", child.findtext("staff") or "1", chord))
         if not chord:
-            cursor += duration
+            cursor += _duration_ticks(child)
         previous = onset
-        note_staff = child.findtext("staff") or "1"
-        if note_staff == staff and onset >= target - 1e-6:
+    return slots
+
+
+def _right_barline_index(children) -> int:
+    """Index of the measure's final ``<barline location="right">`` (``len`` when absent)."""
+    for index, child in enumerate(children):
+        if child.tag == "barline" and (child.get("location") or "right") == "right":
             return index
     return len(children)
+
+
+def _header_end_index(children) -> int:
+    """Index right after the measure's leading ``<attributes>``/``<print>`` block."""
+    end = 0
+    for index, child in enumerate(children):
+        if child.tag in ("attributes", "print", "bookmark", "link"):
+            end = index + 1
+        else:
+            break
+    return end
+
+
+def _chord_base_index(children, index: int) -> int:
+    """Walk back from a ``<chord/>`` member to the note the chord hangs off."""
+    while index > 0:
+        child = children[index]
+        if child.tag != "note" or child.find("chord") is None:
+            break
+        index -= 1
+    return index
+
+
+def _chord_run_end(measure, index: int) -> int:
+    """Index right after the chord run that starts at ``index`` (``<chord/>`` stays contiguous)."""
+    children = list(measure)
+    end = index + 1
+    while end < len(children):
+        child = children[end]
+        if child.tag != "note" or child.find("chord") is None:
+            break
+        end += 1
+    return min(end, _right_barline_index(children))
+
+
+def _vertical_group_head(children, slots, index: int, onset: float, staff: str) -> int:
+    """Move an anchor in front of a vertical sonority that the target staff also plays in.
+
+    A ``<direction>`` may sit between two notes, but it must not land inside one sonority: when
+    another staff's notes at the same onset are separated from ours only by ``backup``/``forward``
+    (the cross-staff chord a piano is written with), the anchor moves in front of that whole
+    group.  Every candidate has the same onset, so the direction keeps the requested tick; placing
+    it *after* the group is not equivalent -- a note advances the cursor, so the direction would
+    end up one duration late.
+    """
+    while index > 0:
+        if children[index - 1].tag not in ("backup", "forward"):
+            break
+        before = index - 2
+        if before < 0 or slots[before][2] != "note":
+            break
+        if abs(slots[before][1] - onset) > 1e-6 or slots[before][3] == staff:
+            break
+        index = _chord_base_index(children, before)
+    return index
+
+
+def _direction_insertion_index(measure, beat: float, staff: str, divisions: float) -> int:
+    """Index at which a ``<direction>`` for ``staff`` at ``beat`` can be inserted.
+
+    Rules (each one was an audible defect before):
+    * the anchor is a real cursor position, so the direction gets the requested onsets exactly;
+    * it never sits inside a ``<chord/>`` run -- a direction between a chord member and its base
+      note orphans the member (``orphan-chord``);
+    * it never lands after the measure's final right ``<barline>`` (illegal in MusicXML);
+    * when the requested staff has nothing left to reach the beat, the nearest onset of *any*
+      staff is used instead of falling off the end of the measure.
+    """
+    target = beat * divisions
+    children = list(measure)
+    slots = _measure_slots(measure)
+    limit = _right_barline_index(children)
+    notes = [slot for slot in slots if slot[2] == "note"]
+    reachable = [slot for slot in notes if slot[1] >= target - 1e-6]
+    if not reachable:
+        # Nothing at or after the beat: keep the direction inside the measure.  A zero-beat
+        # direction may not precede <attributes>/<print>, everything else goes before the barline.
+        return min(limit, _header_end_index(children)) if target <= 1e-6 else limit
+    onset = min(slot[1] for slot in reachable)
+    at_onset = [slot for slot in reachable if abs(slot[1] - onset) <= 1e-6]
+    on_staff = [slot for slot in at_onset if slot[3] == staff]
+    index = (on_staff or at_onset)[0][0]
+    index = _chord_base_index(children, index)
+    index = _vertical_group_head(children, slots, index, onset, staff)
+    return min(index, limit)
+
+
+def _anchor_point(anchor: dict) -> tuple[int, float]:
+    return (int(anchor.get("measure") or 0), float(anchor.get("beat") or 0))
+
+
+def _point(value) -> tuple[int, float]:
+    """Accept either a ``{"measure", "beat"}`` anchor or an already built ``(measure, beat)``."""
+    return _anchor_point(value) if isinstance(value, dict) else (int(value[0]), float(value[1]))
+
+
+def _overlaps_range(span_start, span_end, start, end) -> bool:
+    """True when a spanner ``[span_start, span_end]`` overlaps the requested ``[start, end]``.
+
+    Two spanners that merely touch at one point are *not* treated as overlapping: a ``replace``
+    that starts where the previous hairpin/ottava ends must not retract it.  A zero-length range
+    (a same-beat spanner or a same-beat patch) still matches by point containment.  ``None`` as
+    ``span_end`` means the spanner was never stopped and therefore runs to the end of the part.
+    """
+    first = _point(span_start)
+    last = None if span_end is None else _point(span_end)
+    patch_start, patch_end = _point(start), _point(end)
+    if last is None:
+        return first <= patch_end
+    if first == last or patch_start == patch_end:
+        return patch_start <= first <= patch_end or patch_start <= last <= patch_end
+    return first < patch_end and patch_start < last
 
 
 def _next_direction_number(doc: Document, tag: str, part_id: str | None = None) -> int:

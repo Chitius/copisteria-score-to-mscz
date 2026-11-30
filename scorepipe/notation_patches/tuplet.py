@@ -7,7 +7,13 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.document import Document
-from .common import NOTE_TYPE_BEATS, _pitch_name, _positive_integer, _resolve_patch_part
+from .common import (
+    NOTE_TYPE_BEATS,
+    _duration_ticks,
+    _pitch_name,
+    _positive_integer,
+    _resolve_patch_part,
+)
 
 
 def _validate_tuplet(
@@ -227,6 +233,10 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
             total += group_durations[0] / divisions
     if total != Fraction(str(patch["span_beats"])):
         problems.append(f"{prefix}: recomputed duration does not equal span_beats")
+    cursor_fix, fix_problems = _cursor_compensation(segment, children, end_index, specs, prefix)
+    problems.extend(fix_problems)
+    if cursor_fix is False:
+        return None, problems
     plan = {
         "measure": measure,
         "groups": [[event.element for event in group] for group in selected_groups],
@@ -236,8 +246,45 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
         "normal": normal,
         "start_index": start_index,
         "end_index": end_index,
+        "cursor_fix": cursor_fix,
     }
     return plan, problems
+
+
+def _cursor_compensation(segment, children, end_index: int, specs, prefix: str):
+    """How the first ``<backup>``/``<forward>`` after the span must change, or ``False``.
+
+    Rewriting ``<duration>`` and dropping the ``<forward>``s inside the span changes how many
+    ticks the voice advances by.  The next ``<backup>``/``<forward>`` is what puts the following
+    voice back on its grid, so it has to absorb exactly that difference; otherwise voice 2's
+    shorter tuplet would drag voice 3 back (a negative cursor).
+    """
+    old_advance = 0
+    for child in segment:
+        if child.tag == "forward":
+            old_advance += _duration_ticks(child)
+        elif child.tag == "note" and child.find("chord") is None:
+            old_advance += _duration_ticks(child)
+    delta = sum(spec["tick"] for spec in specs) - old_advance
+    if not delta:
+        return None, []
+    anchor = next(
+        (child for child in children[end_index + 1 :] if child.tag in ("backup", "forward")),
+        None,
+    )
+    if anchor is None:
+        return None, []
+    current = _duration_ticks(anchor)
+    adjusted = current + delta if anchor.tag == "backup" else current - delta
+    if adjusted < 0:
+        return (
+            False,
+            [
+                f"{prefix}: cannot keep the voice after the tuplet in place: the following "
+                f"<{anchor.tag}> would need {adjusted} ticks (it has {current})"
+            ],
+        )
+    return (anchor, adjusted), []
 
 
 def _check_existing_tuplets(voice_events, selected_groups, prefix: str, problems: list[str]) -> None:
@@ -289,6 +336,9 @@ def _apply_tuplet(plan: dict) -> None:
             if spec["rewrite_type"]:
                 _set_type_and_dots(note, spec["note_type"], spec["dots"])
             _set_time_modification(note, plan["actual"], plan["normal"])
+    anchor, value = plan.get("cursor_fix") or (None, None)
+    if anchor is not None:
+        anchor.find("duration").text = str(value)
     _append_tuplet(plan["groups"][0][0], "start")
     _append_tuplet(plan["groups"][-1][0], "stop")
 

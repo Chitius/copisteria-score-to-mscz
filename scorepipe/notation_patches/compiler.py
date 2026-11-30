@@ -92,8 +92,12 @@ def validate_patches(
     return problems
 
 
-def apply_patches(doc: Document, payload: dict) -> int:
-    """Apply validated patches; return directions written plus tuplet spans rewritten."""
+def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) -> int:
+    """Apply validated patches; return directions written plus tuplet spans rewritten.
+
+    ``trace`` (optional) receives one entry per spanner that a ``replace``/``remove`` patch
+    retracts, so a delivery can state exactly which existing marks it deleted.
+    """
     next_number_by_part: dict[str, dict[str, int]] = {}
     patches = payload.get("patches") or []
     # Select every range before deleting forwards or changing durations shifts later onsets.
@@ -106,7 +110,12 @@ def apply_patches(doc: Document, payload: dict) -> int:
     for index, patch in enumerate(patches):
         op = patch.get("op")
         if op == "tuplet":
-            _apply_tuplet(tuplet_plans[index])
+            plan = tuplet_plans.get(index)
+            if plan is None:
+                # The tuplet check refused this span (e.g. the following <backup> cannot absorb
+                # the new duration); applying it would move the next voice, so nothing is written.
+                continue
+            _apply_tuplet(plan)
             changed += 1
         elif op == "clef":
             changed += _apply_clef(doc, patch)
@@ -133,7 +142,7 @@ def apply_patches(doc: Document, payload: dict) -> int:
             part_counters = next_number_by_part.setdefault(part_id, {})
             if op == "ottava":
                 next_number = part_counters.get("ottava") or _next_octave_number(doc, part_id)
-                delta, next_number = _apply_ottava(doc, part_id, part, patch, next_number)
+                delta, next_number = _apply_ottava(doc, part_id, part, patch, next_number, trace)
                 part_counters["ottava"] = next_number
             elif op == "pedal":
                 next_number = part_counters.get("pedal") or _next_pedal_number(doc, part_id)
@@ -145,7 +154,7 @@ def apply_patches(doc: Document, payload: dict) -> int:
                 part_counters["wedge"] = next_number
             elif op == "glissando":
                 next_number = part_counters.get("glissando") or _next_glissando_number(doc, part_id)
-                delta, next_number = _apply_glissando(doc, part_id, part, patch, next_number)
+                delta, next_number = _apply_glissando(doc, part_id, part, patch, next_number, trace)
                 part_counters["glissando"] = next_number
             else:
                 next_number = part_counters.get("arpeggio") or _next_arpeggio_number(doc, part_id)
