@@ -463,10 +463,13 @@ class RunPhaseHashTest(unittest.TestCase):
             run_phase(doc, passes, Context(), Phase.STRUCTURAL, max_rounds=rounds)
         return count
 
-    def test_a_stable_round_serialises_pass_count_plus_one_times(self):
+    def test_a_stable_round_serialises_only_for_the_passes_that_report_changes(self):
         doc = _synthetic_score(2)
         passes = [_CountingPass("one"), _CountingPass("two"), _CountingPass("three")]
-        self.assertEqual(self._hashes(doc, passes), 4, "3 passes + 1 round-start hash")
+        # Batch 5-core: ``run_phase`` trusts a pass that reports ``changed == 0`` (the guard now
+        # lives in ``tests/test_pass_sanity.py``), so a quiet pass costs no serialisation at all:
+        # the round-start hash answers for every one of them.  Was 3 passes + 1 = 4.
+        self.assertEqual(self._hashes(doc, passes), 1, "1 round-start hash + 0 changed passes")
 
     def test_the_hash_is_carried_into_the_next_round(self):
         doc = _synthetic_score(2)
@@ -476,7 +479,9 @@ class RunPhaseHashTest(unittest.TestCase):
             return PassResult(changed=1)
 
         passes = [_CountingPass("change_once", change), _CountingPass("quiet")]
-        self.assertEqual(self._hashes(doc, passes), 5, "round 1: 1+2, round 2: 2 (carried)")
+        # round 1: the round-start hash + one hash for ``change_once`` (1 + 1 = 2); the quiet
+        # pass reuses the carried hash, and round 2 is stable with no serialisation at all.
+        self.assertEqual(self._hashes(doc, passes), 2, "round 1: 1 + 1 changed, round 2: carried")
 
     def test_trace_hashes_still_describe_each_pass(self):
         doc = _synthetic_score(2)

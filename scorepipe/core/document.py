@@ -85,6 +85,25 @@ def _positive_float(text: str | None) -> float | None:
     return value if value > 0 else None
 
 
+def _staff_count(part: ElementTree.Element) -> int:
+    """How many staves one part spans, from ``<attributes><staves>`` and every ``<staff>``.
+
+    One definition for both spellings of the query: :meth:`Document.staff_count` (the per-call
+    form, still used by ``review_excerpt`` and the percussion pass) and the cached value on
+    :class:`_PartTimeline` that :meth:`Document.part_staff_offsets` derives from.
+    """
+    count = 1
+    for attributes in part.iter("attributes"):
+        text = attributes.findtext("staves")
+        if text and text.strip().isdigit():
+            count = max(count, int(text.strip()))
+    for staff in part.iter("staff"):
+        text = (staff.text or "").strip()
+        if text.isdigit():
+            count = max(count, int(text))
+    return count
+
+
 @dataclass(frozen=True)
 class MeasureState:
     """The ``<divisions>`` and meter in force at one measure of one part."""
@@ -98,20 +117,29 @@ class MeasureState:
 
 
 class _PartTimeline:
-    """Divisions and meter at every measure of one part, from a single walk.
+    """Divisions, meter and staff count of one part, from one build per part.
 
     MusicXML only writes ``<attributes><divisions>`` and ``<time>`` where the value *changes*,
     so the value in force at a measure is the last declaration at or before it.  Building the
     whole part once turns "scan from measure 1" (what fifteen passes used to do for every
     measure) into one array lookup.
+
+    ``staff_count`` lives here for the same reason: :meth:`Document.part_staff_offsets` used to
+    re-scan every part of the score on every call, and the per-note global-staff queries
+    (:meth:`Document.global_staff_id`, ``mscz_export``'s tie/fragment extraction) ask for it once
+    per note -- O(notes x parts).  It is computed on first use and cached next to the
+    divisions/meter arrays, because only the callers that ask for global staff ids pay for it;
+    the structural passes never do.
     """
 
-    __slots__ = ("divisions", "meters", "positions")
+    __slots__ = ("divisions", "meters", "positions", "part", "_staff_count")
 
     def __init__(self, document: "Document", part: ElementTree.Element) -> None:
         self.positions: dict[ElementTree.Element, int] = {}
         self.divisions: list[float] = []
         self.meters: list[tuple[float, float]] = []
+        self.part = part
+        self._staff_count: int | None = None
         divisions = document.divisions(part)
         meter = (4.0, 4.0)
         for position, measure in enumerate(part.findall("measure")):
@@ -125,6 +153,14 @@ class _PartTimeline:
             self.meters.append(meter)
             self.positions[measure] = position
 
+    @property
+    def staff_count(self) -> int:
+        """How many staves this part spans; scanned once per part, right here."""
+        count = self._staff_count
+        if count is None:
+            count = self._staff_count = _staff_count(self.part)
+        return count
+
 
 class Document:
     """A parsed score. The root element is the single source of truth."""
@@ -133,6 +169,7 @@ class Document:
         self.root = root
         self._timelines: dict[ElementTree.Element, _PartTimeline] = {}
         self._owners: dict[ElementTree.Element, ElementTree.Element] | None = None
+        self._staff_offsets: dict[str, int] | None = None
 
     # -- loading / saving -------------------------------------------------
     @classmethod
@@ -147,16 +184,19 @@ class Document:
         )
 
     def invalidate(self) -> None:
-        """Drop the cached per-part divisions/meter timelines.
+        """Drop the cached per-part timelines and the staff-offset table derived from them.
 
         The tree is the source of truth and ``ElementTree`` cannot observe an edit, so the
         cache is invalidated explicitly.  :func:`scorepipe.core.pipeline.run_phase` calls
         this after every pass (the only writers in a run); anything else that adds, removes
-        or re-attributes a measure must call it too.  A *new* measure the tables never saw
-        is also self-healing: the lookup rebuilds once before falling back to a full scan.
+        or re-attributes a measure -- or adds a ``<staff>`` (which changes a part's staff
+        count and therefore every later part's offset) -- must call it too.  A *new* measure
+        or a *new* part the tables never saw is also self-healing: the lookup rebuilds once
+        before falling back to a full scan.
         """
         self._timelines = {}
         self._owners = None
+        self._staff_offsets = None
 
     # -- structure --------------------------------------------------------
     def parts(self) -> list[ElementTree.Element]:
@@ -241,29 +281,36 @@ class Document:
         return timeline.divisions[position]
 
     def staff_count(self, part: ElementTree.Element) -> int:
-        count = 1
-        for attributes in part.iter("attributes"):
-            text = attributes.findtext("staves")
-            if text and text.strip().isdigit():
-                count = max(count, int(text.strip()))
-        for staff in part.iter("staff"):
-            text = (staff.text or "").strip()
-            if text.isdigit():
-                count = max(count, int(text))
-        return count
+        """The uncached spelling of the question; see :func:`_staff_count`."""
+        return _staff_count(part)
 
     def part_staff_offsets(self) -> dict[str, int]:
-        """0-based global staff offset for each part (matching MuseScore's global Staff ids)."""
+        """0-based global staff offset for each part (matching MuseScore's global Staff ids).
+
+        Read-only: the mapping is the cache, rebuilt in place whenever it no longer covers the
+        score's parts.  The per-part staff counts come from the part's timeline, so this is a
+        table lookup rather than a scan of every ``<attributes>``/``<staff>`` in the score --
+        which is what made :meth:`global_staff_id` O(notes x parts).
+        """
+        offsets = self._staff_offsets
+        if offsets is None or set(offsets) != self._part_ids():
+            offsets = self._build_staff_offsets()
+        return offsets
+
+    def _part_ids(self) -> set[str]:
+        return {part_id for part_id, _part in self.iter_parts()}
+
+    def _build_staff_offsets(self) -> dict[str, int]:
         offsets: dict[str, int] = {}
         running = 0
         for part_id, part in self.iter_parts():
             offsets[part_id] = running
-            running += self.staff_count(part)
+            running += self._timeline(part).staff_count
+        self._staff_offsets = offsets
         return offsets
 
     def global_staff_id(self, part_id: str, local_staff: str) -> str:
-        offsets = self.part_staff_offsets()
-        offset = offsets.get(part_id, 0)
+        offset = self.part_staff_offsets().get(part_id, 0)
         staff_num = int(local_staff) if str(local_staff).isdigit() else 1
         return str(offset + staff_num)
 

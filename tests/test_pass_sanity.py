@@ -510,5 +510,41 @@ def test_pass_obeys_contract(name):
     assert not report.checker_violations, f"{name} failed sanity checks: {report.checker_violations}"
 
 
+@pytest.mark.parametrize("name", sorted(MECHANICAL))
+def test_pass_reports_its_own_state_change(name):
+    """Batch 5-core: ``run_phase`` trusts ``PassResult.changed`` instead of re-hashing per pass.
+
+    The guard that used to run inside the pipeline (serialise the score before and after every
+    pass to prove the tree moved) lives here now, and it is the stronger half of the pair: a
+    pass that reports an edit must really have edited the tree, and a pass that reports nothing
+    must leave it alone -- exactly the assumption the fixpoint loop is built on.  The second run
+    exercises the ``changed == 0`` branch, since every fixture is a no-op by then.
+    """
+    factory = FACTORIES[name]
+    result = factory()
+    if isinstance(result, tuple):
+        ctx, doc = result
+
+        def factory():
+            return _rebuild(doc)
+    else:
+        doc = result
+        ctx = Context()
+    before = doc.state_hash()
+    first = MECHANICAL[name].run(doc, ctx)
+    after_first = doc.state_hash()
+    if first.changed == 0:
+        assert before == after_first, f"{name} reported changed=0 but moved the document"
+    else:
+        assert before != after_first, (
+            f"{name} reported changed={first.changed} but the document did not move; "
+            "run_phase trusts that counter and would never reach a fixed point"
+        )
+    second = MECHANICAL[name].run(doc, ctx)
+    assert second.changed == 0 and doc.state_hash() == after_first, (
+        f"{name} moved the document on its second run while reporting changed={second.changed}"
+    )
+
+
 def _rebuild(doc):
     return Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))

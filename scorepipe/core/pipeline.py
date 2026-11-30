@@ -61,16 +61,25 @@ def run_phase(
     trace: list[TraceEntry] | None = None,
     analysis: list[dict] | None = None,
 ) -> PhaseReport:
-    """Run a pass set to a fixed point: a full round with no change and no hash move.
+    """Run a pass set to a fixed point: a full round with no change reported.
 
-    The round-start hash is carried from one step to the next (the previous ``hash_after`` is
-    the next ``hash_before``): a pass is the only writer inside this loop, so re-serialising
-    the whole score just to learn what the previous step already computed doubled the cost of
-    every pass.  Serialising a 105-measure score takes ~40 ms and the structural fixpoint runs
-    36 passes over three rounds, so this was the single largest cost of a repair run.
+    The state hash is *carried* instead of recomputed: ``run_phase`` used to serialise the whole
+    tree before and after every pass (``passes * rounds + 1`` serialisations, ~40 ms each on a
+    105-measure score, 83% of what was left of a repair run).  A pass is the only writer inside
+    this loop and reports how many edits it made, so a pass that reports ``changed == 0`` did
+    not move the tree: its ``hash_after`` *is* ``hash_before`` and no serialisation is needed.
+    Only a pass that reports a change is re-hashed, and its ``hash_after`` becomes the next
+    pass's ``hash_before`` -- so the round-end comparison stays the same "did the tree move
+    during this round" question, answered by the last pass's own hash.
 
-    ``doc.invalidate()`` after every pass drops the per-part divisions/meter timelines: a pass
-    may add, remove or re-attribute measures, and the caches must not outlive that.
+    What that trades away: a pass that mutates the tree but reports ``changed == 0`` can no
+    longer be caught here.  The guard moved to ``tests/test_pass_sanity.py``, which asserts for
+    every registered mechanical pass that ``changed == 0`` leaves ``state_hash`` alone and
+    ``changed > 0`` moves it -- a stronger contract, checked on every run of the suite instead
+    of on every run of every pass.
+
+    ``doc.invalidate()`` after every pass drops the per-part divisions/meter/staff caches: a
+    pass may add, remove or re-attribute measures, and the caches must not outlive that.
     """
     report = PhaseReport(phase=phase.value)
     if trace is None:
@@ -88,10 +97,9 @@ def run_phase(
             hash_before = state_hash
             result: PassResult = one_pass.run(doc, ctx)
             _invalidate(doc)
-            hash_after = doc.state_hash()
-            state_hash = hash_after
             round_changes += result.changed
             if result.changed:
+                state_hash = doc.state_hash()
                 trace.append(
                     TraceEntry(
                         phase=phase.value,
@@ -99,13 +107,14 @@ def run_phase(
                         pass_name=one_pass.spec.name,
                         changed=result.changed,
                         hash_before=hash_before[:12],
-                        hash_after=hash_after[:12],
+                        hash_after=state_hash[:12],
                         notes=list(result.notes),
                     )
                 )
         report.changes += round_changes
-        # The last pass already produced this hash; hashing again only proves that nothing
-        # changed between two instructions of this loop.
+        # A round in which no pass reported an edit cannot have moved the tree, and the carried
+        # hash still answers "same as the round started with" -- the round-end comparison, at
+        # the price of no extra serialisation.
         if round_changes == 0 and state_hash == before:
             report.stable = True
             break
