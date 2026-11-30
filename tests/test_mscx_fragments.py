@@ -44,6 +44,26 @@ class SplitChordFragmentsTest(unittest.TestCase):
         again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 
+    def test_unrepresentable_fragment_is_left_untouched_and_reported(self):
+        doc = MsxcDocument(ElementTree.fromstring(MSCX))
+        before = ElementTree.tostring(doc.staves()[0].find("Measure"))
+        fragments = [
+            {"measure": 1, "staff": "1", "pitch": 89, "onset": 0.0, "duration": 1.0 / 3.0}
+        ]
+        trace = []
+        report = run_phase(
+            doc,
+            DISPLAY_PASSES,
+            Context(options={"chord_fragments": fragments}),
+            Phase.DISPLAY,
+            trace=trace,
+        )
+        self.assertEqual(report.changes, 0)
+        notes = [note for entry in trace for note in entry.notes]
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("UNRESOLVED m1"))
+        self.assertEqual(ElementTree.tostring(doc.staves()[0].find("Measure")), before)
+
 
 if __name__ == "__main__":
     unittest.main()

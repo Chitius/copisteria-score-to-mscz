@@ -50,6 +50,34 @@ class RestoreMscxTiesTest(unittest.TestCase):
         again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 
+    def test_tie_between_triplet_notes_uses_exact_tuplet_onsets(self):
+        doc = MsxcDocument(
+            ElementTree.fromstring(
+                """<museScore><Score><Staff id="1"><Measure><voice>
+                <Tuplet><baseNote>eighth</baseNote><normalNotes>2</normalNotes><actualNotes>3</actualNotes></Tuplet>
+                <Chord><durationType>eighth</durationType><Note><pitch>60</pitch></Note></Chord>
+                <Chord><durationType>eighth</durationType><Note><pitch>60</pitch></Note></Chord>
+                <Chord><durationType>eighth</durationType><Note><pitch>60</pitch></Note></Chord>
+                <endTuplet/>
+                </voice></Measure></Staff></Score></museScore>"""
+            )
+        )
+        pairs = [
+            {
+                "start_measure": 1,
+                "start_onset": 1.0 / 3.0,
+                "stop_measure": 1,
+                "stop_onset": 2.0 / 3.0,
+                "staff": "1",
+                "pitch": 60,
+            }
+        ]
+        result = run_phase(doc, DISPLAY_PASSES, Context(options={"ties": pairs}), Phase.DISPLAY)
+        self.assertEqual(result.changes, 1)
+        notes = list(doc.root.iter("Note"))
+        self.assertEqual(notes[1].findtext("Spanner/next/location/fractions"), "1/12")
+        self.assertEqual(notes[2].findtext("Spanner/prev/location/fractions"), "-1/12")
+
 
 if __name__ == "__main__":
     unittest.main()

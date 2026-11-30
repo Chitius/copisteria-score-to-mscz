@@ -12,8 +12,14 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
-from ..core.note_values import DURATION_TYPE_BEATS as DURATIONS
+from ..core.mscx_invariants import iter_measures_with_meter
+from ..core.musescore_ticks import voice_timeline
+from ..core.note_values import DURATION_TYPE_BEATS
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+
+# Kept for callers that imported the old module-level duration map. Tie indexing itself now uses
+# the exact tick model above rather than this float table.
+DURATIONS = DURATION_TYPE_BEATS
 
 
 class RestoreMscxTies:
@@ -52,7 +58,7 @@ class RestoreMscxTies:
             # omitting it pinned every tie whose start is not on a downbeat to the wrong tick.
             # Verified against MuseScore 4.6.5's own export: a tie from beat 2 of a bar to the next
             # barline is written ``<measures>1</measures><fractions>-1/2</fractions>``.
-            fractions = (Fraction(stop_onset) - Fraction(start_onset)) / 4
+            fractions = stop_onset - start_onset
             _add_spanner(start, "next", distance, fractions)
             _add_spanner(stop, "prev", -distance, -fractions)
             added += 1
@@ -94,36 +100,19 @@ def _append_location(parent, measures: int, fractions: Fraction) -> None:
 
 
 def _note_index(doc: MsxcDocument) -> dict[tuple, tuple]:
-    """``(measure, staff, pitch, onset) -> (note, onset in quarter notes)``."""
+    """``(measure, staff, pitch, onset) -> (note, exact whole-note onset)``."""
     index = {}
-    for staff in doc.staves():
+    for staff, measure_number, measure, meter in iter_measures_with_meter(doc):
         staff_id = staff.get("id") or "1"
-        for measure_number, measure in enumerate(staff.findall("Measure"), start=1):
-            for voice in measure.findall("voice"):
-                cursor = 0.0
-                for child in voice:
-                    if child.tag == "Chord":
-                        duration = _beats(child)
-                        onset = cursor
-                        cursor += duration
-                        for note in child.findall("Note"):
-                            pitch = int(note.findtext("pitch") or 0)
-                            index[_key(measure_number, staff_id, pitch, onset)] = (note, onset)
-                    elif child.tag == "Rest":
-                        cursor += _beats(child)
+        for voice in measure.findall("voice"):
+            for item in voice_timeline(voice, meter).items:
+                if item.kind != "chord":
+                    continue
+                onset = float(item.start * 4)
+                for note in item.element.findall("Note"):
+                    pitch = int(note.findtext("pitch") or 0)
+                    index[_key(measure_number, staff_id, pitch, onset)] = (note, item.start)
     return index
-
-
-def _beats(element) -> float:
-    name = element.findtext("durationType") or "quarter"
-    if name == "measure":
-        return 4.0
-    base = DURATIONS.get(name, 1.0)
-    dots = int(element.findtext("dots") or 0)
-    multiplier = 0.0
-    for index in range(dots + 1):
-        multiplier += 0.5**index
-    return base * multiplier
 
 
 MSXC_TIES = RestoreMscxTies()

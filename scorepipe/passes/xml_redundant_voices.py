@@ -89,13 +89,22 @@ def _redundant(events: list, primary: list) -> bool:
         pitch = _pitch(event.element)
         if pitch is None:
             return False
-        covered = any(
-            _pitch(other.element) == pitch
-            and other.onset <= event.onset + 1e-6
-            and event.onset < other.end - 1e-6
-            for other in primary
+        matches = sorted(
+            (
+                other
+                for other in primary
+                if _pitch(other.element) == pitch and other.end > event.onset - 1e-6
+            ),
+            key=lambda other: other.onset,
         )
-        if not covered:
+        covered_until = event.onset
+        for other in matches:
+            if other.onset > covered_until + 1e-6:
+                break
+            covered_until = max(covered_until, other.end)
+            if covered_until >= event.end - 1e-6:
+                break
+        if covered_until < event.end - 1e-6:
             return False
     return True
 

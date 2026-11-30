@@ -19,21 +19,51 @@ def build(measures: str) -> Document:
     return Document(ElementTree.fromstring(PART.format(measures=measures)))
 
 
-def measure(number: int, pitch: str, duration: int) -> str:
+def sequence_measure(number: int, notes: list[tuple[str, int]]) -> str:
+    body = "".join(
+        f"<note><pitch><step>{pitch}</step><octave>4</octave></pitch>"
+        f"<duration>{duration}</duration></note>"
+        for pitch, duration in notes
+    )
     return (
         f'<measure number="{number}">'
         "<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
-        f"<note><pitch><step>{pitch}</step><octave>4</octave></pitch><duration>{duration}</duration></note>"
-        "</measure>"
+        f"{body}</measure>"
     )
 
 
+def measure(number: int, pitch: str, duration: int) -> str:
+    return sequence_measure(number, [(pitch, duration)])
+
+
 class DropTrailingDuplicateTest(unittest.TestCase):
-    def test_shorter_repeat_of_the_last_pitch_set_is_dropped(self):
+    def test_shorter_repeat_with_truncated_final_event_is_dropped(self):
         doc = build(measure(1, "C", 16) + measure(2, "C", 8))
         result = DropTrailingDuplicateMeasure().run(doc, Context())
         self.assertEqual(result.changed, 1)
         self.assertEqual(len(doc.measures()), 1)
+
+    def test_exact_shorter_event_prefix_is_dropped(self):
+        previous = sequence_measure(1, [("C", 4), ("D", 4), ("E", 4), ("C", 4)])
+        final = sequence_measure(2, [("C", 4), ("D", 4), ("E", 4)])
+        doc = build(previous + final)
+        result = DropTrailingDuplicateMeasure().run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        self.assertEqual(len(doc.measures()), 1)
+
+    def test_same_pitch_set_in_reverse_order_and_shorter_rhythm_is_kept(self):
+        previous = sequence_measure(1, [("C", 4), ("D", 4), ("E", 4), ("F", 4)])
+        final = sequence_measure(2, [("F", 2), ("E", 2), ("D", 2), ("C", 2)])
+        doc = build(previous + final)
+        self.assertEqual(DropTrailingDuplicateMeasure().run(doc, Context()).changed, 0)
+        self.assertEqual(len(doc.measures()), 2)
+
+    def test_reordered_shorter_prefix_is_kept(self):
+        previous = sequence_measure(1, [("C", 4), ("D", 4), ("E", 4), ("C", 4)])
+        final = sequence_measure(2, [("C", 4), ("E", 4), ("D", 4)])
+        doc = build(previous + final)
+        self.assertEqual(DropTrailingDuplicateMeasure().run(doc, Context()).changed, 0)
+        self.assertEqual(len(doc.measures()), 2)
 
     def test_different_pitches_are_kept(self):
         doc = build(measure(1, "C", 16) + measure(2, "D", 8))

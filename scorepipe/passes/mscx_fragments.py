@@ -42,8 +42,10 @@ class SplitChordFragments:
         if not fragments:
             return PassResult()
         added = 0
+        notes: list[str] = []
         for fragment in fragments:
-            staff = _staff(doc, str(fragment["staff"]))
+            staff_id = str(fragment["staff"])
+            staff = _staff(doc, staff_id)
             if staff is None:
                 continue
             measures = staff.findall("Measure")
@@ -51,19 +53,52 @@ class SplitChordFragments:
             if not 0 < number <= len(measures):
                 continue
             measure = measures[number - 1]
-            chord, note = _find_note(measure, int(fragment["pitch"]), float(fragment["onset"]))
+            pitch = int(fragment["pitch"])
+            chord, note = _find_note(measure, pitch, float(fragment["onset"]))
             if chord is None or note is None:
                 continue
-            if abs(_beats(chord) - float(fragment["duration"])) < 1e-6:
+            onset = float(fragment["onset"])
+            duration = float(fragment["duration"])
+            if abs(_beats(chord) - duration) < 1e-6:
                 continue  # already in its own voice
+            remaining = _measure_beats(doc, measure) - onset - duration
+            leading = _rest_values(onset) if onset > 1e-6 else []
+            trailing = _rest_values(remaining) if remaining > 1e-6 else []
+            if not _is_representable(duration) or leading is None or trailing is None:
+                notes.append(
+                    f"UNRESOLVED m{number} staff {staff_id} pitch {pitch}: "
+                    f"fragment timing onset={onset:g}, duration={duration:g}, "
+                    f"remaining={remaining:g} has no exact plain note values"
+                )
+                continue
             chord.remove(note)
             if not chord.findall("Note"):
                 for voice in measure.findall("voice"):
                     if chord in list(voice):
                         voice.remove(chord)
-            _new_voice(doc, measure, fragment, note)
+            _new_voice(measure, fragment, note, leading, trailing)
             added += 1
-        return PassResult(changed=added)
+        return PassResult(changed=added, notes=notes)
+
+
+def _is_representable(beats: float) -> bool:
+    return any(abs(value - beats) < 1e-6 for value, _name, _dots in TYPE_FOR_BEATS)
+
+
+def _rest_values(beats: float) -> list[float] | None:
+    """Split a rest span into exact plain values; unlike a note, a rest need not be one symbol."""
+    values = []
+    remaining = beats
+    while remaining > 1e-6:
+        value = next(
+            (value for value, _name, _dots in TYPE_FOR_BEATS if value <= remaining + 1e-6),
+            None,
+        )
+        if value is None:
+            return None
+        values.append(value)
+        remaining = max(0.0, remaining - value)
+    return values
 
 
 def _staff(doc: MsxcDocument, staff_id: str):
@@ -97,13 +132,12 @@ def _find_note(measure, pitch: int, onset: float):
     return None, None
 
 
-def _new_voice(doc, measure, fragment, note) -> None:
+def _new_voice(measure, fragment, note, leading, trailing) -> None:
     voice = ElementTree.SubElement(measure, "voice")
-    onset = float(fragment["onset"])
     duration = float(fragment["duration"])
-    if onset > 1e-6:
+    for value in leading:
         rest = ElementTree.SubElement(voice, "Rest")
-        _set_type(rest, onset)
+        _set_type(rest, value)
     chord = ElementTree.SubElement(voice, "Chord")
     _set_type(chord, duration)
     copy = ElementTree.SubElement(chord, "Note")
@@ -114,10 +148,9 @@ def _new_voice(doc, measure, fragment, note) -> None:
         if child.tag in ("pitch", "tpc", "eid"):
             continue
         copy.append(ElementTree.fromstring(ElementTree.tostring(child)))
-    remaining = _measure_beats(doc, measure) - onset - duration
-    if remaining > 1e-6:
+    for value in trailing:
         rest = ElementTree.SubElement(voice, "Rest")
-        _set_type(rest, remaining)
+        _set_type(rest, value)
 
 
 def _measure_beats(doc, target) -> float:
@@ -139,7 +172,7 @@ def _set_type(element, beats: float) -> None:
                 ElementTree.SubElement(element, "dots").text = str(dots)
             ElementTree.SubElement(element, "durationType").text = name
             return
-    ElementTree.SubElement(element, "durationType").text = "quarter"
+    raise ValueError(f"unsupported fragment duration: {beats:g} quarter notes")
 
 
 def _beats(element) -> float:

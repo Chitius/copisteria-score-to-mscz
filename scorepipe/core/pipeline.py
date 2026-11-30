@@ -98,8 +98,9 @@ def run_phase(
             result: PassResult = one_pass.run(doc, ctx)
             _invalidate(doc)
             round_changes += result.changed
-            if result.changed:
-                state_hash = doc.state_hash()
+            if result.changed or result.notes:
+                if result.changed:
+                    state_hash = doc.state_hash()
                 trace.append(
                     TraceEntry(
                         phase=phase.value,

@@ -50,6 +50,29 @@ class DropRedundantVoicesTest(unittest.TestCase):
         doc = build(measure(1, body) + measure(2, note("D")))
         self.assertEqual(DropRedundantVoices().run(doc, Context()).changed, 0)
 
+    def test_a_longer_unison_is_kept_when_primary_only_covers_its_onset(self):
+        body = (
+            note("C", 4)
+            + note("D", 12)
+            + "<backup><duration>16</duration></backup>"
+            + note("C", 16, voice="2")
+        )
+        doc = build(measure(1, body) + measure(2, note("D")))
+        self.assertEqual(DropRedundantVoices().run(doc, Context()).changed, 0)
+        self.assertEqual({event.voice for event in doc.events(doc.measures()[0])}, {"1", "2"})
+
+    def test_adjacent_primary_notes_can_cover_the_whole_secondary_note(self):
+        body = (
+            note("C", 4)
+            + note("C", 12)
+            + "<backup><duration>16</duration></backup>"
+            + note("C", 16, voice="2")
+        )
+        doc = build(measure(1, body) + measure(2, note("D")))
+        result = DropRedundantVoices().run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        self.assertEqual({event.voice for event in doc.events(doc.measures()[0])}, {"1"})
+
     def test_a_secondary_voice_of_only_rests_is_removed(self):
         rest = "<note><rest/><duration>16</duration><voice>2</voice></note>"
         body = note("C", 16) + "<backup><duration>16</duration></backup>" + rest

@@ -1,4 +1,4 @@
-"""A trailing measure that only repeats the previous bar's pitches, shorter, is OMR noise."""
+"""A final bar that repeats a shorter leading prefix of the previous bar is OMR noise."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ class DropTrailingDuplicateMeasure:
         phase=Phase.STRUCTURAL,
         kind=Kind.MECHANICAL,
         owns=("measure-list",),
-        description="drop a final bar whose pitches repeat the previous bar but which is shorter",
+        description="drop a shorter final bar that repeats the previous bar's leading events",
         measure="trailing duplicate final measures",
     )
 
@@ -42,6 +42,8 @@ class DropTrailingDuplicateMeasure:
                 return PassResult()
             if set(last["pitches"]) != set(previous["pitches"]):
                 return PassResult()
+            if not _is_truncated_prefix(last, previous):
+                return PassResult()
             if last["pitches"] and last["total"] >= previous["total"] - 1e-6:
                 return PassResult()
             if last["total"] < previous["total"] - 1e-6:
@@ -53,25 +55,50 @@ class DropTrailingDuplicateMeasure:
         return PassResult(changed=1)
 
 
+def _is_truncated_prefix(last: dict, previous: dict) -> bool:
+    """The tail must repeat the previous bar's leading events in the same voices and onsets.
+
+    All complete events must keep their written durations; only the final repeated event may be
+    shorter. This still accepts a whole-note bar followed by a half-note duplicate, without
+    treating an arbitrary rearrangement of the same pitch set as OMR noise.
+    """
+    events = last["events"]
+    source = previous["events"]
+    if len(events) > len(source):
+        return False
+    for index, event in enumerate(events):
+        other = source[index]
+        if event[0] != other[0] or event[3:] != other[3:]:
+            return False
+        if abs(event[1] - other[1]) > 1e-6:
+            return False
+        if index < len(events) - 1 and abs(event[2] - other[2]) > 1e-6:
+            return False
+    if events and events[-1][2] > source[len(events) - 1][2] + 1e-6:
+        return False
+    return True
+
+
 def _profile(doc: Document, measure) -> dict:
     pitches: list[str] = []
+    events: list[tuple] = []
     total = 0.0
     for event in doc.events(measure):
         total = max(total, event.end)
+        pitch_name = None
         pitch = event.element.find("pitch")
         if pitch is not None:
-            pitches.append(
-                (pitch.findtext("step") or "") + (pitch.findtext("octave") or "")
-            )
+            pitch_name = (pitch.findtext("step") or "") + (pitch.findtext("octave") or "")
         else:
             unpitched = event.element.find("unpitched")
             if unpitched is not None:
-                pitches.append(
-                    "U:"
-                    + (unpitched.findtext("display-step") or "")
-                    + (unpitched.findtext("display-octave") or "")
+                pitch_name = "U:" + (unpitched.findtext("display-step") or "") + (
+                    unpitched.findtext("display-octave") or ""
                 )
-    return {"pitches": tuple(pitches), "total": total}
+        if pitch_name is not None:
+            pitches.append(pitch_name)
+            events.append((pitch_name, event.onset, event.duration, event.staff, event.voice))
+    return {"pitches": tuple(pitches), "events": tuple(events), "total": total}
 
 
 DROP_DUPLICATE_TAIL = DropTrailingDuplicateMeasure()
