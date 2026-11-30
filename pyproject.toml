@@ -1,20 +1,25 @@
 [project]
 name = "copisteria-score-to-mscz"
-version = "0.2.1"
+version = "0.3.0"
 description = "Turn printed score PDFs into reviewed MusicXML/MuseScore editions"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = [
     "pillow>=9",
     "numpy>=1.24",
 ]
 
+[project.scripts]
+scorepipe = "scorepipe.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
     "jsonschema>=4.20",
+    "lxml>=5",
 ]
 
 [project.urls]
@@ -23,7 +28,7 @@ Repository = "https://github.com/Chitius/copisteria-score-to-mscz"
 Issues = "https://github.com/Chitius/copisteria-score-to-mscz/issues"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

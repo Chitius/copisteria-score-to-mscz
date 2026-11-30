@@ -15,3 +15,57 @@ the installed copy of copisteria.
 
 If you use this project, please credit KobiMusic and link the copisteria
 repository above.
+
+This project also bundles the third-party content listed below.
+
+1. W3C MusicXML 4.0 XML Schema
+
+    tests/fixtures/musicxml/sanity_schema.xsd (the MusicXML 4.0 XSD),
+    tests/fixtures/musicxml/xlink.xsd (the MusicXML XLink module) and
+    tests/fixtures/musicxml/xml.xsd (the W3C XML namespace schema) are verbatim
+    copies of the published W3C MusicXML 4.0 schema files. They are used only by
+    the test suite for XSD validation.
+
+    MusicXML XLink module, Version 4.0
+    MusicXML W3C XML schema (XSD), Version 4.0
+
+    Copyright 2004-2021 the Contributors to the MusicXML Specification,
+    published by the W3C Music Notation Community Group under the W3C Community
+    Final Specification Agreement (FSA):
+
+        https://www.w3.org/community/about/agreements/final/
+
+    A human-readable summary is available:
+
+        https://www.w3.org/community/about/agreements/fsa-deed/
+
+    That notice is reproduced verbatim in the <xs:documentation> header of each
+    bundled schema file. The specification home page is
+    https://www.w3.org/2021/06/musicxml40/.
+    The files are redistributed unmodified; do not edit them in place, replace
+    them with a newer upstream copy instead.
+
+2. OpenScore Lieder test corpus
+
+    The case directories under tests/corpus/lieder/ (gute_nacht,
+    die_wetterfahne, der_lindenbaum, aus_meinen_traenen) each contain a
+    compressed MusicXML transcription (*.mxl), the uncompressed
+    ground_truth.musicxml extracted from it, and an input.pdf rendered locally
+    by MuseScore 4 from that ground truth.
+
+    The transcriptions come from the OpenScore Lieder project, which publishes
+    them under CC0 1.0 (public domain dedication):
+
+        OpenScore Lieder
+        https://github.com/OpenScore/Lieder
+        Licensed under CC0 1.0 Universal
+
+    The encoded works are themselves in the public domain: Schubert's
+    Winterreise D.911 (Nos. 1, 2 and 5) and Schumann's Dichterliebe Op.48
+    (No. 2). The embedded <rights> element in each ground_truth.musicxml reads
+    "OpenScore (CC0)". See tests/corpus/lieder/README.md for local provenance
+    and per-case notes; check the upstream repository's current licence before
+    redistributing a larger corpus.
+
+    The corpus is test-only ground truth and is not part of the installed
+    package.
