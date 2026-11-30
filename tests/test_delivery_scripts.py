@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -46,6 +48,7 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
 
         with (
             patch.object(convert_script, "_run", side_effect=fake_run),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
             patch.object(convert_script, "_find_musescore", return_value="musescore"),
         ):
             code = convert_script.main(
@@ -58,6 +61,26 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
         self.assertFalse(manifest["ready"])
         self.assertEqual(manifest["pipeline_exit"], 1)
         self.assertEqual(manifest["render_exit"], 0)
+
+    def test_same_file_count_with_wrong_page_numbers_is_rejected(self):
+        work = self._work("convert_wrong_pages")
+        pages = work / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, pages / "score_p01.musicxml")
+        shutil.copyfile(FIXTURE, pages / "score_p03.musicxml")
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+
+        with (
+            patch.object(convert_script, "_run") as run,
+            patch.object(convert_script, "_pdf_pages", return_value=2),
+            patch.object(convert_script, "_find_musescore", return_value="musescore"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, r"missing PDF page\(s\): \[2\]"):
+                convert_script.main(
+                    [str(source), "--pages", str(pages), "--outdir", str(work / "out")]
+                )
+        run.assert_not_called()
 
     def test_success_reports_this_run_artifacts(self):
         work = self._work("convert_success")
@@ -78,6 +101,7 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
 
         with (
             patch.object(convert_script, "_run", side_effect=fake_run),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
             patch.object(convert_script, "_find_musescore", return_value="musescore"),
         ):
             code = convert_script.main(
@@ -103,6 +127,7 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
 
         with (
             patch.object(convert_script, "_run", return_value=(1, "failed")),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
             patch.object(convert_script, "_find_musescore", return_value="musescore"),
         ):
             code = convert_script.main(
@@ -113,6 +138,118 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
         manifest = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
         self.assertIsNone(manifest["artifacts"]["mscz"])
         self.assertIsNone(manifest["artifacts"]["pdf"])
+
+    def test_successful_renderer_without_a_nonempty_pdf_is_a_failure(self):
+        for artifact in ("missing", "empty"):
+            with self.subTest(artifact=artifact):
+                work = self._work(f"convert_render_{artifact}")
+                pages = work / "pages"
+                pages.mkdir(parents=True, exist_ok=True)
+                source = work / "source.pdf"
+                source.write_bytes(b"draft")
+                outdir = work / "out"
+
+                def fake_run(command, cwd, tolerate=False):
+                    if "scorepipe.cli" in command:
+                        Path(command[command.index("-o") + 1]).write_text("musicxml", encoding="utf-8")
+                        Path(command[command.index("--report") + 1]).write_text("{}", encoding="utf-8")
+                        Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
+                    elif artifact == "empty":
+                        Path(command[command.index("-o") + 1]).write_bytes(b"")
+                    return 0, ""
+
+                stderr = io.StringIO()
+                with (
+                    patch.object(convert_script, "_run", side_effect=fake_run),
+                    patch.object(convert_script, "_pdf_pages", return_value=None),
+                    patch.object(convert_script, "_find_musescore", return_value="musescore"),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    code = convert_script.main(
+                        [str(source), "--pages", str(pages), "--outdir", str(outdir), "--force"]
+                    )
+
+                self.assertEqual(code, 1)
+                self.assertIn("wrote no non-empty PDF", stderr.getvalue())
+                manifest = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
+                self.assertFalse(manifest["ready"])
+                self.assertEqual(manifest["pipeline_exit"], 0)
+                self.assertEqual(manifest["render_exit"], 1)
+                self.assertIsNone(manifest["artifacts"]["pdf"])
+
+    def test_wrong_pdf_source_hash_stops_before_the_pipeline(self):
+        for option, payload in (
+            ("--facts", {"producer": {"pdf_sha256": "0" * 64}, "marks": []}),
+            ("--patches", {"source_pdf_sha256": "0" * 64, "patches": []}),
+        ):
+            with self.subTest(option=option):
+                work = self._work(f"convert_hash_{option[2:]}")
+                pages = work / "pages"
+                pages.mkdir(parents=True, exist_ok=True)
+                source = work / "source.pdf"
+                source.write_bytes(b"draft")
+                payload_path = work / "payload.json"
+                payload_path.write_text(json.dumps(payload), encoding="utf-8")
+                stderr = io.StringIO()
+                with (
+                    patch.object(convert_script, "_run") as run,
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    code = convert_script.main(
+                        [
+                            str(source),
+                            "--pages",
+                            str(pages),
+                            "--outdir",
+                            str(work / "out"),
+                            option,
+                            str(payload_path),
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                self.assertIn("source_pdf_sha256 mismatch", stderr.getvalue())
+                run.assert_not_called()
+                self.assertFalse((work / "out" / "delivery.json").exists())
+
+    def test_facts_and_patches_without_hashes_keep_the_normal_flow(self):
+        work = self._work("convert_without_hashes")
+        pages = work / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+        facts = work / "facts.json"
+        facts.write_text(json.dumps({"marks": []}), encoding="utf-8")
+        patches = work / "patches.json"
+        patches.write_text(json.dumps({"patches": []}), encoding="utf-8")
+        outdir = work / "out"
+
+        def fake_run(command, cwd, tolerate=False):
+            Path(command[command.index("-o") + 1]).write_text("musicxml", encoding="utf-8")
+            Path(command[command.index("--report") + 1]).write_text("{}", encoding="utf-8")
+            return 0, ""
+
+        with (
+            patch.object(convert_script, "_run", side_effect=fake_run) as run,
+            patch.object(convert_script, "_pdf_pages", return_value=None),
+            patch.object(convert_script, "_find_musescore", return_value=None),
+        ):
+            code = convert_script.main(
+                [
+                    str(source),
+                    "--pages",
+                    str(pages),
+                    "--outdir",
+                    str(outdir),
+                    "--facts",
+                    str(facts),
+                    "--patches",
+                    str(patches),
+                    "--no-mscz",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertTrue(json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))["ready"])
 
 
 class ReviewFailureTest(_TempWorkMixin, unittest.TestCase):

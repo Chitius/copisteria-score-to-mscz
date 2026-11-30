@@ -343,16 +343,20 @@ class HidePickupLeadingRest:
                 continue
             if _rest_beats(rest, measure_expected_fraction(measure, meter)) < 2.0:
                 continue
+            edited = False
             if rest.find("pickupPadding") is None:
                 marker = ElementTree.Element("pickupPadding")
                 marker.text = "1"
                 rest.insert(0, marker)
+                edited = True
             visible = rest.find("visible")
             if visible is None:
                 visible = ElementTree.Element("visible")
                 rest.insert(0, visible)
             if (visible.text or "") != "0":
                 visible.text = "0"
+                edited = True
+            if edited:
                 changed += 1
         return PassResult(changed=changed)
 

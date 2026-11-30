@@ -1,13 +1,14 @@
 """Inject pass: turn already-recognised facts into MusicXML directions.
 
-Mechanical and idempotent: a fact whose words already exist in that measure is skipped, so the
-fixed-point loop can run it repeatedly. It never looks at the PDF itself.
+Mechanical and idempotent: a fact whose words already exist at that measure onset is skipped, so
+the fixed-point loop can run it repeatedly. It never looks at the PDF itself.
 """
 
 from __future__ import annotations
 
 from xml.etree import ElementTree
 
+from ..core.directions import direction_onsets
 from ..core.document import Document
 from ..core.fractions import fraction_quarters as _fraction_quarters
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
@@ -53,6 +54,7 @@ class ApplyMarksFacts:
             if tempo_word and not text:
                 text = tempo_word
             beat_ticks = float(mark.get("beat") or 0) * divisions
+            onset_ticks = int(round(beat_ticks))
             placement = mark.get("placement") or "above"
             rehearsal = (mark.get("rehearsal") or "").strip()
             dashes = bool(mark.get("dashes"))
@@ -78,13 +80,15 @@ class ApplyMarksFacts:
                 _stamp(direction, beat_ticks)
                 _insert(measure, direction)
                 changed += 1
-            if text and _has_words(measure, text):
+            if text and _has_words(measure, text, onset_ticks):
                 # The words are already there (an earlier run, or the OMR wrote the word as plain
                 # text); a tempo word still needs its <sound tempo> to be a tempo at all, and a
                 # line word its <dashes> to carry the span.
-                if word_tempo is not None and _attach_tempo(measure, text, word_tempo):
+                if word_tempo is not None and _attach_tempo(measure, text, onset_ticks, word_tempo):
                     changed += 1
-                if dashes and _attach_dashes(measure, text, _next_dashes_number(part)):
+                if dashes and _attach_dashes(
+                    measure, text, onset_ticks, _next_dashes_number(part)
+                ):
                     notes.append(f"m{number}: '{text}' gained a dashed line")
                     changed += 1
             elif text:
@@ -106,7 +110,7 @@ class ApplyMarksFacts:
                 _insert(measure, direction)
                 changed += 1
             if text and dashes:
-                start_number = _dashes_number_for(measure, text)
+                start_number = _dashes_number_for(measure, text, onset_ticks)
                 if start_number is not None and not _has_dashes_stop(part, start_number):
                     changed += _insert_dashes_stop(
                         doc, part, measures, number, placement, start_number,
@@ -127,12 +131,11 @@ class ApplyMarksFacts:
         return PassResult(changed=changed, notes=notes)
 
 
-def _dashes_number_for(measure: ElementTree.Element, text: str) -> str | None:
-    """The ``number`` of the dashes start attached to ``text`` in ``measure``, if any."""
-    for direction in measure.findall("direction"):
-        words = direction.find("direction-type/words")
-        if words is None or (words.text or "").strip() != text:
-            continue
+def _dashes_number_for(
+    measure: ElementTree.Element, text: str, onset_ticks: int
+) -> str | None:
+    """The ``number`` of the dashes start attached to ``text`` at ``onset_ticks``, if any."""
+    for direction in _word_directions(measure, text, onset_ticks):
         start = next(
             (d for d in direction.iter("dashes") if d.get("type") == "start"), None
         )
@@ -141,12 +144,11 @@ def _dashes_number_for(measure: ElementTree.Element, text: str) -> str | None:
     return None
 
 
-def _attach_dashes(measure: ElementTree.Element, text: str, number: int) -> bool:
-    """Give existing ``<words>`` carrying ``text`` a ``<dashes>`` start so the span survives."""
-    for direction in measure.findall("direction"):
-        words = direction.find("direction-type/words")
-        if words is None or (words.text or "").strip() != text:
-            continue
+def _attach_dashes(
+    measure: ElementTree.Element, text: str, onset_ticks: int, number: int
+) -> bool:
+    """Give ``text`` at ``onset_ticks`` a ``<dashes>`` start so the span survives."""
+    for direction in _word_directions(measure, text, onset_ticks):
         if direction.find("direction-type/dashes") is not None:
             continue
         direction_type = ElementTree.SubElement(direction, "direction-type")
@@ -220,8 +222,21 @@ def _style_attributes(mark: dict) -> dict:
     return attrs
 
 
-def _has_words(measure: ElementTree.Element, text: str) -> bool:
-    return any((words.text or "").strip() == text for words in measure.iter("words"))
+def _word_directions(
+    measure: ElementTree.Element, text: str, onset_ticks: int
+) -> list[ElementTree.Element]:
+    """Directions carrying ``text`` at the exact musical onset requested by a fact."""
+    onsets = direction_onsets(measure)
+    return [
+        direction
+        for direction in measure.findall("direction")
+        if onsets[id(direction)] == onset_ticks
+        and (direction.findtext("direction-type/words") or "").strip() == text
+    ]
+
+
+def _has_words(measure: ElementTree.Element, text: str, onset_ticks: int) -> bool:
+    return bool(_word_directions(measure, text, onset_ticks))
 
 
 def _has_rehearsal(measure: ElementTree.Element, text: str) -> bool:
@@ -238,15 +253,14 @@ def _has_metronome(measure: ElementTree.Element, per_minute) -> bool:
     return False
 
 
-def _attach_tempo(measure: ElementTree.Element, text: str, bpm: float) -> bool:
-    """Give existing plain ``<words>`` carrying ``text`` the ``<sound tempo>`` that makes them a
+def _attach_tempo(
+    measure: ElementTree.Element, text: str, onset_ticks: int, bpm: float
+) -> bool:
+    """Give existing plain ``<words>`` at ``onset_ticks`` the ``<sound tempo>`` that makes them a
     tempo; True when at least one direction was upgraded.  Idempotent: a direction that already
     has a tempo, or a printed ``<metronome>``, is left alone."""
     changed = False
-    for direction in measure.findall("direction"):
-        words = direction.find("direction-type/words")
-        if words is None or (words.text or "").strip() != text:
-            continue
+    for direction in _word_directions(measure, text, onset_ticks):
         if direction.find("sound[@tempo]") is not None:
             continue
         if direction.find(".//metronome") is not None:

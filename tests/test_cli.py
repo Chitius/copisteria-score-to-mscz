@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -295,6 +296,140 @@ class CliTest(unittest.TestCase):
         self.assertEqual(bad_code, 1)
         bad_payload = json.loads(bad_report.read_text(encoding="utf-8"))
         self.assertTrue(any(v["code"] == "direction-conflict" for v in bad_payload["verifier"]))
+
+    def test_mscz_rejects_options_the_display_branch_would_ignore(self):
+        work = self._work()
+        source = work / "input.mscz"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("META-INF/container.xml", CONTAINER)
+            archive.writestr("score.mscx", SCORE)
+        cases = {
+            "--facts": "facts.json",
+            "--layout": "layout.json",
+            "--patches": "patches.json",
+            "--title": "Title",
+            "--composer": "Composer",
+            "--omr": "omr {pdf} {outdir}",
+            "--omr-dir": "omr-pages",
+            "--compare-golden": "golden.musicxml",
+            "--truncate-overfull": None,
+            "--mscz-out": "other.mscz",
+            "--musescore": "musescore",
+            "--repair-measure-length": None,
+            "--pad-last-measure": None,
+        }
+        for option, value in cases.items():
+            with self.subTest(option=option):
+                argv = [str(source), option] + ([value] if value is not None else [])
+                stderr = io.StringIO()
+                with (
+                    patch("scorepipe.cli._read_mscz") as read_mscz,
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    with self.assertRaises(SystemExit) as raised:
+                        main(argv)
+                self.assertNotEqual(raised.exception.code, 0)
+                self.assertIn(f"{option} is not supported for .mscz input", stderr.getvalue())
+                read_mscz.assert_not_called()
+
+    def test_invalid_facts_return_nonzero_before_writing_output(self):
+        work = self._work()
+        facts = work / "invalid-facts.json"
+        facts.write_text(
+            json.dumps({"marks": [{"measure": 0, "text": "bad"}]}), encoding="utf-8"
+        )
+        output = work / "must-not-exist.musicxml"
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(
+                [str(Path(__file__).parent / "fixtures" / "tiny.musicxml"), "--facts", str(facts), "-o", str(output)]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("marks[0]: measure must be a positive integer", stdout.getvalue())
+        self.assertFalse(output.exists())
+
+    def test_unknown_fact_targets_return_nonzero_before_writing_output(self):
+        work = self._work()
+        source = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+        cases = (
+            ({"part": "P9", "measure": 1, "text": "bad"}, "unknown part 'P9'"),
+            ({"measure": 99, "text": "bad"}, "measure 99 exceeds"),
+        )
+        for index, (mark, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                facts = work / f"bad-target-{index}.json"
+                facts.write_text(json.dumps({"marks": [mark]}), encoding="utf-8")
+                output = work / f"must-not-exist-{index}.musicxml"
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = main([str(source), "--facts", str(facts), "-o", str(output)])
+                self.assertEqual(code, 1)
+                self.assertIn(expected, stdout.getvalue())
+                self.assertFalse(output.exists())
+
+    def test_musicxml_hash_mismatch_blocks_facts_and_patches(self):
+        work = self._work()
+        source = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+        for option, payload in (
+            ("--facts", {"producer": {"musicxml_sha256": "0" * 64}, "marks": []}),
+            ("--patches", {"musicxml_sha256": "0" * 64, "patches": []}),
+        ):
+            with self.subTest(option=option):
+                payload_path = work / f"{option[2:]}.json"
+                payload_path.write_text(json.dumps(payload), encoding="utf-8")
+                output = work / f"{option[2:]}-output.musicxml"
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = main([str(source), option, str(payload_path), "-o", str(output)])
+                self.assertEqual(code, 1)
+                self.assertIn("musicxml_sha256 mismatch", stdout.getvalue())
+                self.assertFalse(output.exists())
+
+    def test_missing_and_matching_musicxml_hashes_keep_the_normal_flow(self):
+        work = self._work()
+        source = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+        matching = hashlib.sha256(source.read_bytes()).hexdigest()
+        for name, payload in (
+            ("without-hash", {"marks": []}),
+            ("matching-hash", {"musicxml_sha256": matching, "marks": []}),
+        ):
+            with self.subTest(name=name):
+                facts = work / f"{name}.json"
+                facts.write_text(json.dumps(payload), encoding="utf-8")
+                code = main([str(source), "--facts", str(facts), "--check"])
+                self.assertEqual(code, 0)
+
+    def test_page_directory_hash_declaration_warns_instead_of_blocking(self):
+        work = self._work()
+        pages = Path(__file__).parent / "fixtures" / "pages"
+        for option, payload in (
+            ("--facts", {"producer": {"musicxml_sha256": "0" * 64}, "marks": []}),
+            ("--patches", {"musicxml_sha256": "0" * 64, "patches": []}),
+        ):
+            with self.subTest(option=option):
+                payload_path = work / f"directory-{option[2:]}.json"
+                payload_path.write_text(json.dumps(payload), encoding="utf-8")
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = main([str(pages), option, str(payload_path), "--check"])
+                self.assertEqual(code, 0, stdout.getvalue())
+                self.assertIn("warning:", stdout.getvalue())
+                self.assertIn("cannot be independently verified", stdout.getvalue())
+
+    def test_pdf_input_hash_is_checked_before_omr(self):
+        work = self._work()
+        source = work / "source.pdf"
+        source.write_bytes(b"pdf source")
+        facts = work / "wrong-pdf.json"
+        facts.write_text(
+            json.dumps({"producer": {"pdf_sha256": "0" * 64}, "marks": []}), encoding="utf-8"
+        )
+        stdout = io.StringIO()
+        with patch("scorepipe.cli.run_omr") as run_omr, contextlib.redirect_stdout(stdout):
+            code = main([str(source), "--omr", "unused", "--facts", str(facts), "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("source_pdf_sha256 mismatch", stdout.getvalue())
+        run_omr.assert_not_called()
 
 
 if __name__ == "__main__":

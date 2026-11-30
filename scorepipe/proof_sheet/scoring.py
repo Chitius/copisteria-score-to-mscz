@@ -160,14 +160,15 @@ def length_measures(report_path: Path | None, offset: int, page_measures: int) -
         return []
     data = json.loads(Path(report_path).read_text(encoding="utf-8"))
     found = set()
-    for violation in data.get("verifier") or []:
-        if violation.get("code") not in LENGTH_CODES:
-            continue
-        measure = violation.get("measure")
-        if not isinstance(measure, int):
-            continue
-        if 1 <= measure - offset <= page_measures:
-            found.add(measure)
+    for source in ("verifier", "source_verifier"):
+        for violation in data.get(source) or []:
+            if violation.get("code") not in LENGTH_CODES:
+                continue
+            measure = violation.get("measure")
+            if not isinstance(measure, int):
+                continue
+            if 1 <= measure - offset <= page_measures:
+                found.add(measure)
     return sorted(found)
 
 

@@ -15,8 +15,10 @@ from ..agent_facts import (
 from ..bbox_probe import discover_detection_image_sizes, discover_detections, discover_page_images
 from ..core.invariants import LENGTH_CODES
 from ..corrections import load_corrections, validate_corrections
+from ..facts import validate_fact_targets
 from ..notation_patches import load_patches, validate_patch_bboxes, validate_patches
 from ..review_excerpt import check_source_hashes, sha256_file
+from ..loader import page_coverage_errors
 from .helpers import (
     ReviewHooks,
     _format_accepted_finding,
@@ -29,6 +31,7 @@ from .helpers import (
     _timing_report,
     _truncation_notes,
     _truncation_performed,
+    _unstable_phases,
     _verifier_codes,
     _verifier_count,
     _write,
@@ -47,6 +50,17 @@ def prepare_facts_and_gates(
 ) -> dict | None:
     """Validate/merge agent facts, check coverage & patch gates, and write ``facts.json``."""
     parts = _parts(facts_dir)
+    if args.skip_facts and parts:
+        problems = [
+            f"--skip-facts conflicts with {len(parts)} agent-page JSON file(s) in the facts "
+            "directory; omit --skip-facts or use an empty facts directory"
+        ]
+        _write(
+            outdir / "review-report.json",
+            {"ready": False, "blockers": problems, "errors": problems},
+        )
+        print(problems[0])
+        return None
     facts = {
         "credits": [],
         "marks": [],
@@ -120,10 +134,14 @@ def prepare_facts_and_gates(
 
     if (facts.get("producer") or {}).get("pdf_sha256_mismatch"):
         blockers.append("facts were produced for a different source PDF (sha256 mismatch)")
+    blockers.extend(page_coverage_errors(merged.pages, page_count))
+    blockers.extend(
+        f"fact target: {problem}" for problem in validate_fact_targets(facts, merged.document)
+    )
     if args.skip_facts:
         findings.append(
-            "no per-page facts were supplied (--skip-facts): this is the mechanical tree, "
-            "no credits or tempo marks were injected"
+            "per-page agent facts were skipped (--skip-facts); "
+            "only explicit CLI credits are injected"
         )
     else:
         if page_count and len(parts) < page_count and not args.allow_combined_pages:
@@ -380,6 +398,12 @@ def run_reviewed_pipeline(
             "reviewed pipeline failed patch/correction verification: "
             + "; ".join(reviewed_failures)
         )
+    reviewed_unstable = _unstable_phases(report_json)
+    if reviewed_unstable:
+        report["reviewed_unstable_phases"] = reviewed_unstable
+        report["blockers"].append(
+            "reviewed pipeline did not reach a fixed point: " + ", ".join(reviewed_unstable)
+        )
     reviewed_only_overfull = bool(reviewed_remaining) and all(
         violation.get("code") in LENGTH_CODES for violation in reviewed_remaining
     )
@@ -408,11 +432,18 @@ def run_reviewed_pipeline(
     if mscz and mscz.is_file() and not args.no_pdf and musescore:
         pdf_out = outdir / "score.pdf"
         render_exit = hooks.run([musescore, "-f", "-o", str(pdf_out), str(mscz)], root)
+        render_valid = pdf_out.is_file() and pdf_out.stat().st_size > 0
+        if render_exit == 0 and not render_valid:
+            render_exit = 1
+            report["render_error"] = "renderer exited 0 without a non-empty score.pdf"
         report["render_exit"] = render_exit
-        report["artifacts"]["pdf"] = str(pdf_out)
+        if render_valid:
+            report["artifacts"]["pdf"] = str(pdf_out)
         if render_exit != 0:
             report["ready"] = False
-            report["blockers"].append(f"renderer exited {render_exit}")
+            report["blockers"].append(
+                report.get("render_error") or f"renderer exited {render_exit}"
+            )
         if render_exit == 0 and not args.no_pdf:
             out_pages = outdir / "rendered"
             try:
@@ -535,7 +566,11 @@ def run_forced_truncation(
     if forced_mscz.is_file() and not args.no_pdf and musescore:
         forced_pdf = forced_dir / "score.pdf"
         forced_render_exit = hooks.run([musescore, "-f", "-o", str(forced_pdf), str(forced_mscz)], root)
-        if forced_render_exit == 0 and forced_pdf.is_file():
+        render_valid = forced_pdf.is_file() and forced_pdf.stat().st_size > 0
+        if forced_render_exit == 0 and not render_valid:
+            forced_render_exit = 1
+            forced_render_error = "renderer exited 0 without a non-empty score.pdf"
+        if forced_render_exit == 0:
             try:
                 hooks.render_pages(forced_pdf, forced_dir / "rendered")
             except RuntimeError as exc:
@@ -557,6 +592,7 @@ def run_forced_truncation(
         if violation.get("code") not in LENGTH_CODES
     ]
     forced_failures = _pipeline_verification_failures(forced_report)
+    forced_unstable = _unstable_phases(forced_report)
     forced_verifier_count = _verifier_count(forced_report)
     accepted_only_failure = (
         forced_exit == 1
@@ -568,12 +604,14 @@ def run_forced_truncation(
         forced_report.is_file()
         and forced_violations is not None
         and not forced_failures
+        and not forced_unstable
         and not forced_remaining
         and not forced_non_length
         and (forced_exit == 0 or accepted_only_failure)
     )
     forced = {
         "semantic_authority": False,
+        "unstable_phases": forced_unstable,
         "status": (
             "failed"
             if not forced_clean

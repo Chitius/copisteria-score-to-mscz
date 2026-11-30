@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .core.document import Document
 from .instruments import INSTRUMENT_KEYS, resolve_instrument
 
 
@@ -26,6 +27,43 @@ def load_facts(path: str | Path | None) -> dict:
 
         data = normalize_agent_facts(data)
     return data
+
+
+def validate_fact_targets(facts: dict, doc: Document) -> list[str]:
+    """Return document-specific target errors for mark and part-instrument facts.
+
+    A missing or empty ``part`` selects the document's default part, just as it does during mark
+    injection. Mark measures are one-based positions within the resolved part, not global measure
+    numbers. This check is read-only and complements :func:`validate_facts`' field validation.
+    """
+    problems: list[str] = []
+    for section in ("marks", "parts"):
+        for index, entry in enumerate(facts.get(section) or []):
+            if not isinstance(entry, dict):
+                continue
+            prefix = f"{section}[{index}]"
+            part_id = entry.get("part") or None
+            try:
+                part = doc.part_by_id(part_id)
+            except ValueError:
+                problems.append(f"{prefix}: unknown part {part_id!r}")
+                continue
+            if section != "marks":
+                continue
+            measure = entry.get("measure")
+            if not isinstance(measure, int) or isinstance(measure, bool) or measure < 1:
+                problems.append(f"{prefix}: measure must be a positive integer")
+                continue
+            measure_count = len(doc.part_measures(part))
+            if measure > measure_count:
+                resolved_id = next(
+                    current_id for current_id, candidate in doc.iter_parts() if candidate is part
+                )
+                problems.append(
+                    f"{prefix}: measure {measure} exceeds {measure_count} "
+                    f"for part {resolved_id!r}"
+                )
+    return problems
 
 
 def validate_facts(facts: dict) -> list[str]:

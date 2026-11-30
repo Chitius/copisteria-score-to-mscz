@@ -160,6 +160,9 @@ class TruncateOverfullMscxTest(unittest.TestCase):
         self.assertEqual(len(doc.root.findall(".//Staff")[1].findall(".//Chord")), 4)
 
     def test_stale_overlong_measure_len_is_removed(self):
+        from scorepipe.core.pass_base import Phase
+        from scorepipe.core.pipeline import run_phase
+
         four = "<Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note></Chord>"
         doc = MsxcDocument(
             ElementTree.fromstring(
@@ -168,9 +171,23 @@ class TruncateOverfullMscxTest(unittest.TestCase):
                 f"<voice>{four * 4}</voice></Measure></Staff></Score></museScore>"
             )
         )
-        result = TruncateOverfullMscx().run(doc, Context())
-        self.assertEqual(result.changed, 0)
+        before = doc.state_hash()
+        trace = []
+        report = run_phase(doc, [TruncateOverfullMscx()], Context(), Phase.DISPLAY, trace=trace)
+        after = doc.state_hash()
+
+        self.assertEqual(report.changes, 1)
+        self.assertNotEqual(before, after)
         self.assertIsNone(doc.root.find(".//Measure").get("len"))
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0].round, 1)
+        self.assertEqual(trace[0].changed, 1)
+        self.assertEqual(trace[0].hash_before, before[:12])
+        self.assertEqual(trace[0].hash_after, after[:12])
+
+        second = TruncateOverfullMscx().run(doc, Context())
+        self.assertEqual(second.changed, 0)
+        self.assertEqual(doc.state_hash(), after)
 
     def test_second_staff_inherits_top_staff_three_four_meter(self):
         quarter = "<Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note></Chord>"

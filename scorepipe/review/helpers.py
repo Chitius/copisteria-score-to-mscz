@@ -211,6 +211,21 @@ def parse_accepted_verifier_specs(raw_specs: list[str] | tuple[str, ...] | None)
     return parsed
 
 
+def _unstable_phases(report_path: Path) -> list[str]:
+    """Phase names explicitly reported as not reaching a fixed point."""
+    if not report_path.is_file():
+        return []
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [
+        str(phase.get("phase") or "unknown")
+        for phase in data.get("phases") or []
+        if isinstance(phase, dict) and phase.get("stable") is False
+    ]
+
+
 def _report_violations(report_path: Path) -> list[dict] | None:
     """Return the ``verifier`` list of a scorepipe report, or ``None`` if unreadable."""
     if not report_path.is_file():

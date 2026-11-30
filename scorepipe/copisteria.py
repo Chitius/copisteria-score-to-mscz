@@ -289,8 +289,12 @@ def extract_pdf_pages(
     *,
     page_range: str | None = None,
     dpi: int = RENDER_DPI,
+    force: bool = False,
 ) -> list[Path]:
-    """Write requested PDF pages as greyscale PNGs inside ``out_dir``."""
+    """Write requested PDF pages as greyscale PNGs inside ``out_dir``.
+
+    Existing page images are reused by default; ``force`` explicitly invalidates that cache.
+    """
     from PIL import Image
 
     pdf_path = Path(pdf).resolve()
@@ -310,7 +314,7 @@ def extract_pdf_pages(
         turn = rotations.get(number, 0)
         stem = f"{prefix_stem}_p{number:0{width}d}" + (f"_r{turn}" if turn else "")
         target = target_dir / f"{stem}.png"
-        if not target.is_file():
+        if force or not target.is_file():
             page_width, page_height = sizes.get(number, (0.0, 0.0))
             page_dpi = page_render_dpi(page_width, page_height, dpi)
             temp_prefix = target_dir / f".{stem}"
@@ -383,6 +387,7 @@ def run_copisteria(
     device: str | None = None,
     page_range: str | None = None,
     dpi: int = RENDER_DPI,
+    force: bool = False,
 ) -> tuple[Path, list[str]]:
     """Extract PDF pages and run upstream ``copisteria.pipeline`` into ``<work_dir>/copisteria``."""
     repo_path = Path(repo).resolve()
@@ -395,7 +400,7 @@ def run_copisteria(
     raw_dir = work / "copisteria"
     raw_dir.mkdir(parents=True, exist_ok=True)
 
-    page_paths = extract_pdf_pages(pdf, pages_dir, page_range=page_range, dpi=dpi)
+    page_paths = extract_pdf_pages(pdf, pages_dir, page_range=page_range, dpi=dpi, force=force)
     command = build_copisteria_command(
         omr_python, page_paths, raw_dir, detector=detector, device=device
     )

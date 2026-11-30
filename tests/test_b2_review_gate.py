@@ -129,6 +129,9 @@ class _ReviewHarness(unittest.TestCase):
         render_pages=None,
         extra_args: tuple[str, ...] = (),
         facts_payload: dict | None = None,
+        pdf_page_count: int = 1,
+        write_facts: bool = True,
+        write_render: bool = True,
     ):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -138,12 +141,13 @@ class _ReviewHarness(unittest.TestCase):
         shutil.copyfile(FIXTURE, pages / "page1.musicxml")
         facts_dir = work / "facts"
         facts_dir.mkdir()
-        (facts_dir / "agent-page1.json").write_text(
-            json.dumps(
-                facts_payload or {"producer": {"name": "agent-visual", "pages": [1]}}
-            ),
-            encoding="utf-8",
-        )
+        if write_facts:
+            (facts_dir / "agent-page1.json").write_text(
+                json.dumps(
+                    facts_payload or {"producer": {"name": "agent-visual", "pages": [1]}}
+                ),
+                encoding="utf-8",
+            )
         source = work / "source.pdf"
         source.write_bytes(b"draft")
         outdir = work / "out"
@@ -159,14 +163,15 @@ class _ReviewHarness(unittest.TestCase):
                     return forced_exit
                 _write_run(command, reviewed_payload)
                 return reviewed_exit
-            Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+            if write_render:
+                Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
             return 0
 
         def default_render_pages(pdf, out_pages):
-            return 1
+            return pdf_page_count
 
         with (
-            patch.object(review_script, "_pdf_pages", return_value=1),
+            patch.object(review_script, "_pdf_pages", return_value=pdf_page_count),
             patch.object(review_script, "_render_pages", side_effect=render_pages or default_render_pages),
             patch.object(review_script, "find_musescore", return_value="musescore"),
             patch.object(review_script, "_run", side_effect=fake_run),
@@ -211,6 +216,88 @@ def _write_run(command: list[str], payload: dict) -> None:
         Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
 
 
+class SkipFactsTest(_ReviewHarness):
+    def test_existing_agent_page_files_are_an_error_instead_of_being_injected(self):
+        code, report, _delivery, _outdir, calls = self._run_review(
+            extra_args=("--skip-facts",)
+        )
+        self.assertEqual(code, 1)
+        self.assertFalse(report["ready"])
+        self.assertIn("--skip-facts conflicts", report["blockers"][0])
+        self.assertEqual([call for call in calls if "scorepipe.cli" in call], [])
+
+    def test_skip_without_page_files_still_applies_only_explicit_cli_credits(self):
+        code, report, _delivery, outdir, _calls = self._run_review(
+            write_facts=False,
+            extra_args=("--skip-facts", "--title", "CLI title"),
+        )
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertTrue(report["facts_skipped"])
+        facts = json.loads((outdir / "facts.json").read_text(encoding="utf-8"))
+        self.assertEqual(facts["credits"], [{"type": "title", "text": "CLI title"}])
+        self.assertEqual(facts["marks"], [])
+        self.assertTrue(any("only explicit CLI credits" in finding for finding in report["findings"]))
+
+
+class FixedPointGateTest(_ReviewHarness):
+    def test_unstable_reviewed_phase_is_an_explicit_blocker(self):
+        code, report, _delivery, _outdir, _calls = self._run_review(
+            reviewed_payload={
+                "verifier": [],
+                "phases": [{"phase": "structural", "stable": False}],
+            },
+            reviewed_exit=1,
+        )
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["reviewed_unstable_phases"], ["structural"])
+        self.assertTrue(any("did not reach a fixed point" in item for item in report["blockers"]))
+
+    def test_unstable_forced_phase_cannot_be_promoted(self):
+        code, report, _delivery, _outdir, _calls = self._run_review(
+            forced_payload={
+                "verifier": [],
+                "phases": [{"phase": "display", "stable": False}],
+            },
+            forced_exit=1,
+        )
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["forced_truncation"]["unstable_phases"], ["display"])
+        self.assertIn("forced-truncation copy is not clean/complete", report["blockers"])
+
+
+class DeliveryEvidenceGateTest(_ReviewHarness):
+    def test_renderer_zero_without_pdf_is_a_blocker(self):
+        code, report, _delivery, _outdir, _calls = self._run_review(write_render=False)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["render_exit"], 1)
+        self.assertIn("without a non-empty score.pdf", report["render_error"])
+        self.assertNotIn("pdf", report["artifacts"])
+        self.assertTrue(any("without a non-empty score.pdf" in item for item in report["blockers"]))
+
+    def test_unknown_fact_part_is_blocked_before_the_pipeline(self):
+        facts_payload = {
+            "producer": {"name": "agent-visual", "pages": [1]},
+            "marks": [
+                {
+                    "measure": 1,
+                    "page": 1,
+                    "part": "P9",
+                    "text": "Allegro",
+                    "evidence": "printed tempo",
+                    "bbox": [10, 10, 50, 20],
+                }
+            ],
+        }
+        code, report, _delivery, _outdir, calls = self._run_review(facts_payload=facts_payload)
+        self.assertEqual(code, 2, report["blockers"])
+        self.assertFalse(report["ready"])
+        self.assertTrue(any("unknown part 'P9'" in item for item in report["blockers"]))
+        self.assertEqual([call for call in calls if "scorepipe.cli" in call], [])
+
+
 class StaleFactsGateTest(_ReviewHarness):
     def test_facts_merged_from_another_pdf_exit_two_and_never_run_the_pipeline(self):
         facts_payload = {
@@ -224,6 +311,21 @@ class StaleFactsGateTest(_ReviewHarness):
         self.assertFalse(report["ready"])
         self.assertTrue(
             any("different source PDF" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+        self.assertEqual([call for call in calls if "scorepipe.cli" in call], [])
+
+    def test_omr_missing_page_is_a_blocker_even_when_facts_and_images_are_complete(self):
+        code, report, _delivery, _outdir, calls = self._run_review(
+            pdf_page_count=2,
+            facts_payload={"producer": {"name": "agent-visual", "pages": [1, 2]}},
+            extra_args=("--allow-combined-pages",),
+        )
+
+        self.assertEqual(code, 2, report["blockers"])
+        self.assertFalse(report["ready"])
+        self.assertTrue(
+            any("missing PDF page(s): [2]" in blocker for blocker in report["blockers"]),
             report["blockers"],
         )
         self.assertEqual([call for call in calls if "scorepipe.cli" in call], [])

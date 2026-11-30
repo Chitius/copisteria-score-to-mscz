@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from scorepipe.cli import main
 from scorepipe.core.document import Document
 from scorepipe.core.invariants import (
     duplicate_ties,
@@ -33,6 +34,16 @@ class PipelineTest(unittest.TestCase):
         # a second pass over the repaired document must find nothing
         second = run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, verifiers=[])
         self.assertEqual(second.phases[0].changes, 0)
+
+    def test_unstable_phase_makes_cli_fail_even_when_verifier_is_clean(self):
+        code = main([str(FIXTURE), "--check", "--max-rounds", "1"])
+        self.assertEqual(code, 1)
+
+    def test_nonpositive_max_rounds_is_rejected(self):
+        for value in ("0", "-1"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as raised:
+                main([str(FIXTURE), "--check", "--max-rounds", value])
+            self.assertEqual(raised.exception.code, 2)
 
     def test_verifiers_are_clean_after_repair(self):
         doc = Document.load(FIXTURE)

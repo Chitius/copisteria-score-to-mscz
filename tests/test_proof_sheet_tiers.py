@@ -60,6 +60,26 @@ class LengthMeasuresTest(unittest.TestCase):
             )
             self.assertEqual(length_measures(report, 0, 130), [42, 76])
 
+    def test_forced_report_merges_source_length_findings_without_duplicates(self):
+        from scorepipe.proof_sheet import length_measures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.json"
+            report.write_text(
+                json.dumps(
+                    {
+                        "verifier": [{"code": "mscx-measure-length", "measure": 42}],
+                        "source_verifier": [
+                            {"code": "measure-length", "measure": 42},
+                            {"code": "tuplet-length", "measure": 76},
+                            {"code": "duplicate-tie", "measure": 12},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(length_measures(report, 0, 130), [42, 76])
+
 
 class ScanReconcileTest(unittest.TestCase):
     def test_missed_final_barline_is_closed_at_the_staff_edge(self):

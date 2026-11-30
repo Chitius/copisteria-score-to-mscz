@@ -40,6 +40,7 @@ class TruncateOverfullMscx:
                 # A stale irregular length longer than the nominal signature.
                 measure.attrib.pop("len", None)
                 target = meter
+                changed += 1
             for voice in doc.voices(measure):
                 if not voice.findall("Chord") and not voice.findall("Rest"):
                     continue

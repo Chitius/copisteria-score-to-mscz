@@ -1345,6 +1345,12 @@ class OperatorScriptBudgetTest(unittest.TestCase):
             ):
                 self.assertEqual(convert_script._pdf_pages(pdf), 2)
             self._assert_contract(calls[-1][1], process_module.PDFINFO_TIMEOUT)
+            with (
+                mock.patch("shutil.which", return_value="/poppler/pdfinfo"),
+                _capture_subprocess(calls, returncode=1, stdout="broken PDF"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "pdfinfo failed: broken PDF"):
+                    convert_script._pdf_pages(pdf)
 
     def test_preflight_probe_keeps_its_failed_check_contract(self):
         calls: list = []

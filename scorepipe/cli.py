@@ -18,7 +18,7 @@ from .core.pass_base import Context, Phase
 from .core.pipeline import RunReport, run_display, run_pipeline
 from .core.registry import validate_all
 from .corrections import apply_corrections, validate_corrections, verify_corrections
-from .facts import validate_facts
+from .facts import load_facts, validate_fact_targets, validate_facts
 from .loader import MergedPages, load_pages, merge_pages
 from .mscz_export import export_and_display
 from .notation_patches import (
@@ -31,6 +31,7 @@ from .notation_patches import (
 from .omr import run_omr
 from .passes import DISPLAY_PASSES, INJECT_PASSES, STRUCTURAL_PASSES
 from .producers import resolve as resolve_producer
+from .review_excerpt import check_source_hashes, sha256_file
 
 #: Patch ops written *after* the pipeline fixpoint: they add directions/notations the structural
 #: passes must not rewrite.  ``tuplet`` (rewrites durations before the fixpoint) and ``clef`` (must
@@ -75,6 +76,46 @@ def _read_pages(path: Path) -> MergedPages:
         return load_pages(path)
     except UNREADABLE_ERRORS as error:
         raise UnreadableScore(path, error) from error
+
+
+def _source_hash_problems(payload: dict, source: Path, label: str) -> list[str]:
+    """Check the source digest that this input shape can establish independently."""
+    if source.is_dir():
+        producer = payload.get("producer") if isinstance(payload.get("producer"), dict) else {}
+        declared_xml = payload.get("musicxml_sha256") or producer.get("musicxml_sha256")
+        if isinstance(declared_xml, str) and declared_xml.strip():
+            print(
+                f"warning: {label}: musicxml_sha256 cannot be independently verified "
+                "for page-directory input; skipping that check"
+            )
+        return []
+    if source.suffix.lower() == ".pdf":
+        return check_source_hashes(payload, pdf_sha256=sha256_file(source))
+    if source.suffix.lower() in (".musicxml", ".xml"):
+        return check_source_hashes(payload, musicxml_sha256=sha256_file(source))
+    return []
+
+
+def _reject_mscz_incompatible_args(parser: argparse.ArgumentParser, args) -> None:
+    """The .mscz branch only runs display passes; reject MusicXML/OMR-only options."""
+    unsupported = (
+        ("--facts", args.facts),
+        ("--layout", args.layout),
+        ("--patches", args.patches),
+        ("--title", args.title),
+        ("--composer", args.composer),
+        ("--omr", args.omr),
+        ("--omr-dir", args.omr_dir),
+        ("--compare-golden", args.compare_golden),
+        ("--truncate-overfull", args.truncate_overfull),
+        ("--mscz-out", args.mscz_out),
+        ("--musescore", args.musescore),
+        ("--repair-measure-length", args.repair_measure_length),
+        ("--pad-last-measure", args.pad_last_measure),
+    )
+    for option, value in unsupported:
+        if value:
+            parser.error(f"{option} is not supported for .mscz input")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,8 +176,8 @@ def _run(argv: list[str] | None = None) -> int:
         help="trim overfull voices for an editable .mscz; may delete/shorten notes and rests; requires --mscz-out",
     )
     args = parser.parse_args(argv)
-    if args.truncate_overfull and (not args.mscz_out or args.check):
-        parser.error("--truncate-overfull requires --mscz-out and cannot be used with --check")
+    if args.max_rounds < 1:
+        parser.error("--max-rounds must be at least 1")
 
     groups = {
         Phase.STRUCTURAL: STRUCTURAL_PASSES,
@@ -159,29 +200,62 @@ def _run(argv: list[str] | None = None) -> int:
 
     path = Path(args.input)
     if path.suffix.lower() == ".mscz":
+        _reject_mscz_incompatible_args(parser, args)
         return _run_mscz(_read_mscz(path), args)
+    if args.truncate_overfull and (not args.mscz_out or args.check):
+        parser.error("--truncate-overfull requires --mscz-out and cannot be used with --check")
 
     facts = {}
     accepted_corrections: list[dict] = []
     layout = None
     if args.layout:
         layout = json.loads(Path(args.layout).read_text(encoding="utf-8-sig"))
-    producer = resolve_producer(args.facts, layout=layout)
-    if producer is not None:
-        if Path(args.facts).suffix.lower() == ".pdf" and layout is None:
-            print("facts: PDF text layer has no --layout, so no marks will be produced")
-        produced = producer.produce(path)
-        facts = {"marks": produced.marks, "credits": produced.credits, "parts": produced.parts}
+    if args.facts and Path(args.facts).suffix.lower() not in (".pdf", ".txt", ".tsv"):
+        # JSON facts are loaded once: the producer and the provenance gate must see the same payload.
+        facts_payload = load_facts(args.facts)
+        hash_problems = _source_hash_problems(facts_payload, path, "facts")
+        if hash_problems:
+            for problem in hash_problems:
+                print(f"facts: {problem}")
+            return 1
+        facts = {
+            "marks": facts_payload.get("marks") or [],
+            "credits": facts_payload.get("credits") or [],
+            "parts": facts_payload.get("parts") or [],
+        }
         accepted_corrections = [
-            item for item in (produced.corrections or []) if item.get("status") == "accepted"
+            item
+            for item in (facts_payload.get("corrections") or [])
+            if item.get("status") == "accepted"
         ]
+    else:
+        producer = resolve_producer(args.facts, layout=layout)
+        if producer is not None:
+            if Path(args.facts).suffix.lower() == ".pdf" and layout is None:
+                print("facts: PDF text layer has no --layout, so no marks will be produced")
+            produced = producer.produce(path)
+            facts = {"marks": produced.marks, "credits": produced.credits, "parts": produced.parts}
+            accepted_corrections = [
+                item for item in (produced.corrections or []) if item.get("status") == "accepted"
+            ]
     credits = facts.setdefault("credits", [])
     if args.title:
         credits.append({"type": "title", "text": args.title})
     if args.composer:
         credits.append({"type": "composer", "text": args.composer})
-    for problem in validate_facts(facts):
+    fact_problems = validate_facts(facts)
+    for problem in fact_problems:
         print(f"facts: {problem}")
+    if fact_problems:
+        return 1
+
+    patches_payload = load_patches(args.patches) if args.patches else None
+    if patches_payload is not None:
+        hash_problems = _source_hash_problems(patches_payload, path, "patches")
+        if hash_problems:
+            for problem in hash_problems:
+                print(f"patches: {problem}")
+            return 1
 
     pages = None
     if args.omr:
@@ -198,6 +272,11 @@ def _run(argv: list[str] | None = None) -> int:
         pages = merged
     else:
         doc = _read_musicxml(path)
+    target_problems = validate_fact_targets(facts, doc)
+    for problem in target_problems:
+        print(f"facts: {problem}")
+    if target_problems:
+        return 1
     if accepted_corrections:
         correction_problems = validate_corrections(
             accepted_corrections, doc, require_acceptance=True
@@ -209,8 +288,7 @@ def _run(argv: list[str] | None = None) -> int:
     tuplets_payload = None
     direction_payload = None
     clefs_payload = None
-    if args.patches:
-        patches_payload = load_patches(args.patches)
+    if patches_payload is not None:
         problems = validate_patches(patches_payload, doc, require_acceptance=True)
         if problems:
             for problem in problems:
@@ -359,6 +437,8 @@ def _run(argv: list[str] | None = None) -> int:
             _write_report(report, args.report)
             if display_report.verifier:
                 status = 1
+    if any(not phase.stable for phase in report.phases):
+        status = 1
     return status
 
 
@@ -367,13 +447,14 @@ def _run_mscz(archive: MsczArchive, args) -> int:
     report = run_display(archive.document, ctx, DISPLAY_PASSES, MSCX_VERIFIERS, args.max_rounds)
     _print_report(report, args.trace)
     _write_report(report, args.report)
+    failed = bool(report.verifier) or any(not phase.stable for phase in report.phases)
     if args.check:
-        return 0 if not report.verifier else 1
+        return 1 if failed else 0
     if args.output:
         archive.save(args.output)
     else:
         print("mscz: pass -o to write the repaired container")
-    return 0 if not report.verifier else 1
+    return 1 if failed else 0
 
 
 def _print_report(report: RunReport, trace: bool) -> None:

@@ -10,7 +10,7 @@ from scorepipe.cli import main
 from scorepipe.core.invariants import redundant_time_signatures
 from scorepipe.core.pass_base import Context
 from scorepipe.core.pipeline import run_pipeline
-from scorepipe.loader import load_pages, merge_pages
+from scorepipe.loader import load_pages, merge_pages, page_coverage_errors
 from scorepipe.passes import STRUCTURAL_PASSES
 
 PAGES = Path(__file__).parent / "fixtures" / "pages"
@@ -24,6 +24,21 @@ class LoaderTest(unittest.TestCase):
         self.assertEqual(numbers, ["1", "2", "3", "4"])
         self.assertEqual(merged.page_of_measure(1), 1)
         self.assertEqual(merged.page_of_measure(3), 2)
+
+    def test_page_coverage_checks_page_numbers_not_only_file_count(self):
+        paths = ["score_p01.musicxml", "score_p03.musicxml"]
+        problems = page_coverage_errors(paths, 2)
+        self.assertTrue(any("missing PDF page(s): [2]" in problem for problem in problems))
+        self.assertTrue(any("score_p03.musicxml" in problem for problem in problems))
+        self.assertEqual(page_coverage_errors(["score_p2.musicxml"], 1, first_page=2), [])
+
+    def test_page_coverage_rejects_duplicates_and_ignores_rotation_suffixes(self):
+        problems = page_coverage_errors(
+            ["score_p01_r90.musicxml", "score_p01_r270.musicxml"], 1
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("duplicate OMR MusicXML", problems[0])
+        self.assertEqual(page_coverage_errors(["score_p01_r270.musicxml"], 1), [])
 
     def test_pipeline_cleans_page_join_duplicates(self):
         merged = load_pages(PAGES)

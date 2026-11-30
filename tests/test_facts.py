@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
+from scorepipe.core.directions import direction_onsets
 from scorepipe.core.document import Document
 from scorepipe.core.pass_base import Context
 from scorepipe.core.pipeline import run_pipeline
+from scorepipe.facts import validate_fact_targets
 from scorepipe.passes import INJECT_PASSES, STRUCTURAL_PASSES
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
@@ -37,6 +40,42 @@ class ApplyFactsTest(unittest.TestCase):
         self.assertGreater(first.changes, 0)
         second = run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
         self.assertEqual(second.changes, 0)
+
+    def test_same_words_at_different_beats_are_both_inserted(self):
+        doc = Document.load(FIXTURE)
+        ctx = Context(
+            facts={
+                "marks": [
+                    {"measure": 1, "beat": 0, "text": "rit."},
+                    {"measure": 1, "beat": 2, "text": "rit."},
+                ]
+            }
+        )
+        run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
+        measure = doc.measures()[0]
+        onsets = direction_onsets(measure)
+        directions = [
+            direction
+            for direction in measure.findall("direction")
+            if direction.findtext("direction-type/words") == "rit."
+        ]
+        self.assertEqual(sorted(onsets[id(direction)] for direction in directions), [0, 8])
+        again = run_pipeline(
+            doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[]
+        )
+        self.assertEqual(again.changes, 0)
+
+    def test_equivalent_words_at_the_same_beat_are_idempotent(self):
+        doc = Document.load(FIXTURE)
+        mark = {"measure": 1, "beat": 1, "text": "rit."}
+        ctx = Context(facts={"marks": [mark, dict(mark)]})
+        run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
+        self.assertEqual(len(list(doc.root.iter("words"))), 1)
+        again = run_pipeline(
+            doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[]
+        )
+        self.assertEqual(again.changes, 0)
+        self.assertEqual(len(list(doc.root.iter("words"))), 1)
 
     def test_rehearsal_without_words_is_idempotent(self):
         doc = Document.load(FIXTURE)
@@ -114,6 +153,59 @@ class ApplyFactsTest(unittest.TestCase):
         ctx = Context(facts={"marks": [{"measure": 1, "text": "Allegro q = 72", "tempo": 72}]})
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
         self.assertEqual([w.text for w in doc.root.iter("words")], ["Allegro ♩ = 72"])
+
+
+class FactTargetValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = Document(
+            ElementTree.fromstring(
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>One</part-name></score-part>'
+                '<score-part id="P2"><part-name>Two</part-name></score-part>'
+                '</part-list>'
+                '<part id="P1"><measure number="1"/><measure number="2"/></part>'
+                '<part id="P2"><measure number="1"/></part>'
+                '</score-partwise>'
+            )
+        )
+
+    def test_unknown_mark_and_part_ids_are_reported(self):
+        facts = {
+            "marks": [{"part": "P9", "measure": 1, "text": "rit."}],
+            "parts": [{"part": "P8", "name": "Unknown"}],
+        }
+        self.assertEqual(
+            validate_fact_targets(facts, self.doc),
+            ["marks[0]: unknown part 'P9'", "parts[0]: unknown part 'P8'"],
+        )
+
+    def test_mark_measure_bounds_use_the_resolved_part(self):
+        facts = {
+            "marks": [
+                {"part": "P1", "measure": 2, "text": "valid"},
+                {"part": "P1", "measure": 3, "text": "too late"},
+                {"part": "P2", "measure": 2, "text": "too late"},
+            ]
+        }
+        self.assertEqual(
+            validate_fact_targets(facts, self.doc),
+            [
+                "marks[1]: measure 3 exceeds 2 for part 'P1'",
+                "marks[2]: measure 2 exceeds 1 for part 'P2'",
+            ],
+        )
+
+    def test_missing_or_empty_part_uses_the_default_part_without_mutation(self):
+        facts = {
+            "marks": [
+                {"measure": 2, "text": "rit."},
+                {"part": "", "measure": 1, "text": "dolce"},
+            ],
+            "parts": [{"name": "Piano"}, {"part": "", "abbreviation": "Pno."}],
+        }
+        before = self.doc.state_hash()
+        self.assertEqual(validate_fact_targets(facts, self.doc), [])
+        self.assertEqual(self.doc.state_hash(), before)
 
 
 if __name__ == "__main__":

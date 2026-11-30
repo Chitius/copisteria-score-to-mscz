@@ -380,6 +380,7 @@ class PageOrderTest(unittest.TestCase):
             "page-10.svg": (10, "page-10.svg"),
             "score_p1.musicxml": (1, "score_p1.musicxml"),
             "score_p10.musicxml": (10, "score_p10.musicxml"),
+            "score_p01_r270.musicxml": (1, "score_p01_r270.musicxml"),
             "-1.svg": (1, "-1.svg"),
             "-10.svg": (10, "-10.svg"),
             "cover.png": (0, "cover.png"),

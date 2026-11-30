@@ -13,7 +13,30 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from .core.document import Document
+from .core.page_order import page_number
 from .core.page_order import page_sort_key as page_order_key
+
+
+def page_coverage_errors(
+    paths: list[str | Path], page_count: int, *, first_page: int = 1
+) -> list[str]:
+    """Return missing, duplicate and out-of-range OMR page files for the requested PDF range."""
+    expected = set(range(first_page, first_page + page_count))
+    found: dict[int, list[str]] = {}
+    for path in paths:
+        found.setdefault(page_number(path), []).append(Path(path).name)
+    problems = []
+    missing = sorted(expected - set(found))
+    unexpected = sorted(set(found) - expected)
+    duplicates = sorted(number for number, names in found.items() if len(names) > 1)
+    if missing:
+        problems.append(f"OMR page coverage is missing PDF page(s): {missing}")
+    if unexpected:
+        names = [name for number in unexpected for name in found[number]]
+        problems.append(f"OMR page files are outside the requested PDF page range: {names}")
+    if duplicates:
+        problems.append(f"duplicate OMR MusicXML files for PDF page(s): {duplicates}")
+    return problems
 
 
 @dataclass

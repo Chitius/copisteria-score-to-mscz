@@ -212,6 +212,32 @@ class PartMetadataTest(unittest.TestCase):
         rest = doc.staves()[0].findall("Measure")[0].find("voice/Rest")
         self.assertEqual(rest.findtext("visible"), "0")
 
+    def test_adding_pickup_padding_to_a_hidden_rest_reports_a_change(self):
+        from scorepipe.core.pass_base import Phase
+        from scorepipe.core.pipeline import run_phase
+
+        doc = self._pickup(PART_WITH_IDS)
+        rest = doc.staves()[0].find("Measure/voice/Rest")
+        rest.insert(0, ElementTree.fromstring("<visible>0</visible>"))
+        before = doc.state_hash()
+        trace = []
+        report = run_phase(doc, [HidePickupLeadingRest()], Context(), Phase.DISPLAY, trace=trace)
+        after = doc.state_hash()
+
+        self.assertEqual(report.changes, 1)
+        self.assertNotEqual(before, after)
+        self.assertIsNotNone(rest.find("pickupPadding"))
+        self.assertEqual(rest.findtext("visible"), "0")
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0].round, 1)
+        self.assertEqual(trace[0].changed, 1)
+        self.assertEqual(trace[0].hash_before, before[:12])
+        self.assertEqual(trace[0].hash_after, after[:12])
+
+        second = HidePickupLeadingRest().run(doc, Context())
+        self.assertEqual(second.changed, 0)
+        self.assertEqual(doc.state_hash(), after)
+
     @staticmethod
     def _fragmented(part: str) -> MsxcDocument:
         return document(

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scorepipe.loader import page_coverage_errors  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
@@ -28,6 +29,8 @@ from scorepipe.core.process import (  # noqa: E402
     command_label,
     run_tool,
 )
+from scorepipe.notation_patches import load_patches  # noqa: E402
+from scorepipe.review_excerpt import check_source_hashes, sha256_file  # noqa: E402
 
 harden_stdout()
 
@@ -107,6 +110,8 @@ def _pdf_pages(pdf: Path) -> int | None:
     if not binary:
         return None
     completed = run_tool([binary, str(pdf)], timeout=PDFINFO_TIMEOUT, what="pdfinfo")
+    if completed.returncode != 0:
+        raise RuntimeError(f"pdfinfo failed: {(completed.stderr or completed.stdout or '').strip()[:400]}")
     for line in completed.stdout.splitlines():
         if line.lower().startswith("pages:"):
             try:
@@ -169,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-rounds", type=int, default=32)
     parser.add_argument("--force", action="store_true", help="replace existing delivery artifacts")
     args = parser.parse_args(argv)
+    if args.max_rounds < 1:
+        parser.error("--max-rounds must be at least 1")
 
     if args.env and not Path(args.env).is_file():
         # An explicit --env that does not exist is a typo, not "no defaults": the autodetected
@@ -181,6 +188,25 @@ def main(argv: list[str] | None = None) -> int:
     pdf = Path(args.pdf).expanduser().resolve()
     if not pdf.is_file():
         parser.error(f"PDF not found: {pdf}")
+
+    # Load each input envelope once and reject facts/patches written against another source PDF
+    # before spending time on OMR or invoking the repair pipeline.
+    facts_payload = {}
+    if args.facts:
+        facts_payload = json.loads(Path(args.facts).read_text(encoding="utf-8-sig"))
+    patches_payload = load_patches(args.patches) if args.patches else None
+    if args.facts or patches_payload is not None:
+        pdf_sha256 = sha256_file(pdf)
+        hash_failed = False
+        for label, payload in (("facts", facts_payload), ("patches", patches_payload)):
+            if payload is None:
+                continue
+            for problem in check_source_hashes(payload, pdf_sha256=pdf_sha256):
+                print(f"error: {label}: {problem}", file=sys.stderr)
+                hash_failed = True
+        if hash_failed:
+            return 1
+
     outdir = Path(args.outdir or (pdf.with_name(pdf.stem + "_deliver"))).resolve()
     work = Path(args.work_dir or (outdir / "work")).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -237,17 +263,19 @@ def main(argv: list[str] | None = None) -> int:
             detector=args.detector,
             device=args.device,
             page_range=args.page_range,
+            force=args.force,
         )
 
     expected_pages = _pdf_pages(pdf)
+    first_page = 1
     if expected_pages is not None and args.page_range and _parse_page_range is not None:
         first_page, last_page = _parse_page_range(args.page_range, expected_pages)
         expected_pages = last_page - first_page + 1
-    actual_pages = len(list(page_dir.glob("*.musicxml")))
-    if expected_pages is not None and actual_pages != expected_pages:
-        raise RuntimeError(
-            f"page coverage mismatch: PDF has {expected_pages} pages, OMR wrote {actual_pages} page MusicXML files"
-        )
+    page_paths = list(page_dir.glob("*.musicxml"))
+    if expected_pages is not None:
+        problems = page_coverage_errors(page_paths, expected_pages, first_page=first_page)
+        if problems:
+            raise RuntimeError("page coverage mismatch: " + "; ".join(problems))
 
     musicxml = outdir / "score.musicxml"
     report = outdir / "report.json"
@@ -274,9 +302,6 @@ def main(argv: list[str] | None = None) -> int:
     # Passing --title/--composer on the command line *and* --arranger through a facts file used to
     # interleave the two channels (arranger first), which moved the MuseScore title frame after
     # measure 1.  One file also makes delivery.json's audit trail show all four credits.
-    facts_payload = {}
-    if args.facts:
-        facts_payload = json.loads(Path(args.facts).read_text(encoding="utf-8-sig"))
     credits = facts_payload.setdefault("credits", [])
     for credit_type, text in (
         ("title", args.title),
@@ -313,6 +338,11 @@ def main(argv: list[str] | None = None) -> int:
             cwd=Path(__file__).resolve().parents[1],
             tolerate=True,
         )
+    pdf_written = bool(pdf_out and pdf_out.is_file() and pdf_out.stat().st_size > 0)
+    if render_exit == 0 and not pdf_written:
+        # A successful process exit is not a successful render when the requested artifact is absent.
+        print(f"error: renderer exited 0 but wrote no non-empty PDF: {pdf_out}", file=sys.stderr)
+        render_exit = 1
 
     manifest = {
         "skill": "copisteria-score-to-mscz",
@@ -332,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
         "artifacts": {
             "musicxml": str(musicxml) if musicxml.exists() else None,
             "mscz": str(mscz) if mscz and mscz.exists() else None,
-            "pdf": str(pdf_out) if pdf_out and pdf_out.exists() else None,
+            "pdf": str(pdf_out) if pdf_written else None,
             "report": str(report) if report.exists() else None,
         },
     }
@@ -342,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"musicxml: {musicxml}")
     if mscz and mscz.exists():
         print(f"mscz:     {mscz}")
-    if pdf_out and pdf_out.exists():
+    if pdf_written:
         print(f"pdf:      {pdf_out}")
     print(f"report:   {report}")
     print(f"manifest: {outdir / 'delivery.json'}")
