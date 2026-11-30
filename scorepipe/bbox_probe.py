@@ -282,15 +282,17 @@ def annotate_page(
 
     dets = load_detections(dets_path)
     im = Image.open(image_path).convert("RGB")
+    # ``xyxy`` from copisteria is in *page-image pixels* -- the OMR input PNG, i.e. the PDF page
+    # rasterised at the dpi copisteria extracted it with (2480x3509 for A4 at 300 dpi), not PDF
+    # points.  So the overlay works in image pixels; ``px_per_pt`` is needed only to bring a
+    # ``pdf-points`` bbox into that same space.  ``scale`` is the points-to-pixels factor and is
+    # also the size of the "point" in the 20 pt / 190 pt slacks below.
     scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
     if bbox is not None:
         px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
-        x0_coord = float(bbox[0])
-        x1_coord = float(bbox[2])
         crop = im.crop(px_box)
     else:
-        x0_coord = 0.0
-        x1_coord = im.width / scale
+        px_box = (0, 0, im.width, im.height)
         crop = im
     if abs(zoom - 1.0) > 1e-6:
         crop = crop.resize(
@@ -302,13 +304,13 @@ def annotate_page(
     canvas.paste(crop, (0, pad))
     draw = ImageDraw.Draw(canvas)
 
-    def to_x(x_val: float) -> float:
-        return (x_val - x0_coord) * scale * zoom
+    def to_x(x_px: float) -> float:
+        return (x_px - px_box[0]) * zoom
 
     for det in dets:
         bx0, by0, bx1, by1 = (float(v) for v in det["xyxy"])
         xc = (bx0 + bx1) / 2.0
-        if not (x0_coord - 20 <= xc <= x1_coord + 20):
+        if not (px_box[0] - 20 * scale <= xc <= px_box[2] + 20 * scale):
             continue
         cls = str(det.get("cls") or "")
         if cls.startswith("barLine"):
@@ -343,7 +345,8 @@ def annotate_page(
                 if not merged or x - merged[-1] > 15:
                     merged.append(x)
             for idx, x in enumerate(merged[:-1]):
-                y_px = max(2, round((sys_entry["y"] - 190) * scale * zoom))
+                # 190 pt above the system, converted to this page's pixels.
+                y_px = max(2, round((sys_entry["y"] - 190 * scale) * zoom))
                 draw.text((to_x(x) + 4, y_px), str(number), fill=(0, 0, 255))
                 number += 1
     return canvas
@@ -460,10 +463,15 @@ def check_bbox_alignment(
                     threshold_dist = max_det_distance_pt * (dw / (pw / px_per_pt(dpi)))
                     unit = "px"
                 else:
-                    scale = 1.0 / px_per_pt(dpi) if bbox_space == "image-px" else 1.0
-                    cmp_box = [float(v) * scale for v in bbox]
-                    threshold_dist = max_det_distance_pt
-                    unit = "pt"
+                    # Sizes unknown: assume the detections were made on this same page image, so
+                    # ``xyxy`` is page pixels and the bbox has to reach that space before the
+                    # distance means anything.  The old code compared PDF points against pixels
+                    # (and "image-px" against points), a ~4x mismatch at 300 dpi that flagged
+                    # every correct bbox as far from its own detection.
+                    factor = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
+                    cmp_box = [float(v) * factor for v in bbox]
+                    threshold_dist = max_det_distance_pt * px_per_pt(dpi)
+                    unit = "px"
                 nearest = min(
                     _rect_distance(cmp_box, det["xyxy"])
                     for det in detections[page]

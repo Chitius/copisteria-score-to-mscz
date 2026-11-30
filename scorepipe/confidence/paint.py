@@ -102,7 +102,13 @@ def _draw_legend(image, rows: Sequence[dict], *, show_low: bool = False) -> None
 
 
 def _legend_origin(image, box_width: int, box_height: int, pad: int) -> tuple[int, int]:
-    """Put the legend in the emptiest corner so it covers no music or title."""
+    """Put the legend in the emptiest corner so it covers no music or title.
+
+    ``ImageStat.Stat(...).mean`` on a greyscale image is *brightness*: white paper is 255, ink is
+    0.  The emptiest corner is therefore the brightest one, so the mean has to be inverted before
+    taking the minimum.  (Minimising the raw mean picked the inkiest corner, which is why the
+    legend used to land on the music.)
+    """
     from PIL import ImageStat
 
     width, height = image.size
@@ -119,8 +125,9 @@ def _legend_origin(image, box_width: int, box_height: int, pad: int) -> tuple[in
         x, y = origin
         box = (x, y, min(width, x + box_width), min(height, y + box_height))
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
-            return 255.0
-        return float(sum(ImageStat.Stat(gray.crop(box)).mean))
+            return 0.0  # no room to measure: treat the corner as blank paper
+        brightness = float(sum(ImageStat.Stat(gray.crop(box)).mean))
+        return 255.0 - brightness
 
     return min(candidates, key=darkness)
 

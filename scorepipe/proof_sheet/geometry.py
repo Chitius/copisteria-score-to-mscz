@@ -229,7 +229,18 @@ def detect_rows(
             for (top, bottom), xs in zip(systems_scaled, rows)
         ]
     else:
-        cells = measure_cells(ink, systems, narrow_filter=narrow_filter)
+        # ``measure_cells`` runs on the downscaled mask, so its barlines and cell edges are in
+        # *mask* pixels while this function promises image coordinates -- exactly what the
+        # detections branch already fixes for its systems.  Without this scaling a 300 dpi scan
+        # (or an SVG fallback page) came back with every tinted cell squeezed into the top-left
+        # ``DETECT_WIDTH / image.width`` share of the page.
+        cells = [
+            [
+                (round(x0 * scale), round(y0 * scale), round(x1 * scale), round(y1 * scale))
+                for (x0, y0, x1, y1) in row
+            ]
+            for row in measure_cells(ink, systems, narrow_filter=narrow_filter)
+        ]
     return cells, systems_scaled, scale
 
 
