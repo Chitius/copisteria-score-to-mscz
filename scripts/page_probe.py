@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_vec = sub.add_parser(
         "vector-spans",
-        help="list dashed lines (8va/15ma brackets, cresc./rit. lines) a vector PDF anchors on a glyph or word",
+        help="list dashed lines (8va/15ma brackets, cresc./rit. lines) and solid Ped. pedal lines a vector PDF anchors on a glyph or word",
     )
     p_vec.add_argument("--pdf", required=True, help="source PDF (vector export; scans have no text layer)")
     p_vec.add_argument("--page", type=int, required=True, help="1-based page number")

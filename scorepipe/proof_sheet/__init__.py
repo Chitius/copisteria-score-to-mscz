@@ -2,9 +2,11 @@
 
 The symbol heat map (:mod:`scorepipe.confidence`) answers "which glyph looks doubtful".  This
 answers the other half: "do these bars say the same thing".  The left column is a MuseScore render
-of **that page's** MusicXML, not of the merged score -- the merged score paginates differently, so
-its page N is not the scan's page N.  Both columns tint the same bar in the same colour and carry
-the same global measure number, so a reader compares a bar against the same bar.
+of the **delivered score** (``score.mscz``, or the repaired ``score.musicxml`` when no ``.mscz``
+exists), paginated with page breaks that match the scan pages so its page N is the scan's page N;
+raw per-page OMR MusicXML is rendered only in the explicit ``--raw-pages`` debug mode.  Both
+columns tint the same bar in the same colour and carry the same global measure number, so a reader
+compares a bar against the same bar.
 
 Alignment is measured, never assumed.  The render column now uses MuseScore's own SVG export:
 ``<polyline class="BarLine">`` elements carry the exact vector geometry, so barlines and systems are

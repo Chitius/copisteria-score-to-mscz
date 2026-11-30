@@ -8,9 +8,9 @@
 ## 项目概览与文档入口
 
 - 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、上游 `copisteria` 适配）。
-- 运维脚本：`scripts/`（`preflight.py`、`convert.py`、`review.py`、`review_sheet.py`、`review_confidence.py`、`agent_facts.py`、`notation_patches.py`）。
+- 运维脚本：`scripts/`（`preflight.py`、`convert.py`、`review.py`、`review_sheet.py`、`review_confidence.py`、`agent_facts.py`、`notation_patches.py`、`page_probe.py`）。
 - 架构与规范：[`docs/DESIGN.md`](docs/DESIGN.md)、[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)、[`references/`](references/)。
-- 本地后续大项规划：[`TODO.md`](TODO.md)（本地私有，已写入 `.gitignore` 忽略，**不要提交**）。
+- 本地后续大项规划：本地文件 `TODO.md`（已写入 `.gitignore` 忽略，**不要提交**；干净克隆中没有此文件，故不提供链接）。
 
 ---
 
@@ -45,9 +45,9 @@
 - **`.mscx` 谱表节点**：真实文件里 `<Part><Staff>` 是乐器元数据节点（MuseScore 3 方言还带 `id="1"`），没有 `<Measure>`；取谱表一律用 `doc.staves()`，不要 `doc.root.iter("Staff")`。全小节休止的标准写法 `<Rest><durationType>measure</durationType><duration>3/4</duration>` 必须原样保留，不要重写成附点时值。
 - **MusicXML 有效拍号**：单点查询某小节生效拍号时用 `doc.effective_time_signature(measure)`，不要用 `doc.time_signature(measure) or (4.0, 4.0)`。
 - **MuseScore 多页导出排序**：超过 9 页时 MuseScore 输出 `-1.svg` .. `-10.svg`（不补零），必须用 `proof_sheet._page_sort_key` 数值排序，不能直接字典序 `sorted()`。
-- **循环变量作用域**：在 `page_restore.py` 等多段循环同函数里注意避免沿用上一段循环变量（如 `pitch` vs `start_pitch`）；处理 `direction` cursor 时务必覆盖 `note`、`backup`、`forward` 三类标签。
+- **循环变量作用域**：在 `scorepipe/passes/page_restore/` 等多段循环同函数里注意避免沿用上一段循环变量（如 `pitch` vs `start_pitch`）；处理 `direction` cursor 时务必覆盖 `note`、`backup`、`forward` 三类标签。
 - **环境配置一致性**：`preflight.py`、`convert.py`、`review.py` 均支持 `--env` 及自动读取 `env.local.json`，优先级为 `CLI 参数 > 环境变量 > env.local.json > 自动探测`。
-- **Schema 同步**：修改 `scorepipe/agent_facts.py` 或 `scorepipe/notation_patches.py` 的字段/枚举时，同步更新 `schemas/facts.schema.json` / `schemas/notation-patches.schema.json`，并运行 `tests/test_schema.py` 验证同步。
+- **Schema 同步**：修改 `scorepipe/agent_facts.py` 或 `scorepipe/notation_patches/` 包的字段/枚举时，同步更新 `schemas/facts.schema.json` / `schemas/notation-patches.schema.json`，并运行 `tests/test_schema.py` 验证同步。
 - **Windows / 非 ASCII 路径**：向 OpenCV / `pdfimages` / `copisteria` 传递的提取图片名保持纯 ASCII（`copisteria.safe_page_stem`）。
 - **控制台编码**：每个 operator 脚本入口都调用 `scorepipe.console.harden_stdout()`（`tests/test_console.py` 强制检查）；GBK 控制台下 `print` 到不可编码字符会抛 `UnicodeEncodeError`（`preflight.py` 曾因此在打印表格前崩掉）。只替换不可编码字符，不要改控制台编码，否则中文路径会变乱码。
 - **长度类 verifier code**：`measure-length` / `mscx-measure-length` / `tuplet-length` / `mscx-tuplet-length` 都表示"这一小节写出来的时值不对"（同一处超拍病灶的两个层级）。需要分组时**一律用** `scorepipe.core.invariants.LENGTH_CODES`——放过门（`review/helpers._only_overfull_violations`）、`timing-report`、对照图 `≠` 三处共用，禁止再手写 code 列表。

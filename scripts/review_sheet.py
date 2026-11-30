@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""One proof sheet per page: this page's render beside the scan, the same bars coloured.
+"""One proof sheet per page: the delivered render beside the scan, the same bars coloured.
 
     python scripts/review_sheet.py --pages out/song/work/copisteria --report out/song/report.json
-    python scripts/review_sheet.py --dir review/pages --musescore "C:/.../MuseScore4.exe"
+    python scripts/review_sheet.py --work-dir out/song/work --musescore "C:/.../MuseScore4.exe"
 
 A page is ``<stem>.musicxml`` + ``<stem>.reading.json`` + ``<stem>.png`` in the same directory (or
-the scan in a sibling ``pages/`` directory).  Each page is rendered on its own, so the left column
-is the same music as the right one; both sides are cut into measures by measured barlines and a
-bar that can be lined up gets the same colour and the same global measure number on both.
+the scan in a sibling ``pages/`` directory).  By default the whole delivered score (``score.mscz``,
+falling back to the repaired ``score.musicxml``; auto-discovered nearby or passed with ``--score``)
+is rendered once with page breaks matching the scan pages, so the left column is the file the user
+opens; ``--raw-pages`` renders each page's OMR MusicXML on its own for debugging.  Both sides are
+cut into measures by measured barlines and a bar that can be lined up gets the same colour and the
+same global measure number on both.
 
 Every page image is also bound into ``review-sheets.pdf`` (A4 landscape, page order), because one
 file is what a human opens.  A page whose bar counts cannot be reconciled is left untinted and

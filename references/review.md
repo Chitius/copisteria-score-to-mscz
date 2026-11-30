@@ -28,8 +28,13 @@ The loop writes `review-report.json` and exits 2 without running the **reviewed*
 - there are `unresolved` claims;
 - there are proposed `corrections`;
 - the source page count and rendered image count differ;
-- `facts` or `patches` declare a mismatched `source_pdf_sha256` (`pdf_sha256`);
+- `facts` or `patches` declare a mismatched `source_pdf_sha256` (`pdf_sha256`) — `merge` preserves
+  the pages' `producer.pdf_sha256`, so this compares the real source;
 - a notation patch fails validation.
+
+Earlier in the run, two page files that disagree on `producer.pdf_sha256` cannot be merged: the loop
+writes the disagreement as a `blocker` in `review-report.json` and exits 1 rather than picking one
+page's hash.
 
 A mechanical baseline (no agent facts, no patches) is still produced first when it is enabled, so
 the delivery keeps a clean comparison even when the reviewed version is blocked.
@@ -45,11 +50,12 @@ when it had to trim something: the root `score.mscz`/`score.pdf` become the trun
 copy, `rendered/` is rasterised again from it, and the untruncated reviewed tree moves to
 `semantic/` (root MusicXML stays the untruncated semantic master). A reviewed failure is tolerated
 only when every finding is a length complaint and the editable copy repairs it; any other verifier
-finding still blocks. "Length complaint" covers `measure-length` *and* `tuplet-length`: a tuplet
-that does not add up inside an overfull voice is the same OMR defect one level lower (one scan
-m42/m76), and the truncation pass retimes it. The tolerated codes are listed in the report's
-`findings` and in `reviewed_verifier_codes`. This keeps the page comparison byte-identical to the
-file the user opens.
+finding still blocks. "Length complaint" is the shared `LENGTH_CODES` set (`measure-length`,
+`mscx-measure-length`, `tuplet-length`, `mscx-tuplet-length`): a tuplet that does not add up inside
+an overfull voice is the same OMR defect one level lower (one scan m42/m76), and the truncation
+pass retimes it. The tolerated codes are listed in the report's `findings` and in
+`reviewed_verifier_codes`. This keeps the page comparison byte-identical to the file the user
+opens.
 
 Explicit overrides for an interim review:
 
@@ -107,9 +113,18 @@ pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha2
 paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
 `pipeline_exit` follows the root artifacts once the forced copy ships.
-`timing-report.json` compares `measure-length` / `mscx-measure-length` findings between the
-mechanical baseline and the reviewed output, with `introduced` and `resolved` lists. It reports
-`available: false` instead of inventing deltas when one of the two runs did not produce a report.
+`reviewed_pipeline_failures` records the reviewed run's `verify_patches` / `verify_corrections`
+notes (they live in `analysis`, not `verifier`, so they cannot be accepted away), while the
+`forced_truncation` object (when that tree ran) carries `pipeline_failures` and
+`source_verifier_count` for the forced tree. A page rasterisation failure is a `blockers` entry
+(`rendered pages failed: …`), not a finding, so it forces `ready: false`.
+`timing-report.json` compares the length findings between the mechanical baseline and the reviewed
+output. The length group is the shared `LENGTH_CODES` set — `measure-length`, `mscx-measure-length`,
+`tuplet-length` and `mscx-tuplet-length` — not only the two measure codes, and a forced-truncation
+report contributes both its `verifier` (delivered `.mscx`) and its `source_verifier` (untruncated
+MusicXML) findings, so a trimmed bar cannot look resolved. `introduced` and `resolved` list the
+per-bar deltas; it reports `available: false` instead of inventing deltas when one of the two runs
+did not produce a report.
 
 `forced-truncation/` is enabled by default. It is the reviewed score with overfull voices forced to
 the bar line so the measure can be opened and edited in MuseScore. It is **not** semantically
@@ -121,6 +136,20 @@ PDF. The default is to create this forced copy; use `--no-forced-truncation` onl
 run that intentionally omits the editable repair tree (the review then records that artifact as
 missing). If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
 blocked.
+
+Inside `forced-truncation/report.json`, `verifier` lists what is still wrong in the **delivered**
+(truncated) `.mscx`, while `source_verifier` lists the findings of the **untruncated MusicXML** (the
+semantic master): it is always written and may be `[]`. The forced run exits 0 only when every code
+in `source_verifier` ∪ `verifier` is a length code (`measure-length`, `mscx-measure-length`,
+`tuplet-length`, `mscx-tuplet-length`) and no `verify_patches` / `verify_corrections` check failed.
+The review calls the tree `forced_clean` when a readable forced report exists, the truncated
+`verifier` is empty or fully accepted with `--accept-verifier`, every remaining unaccepted finding
+in `source_verifier` ∪ `verifier` is a length code, no patch/correction verification failed, and
+the forced run exited 0 or exited 1 only because every remaining finding was accepted. `ready`
+additionally requires no `UNRESOLVED` truncation operation and an existing `.mscz`/render.
+`forced_truncation.source_verifier_count` (number of untruncated-source findings) and
+`forced_truncation.pipeline_failures` (verification notes) expose the same facts in
+`review-report.json`.
 
 When the forced copy actually trimmed something, it becomes the delivery: the root `score.mscz`/
 `score.pdf` are the truncated copy, `truncation-report.json` sits at the root, `rendered/` is
@@ -143,8 +172,8 @@ including the ones without a box.
 
 ```bash
 python scripts/review_confidence.py --work-dir out/song/work        # per-page images + review.md
-python scripts/review_confidence.py --pages out/song/work/copisteria \
-  --rendered-dir out/song/rendered                                  # put the render beside the scan
+python scripts/review_confidence.py --readings out/song/work/copisteria \
+  --page-dir out/song/work/pages --rendered-dir out/song/rendered    # put the render beside the scan
 ```
 
 `review.py` runs it automatically when the page directory has readings (skip with
@@ -211,12 +240,14 @@ How the two sides are aligned:
   is recorded as `render_collapsed_bands`), while the scan keeps its real spacing;
 - the legend (red/yellow rows, the `≠` row when there are length errors, and a footnote) sits in
   the caption band under both columns, never over the music;
-- the first page's render gets the title/credit block of the merged score (`--title-from`, default
-  `<pages>/../score.musicxml` or `<pages>/score.musicxml`), because a page file carries notes but no
-  title; the credits are positioned like the previous skill's `write_credits` (title centred near
-  the top, composer right-aligned), since MuseScore otherwise stacks them at the bottom of the page.
-  Both columns then show the same title block, which is what makes the first page readable at a
-  glance. The copy is written next to the render, never over the OMR page file.
+- in the default delivered-score mode the left column already is the delivered `score.mscz`, so it
+  carries the score's own title/credit block; `--title-from` (default: the nearest merged
+  `score.musicxml` in `<pages>/../`, `<pages>/../../` or `<pages>/`) supplies the **cover** title
+  and, only with `--raw-pages`, injects the merged score's header into the first page render,
+  because a page file carries notes but no title. In `--raw-pages` mode the credits are positioned
+  like the previous skill's `write_credits` (title centred near the top, composer right-aligned),
+  since MuseScore otherwise stacks them at the bottom of the page. The copy is written next to the
+  render, never over the OMR page file.
 
 Known limit: the scan side depends on the reader's barline detections. A missed final barline is
 closed at the staff edge (measured: one scan, page 1); a missed internal barline splits the widest

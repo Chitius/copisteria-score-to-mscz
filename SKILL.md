@@ -82,7 +82,8 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 - Python 3.10+ 能导入本仓库 `scorepipe`；
 - 独立的 copisteria 环境（Python 3.12+）、源码和模型权重可用；
 - MuseScore 4 可用于 `.mscz`/PDF；只做 MusicXML 时可以不渲染；
-- poppler 的 `pdfinfo`、`pdftoppm` 可用于页数统计和视觉复核。
+- poppler 的 `pdfinfo`、`pdfimages`、`pdftoppm` 可用于页数统计、内嵌扫描提取与视觉复核；矢量 PDF 的
+  文字层/取证还需要 `pdftotext` 与 `pdftocairo`（`page_probe.py vector-spans` 和 text-layer facts 会调用）。
 
 确认 PDF 版本、页数、标题/作曲/编曲，以及谱表结构：单 `<part>` 乐谱（双谱表钢琴或单行器乐/声乐）为稳定主力场景；**多 `<part>` 乐谱（实验性）**（如声乐+钢琴、室内乐、乐队总谱）现已支持整谱合并、逐声部修复/截断、单谱表架子鼓自动 GM 鼓键与镲片 `x` 符头归一化，以及 `facts.json` 的 `parts` 乐器注入，但仍属实验性能力，处理前应先告知用户实验性边界，并注意中文/非西文乐器标签需通过 `facts.json` 的 `parts` 显式补齐。同时记录弱起、反复、移调乐器等已知信息。原始 PDF 只读。
 
@@ -106,7 +107,8 @@ python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 # 3.2 宏观→微观校谱：先看当页语义摘要与双向网格，再局部放大并实测紧致 bbox
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png
-# （仅矢量 PDF）先让工具列出 8va/cresc./rit. 虚线证据，再用 crop/ink-bbox 逐条核实，不要凭此直接写 patch
+# （仅矢量 PDF）先让工具列出 8va/15ma 括号、cresc./rit. 虚线与 Ped. 实线踏板证据（均为 proposed），
+# 再用 crop/ink-bbox/annotate 逐条核实，不要凭此直接写 patch
 python scripts/page_probe.py vector-spans --pdf "score.pdf" --page 1 --json
 python scripts/page_probe.py crop --pages-dir review/facts --page 1 --bbox 60 60 300 180 --zoom 2 -o review/facts/crop-p1.png
 python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox 60 60 300 180 --json

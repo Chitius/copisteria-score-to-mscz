@@ -213,6 +213,7 @@ A visible pitch/rhythm anomaly belongs in a separate `corrections` array, never 
   "status": "proposed",
   "page": 2,
   "bbox": [100, 900, 140, 940],
+  "bbox_space": "image-px",
   "evidence": "ledger-line octave looks one too high",
   "confidence": 0.4
 }

@@ -41,6 +41,14 @@ The corpus comparator's primary `match` scores sounding notes only; rest layout 
 separately (`rest_missing` / `rest_extra` / `overall_match`) because secondary-voice rests may be
 hidden by the display layer.
 
+Running `python -m scorepipe.cli tests/corpus/lieder/gute_nacht/ground_truth.musicxml --check` on the
+extracted ground truth converges with a clean verifier; the separate per-part P1/P2 pipeline runs over
+that OMR output keep the same 98.94% (vocal) and 99.0% (piano) sounding match, and the piano part's
+overall match rises from 98.38% to 98.64% after the pipeline. `merge_staff_voices` protects a notated
+sustained note when merging would shorten it into another voice's run (m5 D4), and treats rest onsets
+as merge boundaries so an intentional rest is not deleted (m25). Page runs skip `sanitize_slurs`; the
+page slur restoration is authoritative for those scores.
+
 A shorter run on `aus_meinen_traenen` gives raw OMR sounding matches of 91.38% (vocal) and 89.58%
 (piano); after the pipeline they are 91.38% and 90.10% with clean verifiers and no correct sounding
 event lost. Its source has a pickup measure numbered 0, which the comparator aligns by measure ordinal
@@ -52,16 +60,11 @@ is verifier-clean, and loses no correct sounding event (P2 adds two hidden rests
 `der_lindenbaum` is the outlier: raw OMR is 99.51% (vocal) but only 50.89% (piano). The first P2
 pipeline run dropped to 34.66% because `merge_staff_voices` rebuilt tuplet measures: a 16th-triplet
 (duration 1680/10080) got the fallback type `quarter` and lost its `<time-modification>`, so MuseScore
-laid the measure out as 4.875 beats instead of 3. The merge now skips any staff with tuplets; P2
-settles at 51.44% (slightly above raw OMR) with 70 display measure-length warnings instead of 86.
-The raw piano is still poor; use `der_lindenbaum/der_lindenbaum.mxl` for inspection.
-
-The P1 pipeline (`python -m scorepipe.cli .../der_lindenbaum/der_lindenbaum.mxl`) is verifier-clean and keeps the same 98.94% sounding
-match.  The P2 piano part also converges (2 rounds, clean verifier) and matches the ground truth at
-98.64% overall / 99.0% on sounding notes after the pipeline; `merge_staff_voices` protects a notated
-sustained note when merging would shorten it into another voice's run (m5 D4), and treats rest onsets
-as merge boundaries so an intentional rest is not deleted (m25). Page runs skip `sanitize_slurs`;
-the page slur restoration is authoritative for those scores.
+laid the measure out as 4.875 beats instead of 3. The merge now keeps a tuplet whose duration does not
+change and leaves a staff unmerged when a tuplet note would have to be retimed; the earlier
+skip-every-tuplet-staff version left P2 at 51.44% (slightly above raw OMR) with 70 display
+measure-length warnings instead of 86. The raw piano is still poor; use
+`der_lindenbaum/der_lindenbaum.mxl` for inspection.
 
 ## Rebuild
 

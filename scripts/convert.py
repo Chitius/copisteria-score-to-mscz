@@ -158,7 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--musescore", help="MuseScore executable")
     parser.add_argument("--pages", help="reuse an existing page directory; skip OMR")
     parser.add_argument("--facts", help="facts JSON for credits/marks")
-    parser.add_argument("--patches", help="constrained notation patches JSON (ottava prototype)")
+    parser.add_argument(
+        "--patches",
+        help="constrained notation patches JSON (all SUPPORTED_PATCH_OPS, see references/notation-patches.md)",
+    )
     parser.add_argument("--title")
     parser.add_argument("--composer")
     parser.add_argument("--arranger")

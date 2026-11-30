@@ -22,7 +22,7 @@ The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchma
 | copista-2m | 11.1% | 17.0% | 34.3% |
 | Audiveris 5.11 | 66.9% | 51.8% | 62.6% |
 
-Upstream also reports a 11.3% error rate for copista-28m across 735 pages pooled from five datasets. These numbers describe **copisteria itself and the upstream evaluation protocol**, not the accuracy of this project after repair.
+Upstream also reports an 11.3% error rate for copista-28m across 735 pages pooled from five datasets. These numbers describe **copisteria itself and the upstream evaluation protocol**, not the accuracy of this project after repair.
 
 This project's job is to take over those per-page drafts: merge them into a full score, repair the structure, generate the `.mscz`, and produce measure-by-measure review materials. If you only need raw OMR output or want to study the recognition model, use copisteria directly.
 
@@ -143,10 +143,10 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 ## Scope and limitations
 
 - Targets **printed staff notation**, with **single-`<part>` scores** (grand-staff piano and solo-line parts) as the primary stable path.
-- **Multi-`<part>` scores (experimental)**: experimental support is available for voice + piano art songs, small ensembles, and band full scores, including multi-part page merging, per-part structural repair and overfull truncation, automatic GM drumset mapping with cymbal `x` noteheads for single-staff percussion parts, and `facts.json` `parts` instrument assignment. Cross-page part alignment, complex drum tuplets, and non-Western instrument labels remain experimental and require visual review via `review-sheets.pdf`. Handwritten scores, numbered notation (jianpu), and tablature are not validated.
+- **Multi-`<part>` scores (experimental)**: experimental support is available for voice + piano art songs, small ensembles, and band full scores, including multi-part page merging, per-part structural repair and overfull truncation, automatic GM drumset mapping with cymbal `x` noteheads for single-staff percussion parts, and `facts.json` `parts` instrument assignment. Cross-page part alignment, complex drum tuplets, and Chinese instrument labels remain experimental and require visual review via `review-sheets.pdf`. Handwritten scores, numbered notation (jianpu), and tablature are not validated.
 - OMR can still produce octave, ledger-line, voice, rest, and dense-chord errors. Passing structural validation does not mean pitches are correct — **human review is not optional**.
 - OMR may still miss pedals, hairpins, repeats/voltas, fermatas, ornaments/tremolos, cross-staff arpeggios, or optional-note parentheses; all of these can be added via constrained notation patches, while unsupported items are recorded explicitly rather than filled in by guesswork.
-- 8va/8vb requires a well-evidenced, accepted patch; if the covered range cannot be determined, it stays unresolved.
+- 8va/8vb/15ma/15mb require a well-evidenced, accepted patch; if the covered range cannot be determined, they stay unresolved.
 - The PDF text layer may be misaligned or garbled; titles, composer, and tempo must be taken from page evidence.
 - One score at a time — no built-in batch processing. Skewed, perspective-distorted, or low-resolution scans significantly degrade recognition quality.
 

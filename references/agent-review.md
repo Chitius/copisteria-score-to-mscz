@@ -6,12 +6,12 @@ review JSON. It never edits MusicXML, `.mscz`, or `.mscx` in place.
 
 ## Inputs
 
-- `prepare` output: `pages/page-*.png`, `instructions.md`, and `manifest.json` (recording
-  `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`);
+- `prepare` output in its `--outdir`: `page-*.png` (or the PNGs passed with `--images`), `instructions.md`,
+  and `manifest.json` (recording `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`);
 - `score-map.json` from `scripts/notation_patches.py map` (includes `musicxml_sha256`);
 - per-page `<review>` XML excerpts or `--summary` from `scripts/page_probe.py excerpt`
   (effective `<inherited-attributes>` + measure summaries + dual source SHA-256 digests);
-- optional `review-sheets.pdf` / `work/copisteria/*.dets*.json` / text-layer facts.
+- optional `review-sheets.pdf` / `work/pages/*.dets_*.json` detection caches / text-layer facts.
 
 Do not use the repaired `.mscz` as the only source of truth for printed marks; always compare
 against the source PDF page.
@@ -58,9 +58,10 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --step 50 --zoom 2 -o ruler.png` |
-| OMR notehead / barline overlay | `notes` / `annotate` | `--dets-dir ... --page N [--bbox ...] [--start-measure M]` |
+| OMR notehead / barline query | `notes` | `--dets-dir ... --page N [--x0 X0 --y0 Y0 --x1 X1 --y1 Y1] [--cls-prefix note] [--json]` |
+| OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... [-o overlay.png] [--bbox ...] [--zoom 2] [--start-measure M]` |
 | Top-over-bottom source vs render diff | `stack` | `--src-image ... --src-bbox ... --dst-image ... --dst-bbox ... -o stack.png` |
-| Dashed lines of a **vector** PDF (8va/15ma brackets, `cresc. ----`, `rit. ----`) | `vector-spans` | `--pdf score.pdf --page N [--json]` |
+| Dashed 8va/15ma brackets and `cresc.`/`rit.` lines, plus solid `Ped.` pedal lines, in a **vector** PDF | `vector-spans` | `--pdf score.pdf --page N [--json]` |
 
 `vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
 reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is
@@ -108,7 +109,7 @@ Correction (pitch/rhythm review):
 
 ```json
 {"measure": 30, "beat": 3.5, "staff": 1, "from": "C8", "to": "C7",
- "status": "proposed", "page": 2, "bbox": [820, 1260, 1020, 1310],
+ "status": "proposed", "page": 2, "bbox": [820, 1260, 1020, 1310], "bbox_space": "image-px",
  "evidence": "ledger-line octave looks one too high", "confidence": 0.4}
 ```
 

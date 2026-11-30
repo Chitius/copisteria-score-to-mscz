@@ -23,6 +23,7 @@ Ottava spanner of the matching type.
       "end": {"measure": 31, "beat": 4},
       "page": 2,
       "bbox": [820, 1260, 1020, 1310],
+      "bbox_space": "image-px",
       "evidence": "8va dashed bracket covers the last five notes of m31",
       "confidence": 0.72
     }
@@ -173,7 +174,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 
 ## Pedal, wedge (hairpin), and dynamic patches
 
-- **`pedal`**: writes MusicXML `<pedal>` directions between `start` and `end` (with optional `changes` anchors, `line` boolean, `placement`, and `mode`: `add`/`replace`/`remove`).
+- **`pedal`**: writes MusicXML `<pedal>` directions between `start` and `end` (with optional `changes` anchors, `line` boolean, `placement`, and `mode`: `add`/`replace`/`remove`). A printed solid `Ped.` line is proposed evidence from `page_probe.py vector-spans`; the applied anchors still come from the score map, never from the bbox.
 - **`wedge`**: writes MusicXML `<wedge>` crescendo/diminuendo hairpins (`subtype`: `crescendo` | `diminuendo`, optional `niente` boolean, `placement`, and `mode`).
 - **`dynamic`**: writes a MusicXML `<dynamics>` mark at `measure`, `beat`, and `staff` (`mark` in standard dynamic symbols such as `pp`..`ff`, `mp`, `mf`, `sfz`, `fp`, etc., with optional `placement` and `mode`).
 

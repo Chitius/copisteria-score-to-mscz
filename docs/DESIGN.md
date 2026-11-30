@@ -19,7 +19,7 @@ load ──► IR │ merge · restore · rebase · dedupe · sanitise │
                         facts (text layer / agent)  ── produces JSON, not edits
                                   ▼
            ┌──────────────────── inject fixpoint ─────────┐
-           │ apply marks · credits · pickup · metadata    │
+           │ apply marks · credits · parts · instruments  │
            └──────────────────────┬───────────────────────┘
                                   ▼
                         lower to .mscx (MuseScore import)
@@ -110,7 +110,7 @@ During a run:
 | fixpoint not reached in `max_rounds` | the phase is reported `stable=false`; the verifier still runs |
 | verifier violation with a repairable code | one more outer round, bounded by `max_outer_rounds` |
 | verifier violation without a repair | reported; the CLI exits 1 |
-| display pass cannot parse the mscx | the archive is left untouched and the error is reported |
+| display pass cannot parse the mscx | the input archive is never rewritten, but parsing is not wrapped: `ElementTree.ParseError` propagates and aborts the run |
 
 Facts producers are outside this lifecycle: they read the outside world and return data. A
 producing step may be an OCR pass, a PDF text layer, or the agent; none of them can mutate the
@@ -139,7 +139,9 @@ to canonicalization (`DEFERRED`) rather than cut, and anything it cannot repair 
 
 ## Producers
 
-`scorepipe.producers` defines the `Producer` protocol and three implementations: `JsonProducer`
+`scorepipe.producers` defines the `Producer` protocol and four implementations: `JsonProducer`
 (agent or text layer wrote JSON), `TextLayerProducer` (tab-separated sidecar a text-layer step can
-emit) and `CompositeProducer`. `resolve()` picks one by file suffix, so the CLI never needs to know
-which shape the facts came in.
+emit), `PdfTextProducer` (reads a PDF text layer; marks need a layout, words do not) and
+`CompositeProducer` (merges several producers). `resolve()` picks `JsonProducer`,
+`TextLayerProducer` or `PdfTextProducer` by path suffix (`.pdf`, `.txt`/`.tsv`, otherwise JSON), so
+the CLI never needs to know which shape the facts came in; `CompositeProducer` is composed explicitly.

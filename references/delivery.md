@@ -13,7 +13,7 @@ out/score/
   review/confidence/      per-page symbol heat map
   report.json             phases + trace + verifier
   review-report.json      page coverage + blockers + artifact paths
-  timing-report.json      baseline vs delivered measure-length findings
+  timing-report.json      baseline vs delivered length findings (LENGTH_CODES)
   work/copisteria/        page OMR output, reading JSON, HTML
   semantic/               only when truncated: untruncated reviewed tree
     score.musicxml
@@ -81,6 +81,11 @@ the forced-truncation run once that copy ships. `reviewed_pipeline_exit` is alwa
 reviewed run's code, so a report whose delivery is the trimmed copy cannot hide a reviewed failure.
 The same split appears in `review-report.json`, together with `reviewed_verifier_codes`.
 
+A `--truncate-overfull` report keeps two verifier layers: `verifier` describes the delivered,
+truncated `.mscx`, while `source_verifier` holds the untruncated MusicXML's findings (always written,
+may be `[]`). That run exits 0 only when every code in `source_verifier` ∪ `verifier` belongs to
+`LENGTH_CODES` and no `verify_patches` / `verify_corrections` check failed.
+
 - `stable=false`: a pass did not reach a fixed point. Do not deliver until understood.
 - `verifier` non-empty: structural or display problem. Treat as a blocker unless the user accepts
   the specific defect.
@@ -102,5 +107,7 @@ the verifier.
 
 - The agent/vision facts workflow (`prepare` → agent JSON → `validate`/`merge`) still requires
   per-page review and resolution of `unresolved` claims.
-- Same-value beam runs are rebuilt as one run rather than by a full compound-metre grouper.
+- Beam runs are regrouped against the active metre: `RestoreBeams` uses `BeamGrouper` to split
+  compound (3+3) and asymmetric bars at their beat spans and to keep explicit syncopated level-1
+  pairs, instead of rebuilding every same-value run as one group.
 - OMR octave/ledger errors are preserved; the pipeline does not transpose or silently correct pitch.

@@ -14,8 +14,8 @@ model weights, packages, or system tools. Ask the user before changing their env
 | MuseScore 4 | `.mscz`, PDF render | `MUSESCORE_EXE` or common paths |
 | poppler | PDF page extraction, count & raster (`pdfinfo`, `pdftoppm`, `pdfimages`) | `pdfinfo`, `pdftoppm`, `pdfimages` |
 
-Optional: `pdftotext` (PDF text layer), `xmllint` (schema debugging), a LaTeX/office renderer for
-delivery packets.
+Optional: `pdftotext` (PDF text layer and the `pdf-text-layer` producer), `pdftocairo` (SVG vector
+forensics for `page_probe.py vector-spans`), `xmllint` (schema debugging).
 
 ## Configure once
 

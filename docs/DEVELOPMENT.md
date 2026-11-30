@@ -50,12 +50,13 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 | `review.py` | `--title` / `--composer` | inject manual credits before review |
 | `review.py` | `--compare-golden` | compare the reviewed MusicXML with a golden file |
 | `review.py` | `--allow-unresolved` / `--allow-corrections` | interim override; recorded as `overrides` |
+| `review.py` / `notation_patches.py` | `--corrections` | apply accepted pitch/octave/duration corrections through the validated path |
 | `review.py` | `--skip-facts` | no per-page facts yet: skip the coverage gate, deliver the mechanical tree (`facts_skipped: true` + finding) |
 | `convert.py` | `--force` | replace existing draft artifacts |
 | `convert.py` | `--no-mscz` / `--no-pdf` | stop before/without render (draft only) |
 | `scorepipe.cli` | `--truncate-overfull` | explicit forced-repair pass; requires `--mscz-out` |
 | `notation_patches.py` | `apply --dry-run` | validate and report changes without writing |
-| `notation_patches.py` | `accept --reviewer NAME` | promote selected ottava/tuplet/clef patches |
+| `notation_patches.py` | `accept --reviewer NAME` | promote selected notation patches (any supported op) or corrections |
 
 ## What the skill produces
 
@@ -160,14 +161,19 @@ python scripts/convert.py score.pdf --pages path/to/omr-pages \
 ```
 
 Every agent credit/mark must carry `page`, `evidence`, and `bbox`/`crop`; ambiguous items go in
-`unresolved`. `merge` strips printed role labels (`Original Artist: <artist>` → `<artist>`) and keeps the
-original wording in evidence. See [`references/facts.md`](../references/facts.md).
+`unresolved`. `merge` preserves printed credit text verbatim (only trimming surrounding whitespace),
+so a printed role prefix such as `Original Artist: <artist>` stays in `credits[].text`; use
+`"justify": "left" | "center" | "right"` to place left-aligned credits such as `Arranged by: ...` in
+MuseScore's `poet` slot. See [`references/facts.md`](../references/facts.md).
 
 ### Constrained notation patches
 
-Long-tail symbols are not forced into facts. The prototype supports `ottava` (`8va`/`8vb`/`15ma`/`15mb`),
-constrained `tuplet`, and `clef` patches as musical-anchor operations; the compiler writes MusicXML
-`<octave-shift>` / tuplet notation / `<clef>` and MuseScore builds the spanner/bracket:
+Long-tail symbols are not forced into facts. The notation-patch compiler supports 14 musical-anchor
+operations: `tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `clef`, `pedal`, `wedge` (hairpin),
+`dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament`, `glissando`,
+`arpeggio`, and `parentheses`; it writes standard MusicXML directions/elements and MuseScore builds the
+spanner/bracket. Accepted pitch/octave/duration `corrections` go through the same validated path
+(`scripts/notation_patches.py apply --corrections`):
 
 ```bash
 python scripts/notation_patches.py map --input out/score/score.musicxml -o review/score-map.json
@@ -203,10 +209,13 @@ See [`references/review.md`](../references/review.md).
 
 - Agent/vision facts support page preparation, coverage checks, evidence validation and corrections
   review; delivery still requires per-page review and resolving `unresolved`/`corrections`.
-- The notation-patch compiler supports `ottava`, constrained `tuplet` and `clef`; pedal, hairpin and
-  general dynamic operations are not covered.
-- Same-value beam runs are rebuilt as one group rather than by a full compound-metre `BeamGrouper`.
-- Voice merge skips tuplet measures rather than preserving nested ratios.
+- The notation-patch compiler supports the 14 operations listed above, but a patch's range must be
+  explicitly evidenced; `22ma`/`22mb` octave shifts are rejected because MuseScore 4.6 drops size 22 on
+  import, and the rendered spanner/bracket still needs visual confirmation.
+- Beam reconstruction groups each staff/voice against the effective metre's beat spans (compound and
+  asymmetric metres included) through `BeamGrouper`; it does not create cross-staff beams.
+- Voice merge keeps tuplets whose durations do not change and leaves the staff unmerged when a tuplet
+  note would have to be retimed.
 - OMR octave/ledger errors are preserved and reported, not silently corrected.
 - MuseScore can crash on schema-valid but importer-hostile XML. Reproduce crashes with the MuseScore
   CLI and bisect them; see [`references/troubleshooting.md`](../references/troubleshooting.md).
