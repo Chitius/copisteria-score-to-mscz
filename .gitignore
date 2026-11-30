@@ -7,3 +7,20 @@ tests/.runs/
 pytest-cache-files-*/
 env.local.json
 out/
+
+# Local private planning notes
+TODO.md
+
+# Second local virtualenv recommended by the README
+.venv-copisteria/
+
+# Local agent sandbox directories
+.agents/
+.agentdock/
+
+# Build artifacts
+build/
+dist/
+
+# Tool caches
+.ruff_cache/

@@ -10,7 +10,7 @@
 - 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、上游 `copisteria` 适配）。
 - 运维脚本：`scripts/`（`preflight.py`、`convert.py`、`review.py`、`review_sheet.py`、`review_confidence.py`、`agent_facts.py`、`notation_patches.py`）。
 - 架构与规范：[`docs/DESIGN.md`](docs/DESIGN.md)、[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)、[`references/`](references/)。
-- 本地后续大项规划：[`TODO.md`](TODO.md)（本地私有，已在 `.git/info/exclude` 忽略，**不要提交**）。
+- 本地后续大项规划：[`TODO.md`](TODO.md)（本地私有，已写入 `.gitignore` 忽略，**不要提交**）。
 
 ---
 
@@ -32,7 +32,7 @@
 5. **印刷信息不得被显示层删改**：
    - 初始拍号交给 MuseScore 自己隐藏：`<time print-object="no">` 会被导成 `<TimeSig><visible>0</visible>`（实测 4.6.5）。**不要**为了"看起来没有拍号"删除 `<TimeSig>`——已移除的 `DropFirstTimeSignature` 就是这么毁掉原谱印刷的 4/4 的。
    - 速度记号文本统一走 `scorepipe.passes.tempo_text`：`q/e/h/w`（可带附点）在写入前展开成 `♩/♪/𝅗𝅥/𝅝`。`<words>` 会被 MuseScore 原样印刷，字母 `q` 会真的印在交付件上。
-   - 意大利语速度词表（`TEMPO_WORDS`，含 MuseScore 面板约定 BPM）放在 `scorepipe/core/tempo_words.py`：注入 pass 和只读 verifier 共用，verifier 不得 import pass。速度词 mark 必须带 `tempo_word`，仅 `<words>` 在 MuseScore 里是 StaffText（Sekai v9 的 Vivace 事故）；显示层 `UpgradeTempoTexts` 对 `tempo_word` 只印词、**不**附加节拍器字形。
+   - 意大利语速度词表（`TEMPO_WORDS`，含 MuseScore 面板约定 BPM）放在 `scorepipe/core/tempo_words.py`：注入 pass 和只读 verifier 共用，verifier 不得 import pass。速度词 mark 必须带 `tempo_word`，仅 `<words>` 在 MuseScore 里是 StaffText（某次交付中就出过这个事故：Vivace 只有 `<words>`，结果被当成 StaffText）；显示层 `UpgradeTempoTexts` 对 `tempo_word` 只印词、**不**附加节拍器字形。
    - `cresc. ----` 文字线（实测 4.6）：MusicXML 用 `<words>` + `<dashes type="start">`/`<dashes type="stop">`，MuseScore 会合成一条 `TextLine`；`<extend>` 导入时被**丢弃**，不要用。MuseScore 导出的 `.mscx` 不写 `<lineStyle>`，交付件重开会变成实线，所以显示层有 `apply_dashes_style` 补写 `<lineStyle>dashed</lineStyle>`。词表在 `scorepipe/core/line_words.py`；"只有 cresc. 没有线"是合法排版（lieder ground truth 就有），所以 `line-word-without-span` 系列是 **advisory**（进 report `analysis`，不进 verifier 列表），不要把它们加进 `VERIFIERS`/`MSCX_VERIFIERS`。
    - 八度线 patch 只支持 8va/8vb/15ma/15mb：MuseScore 4.6.5 的 MusicXML 导入器**只接受 `size` 8/15**，其它值（含 22）记 "unknown octave-shift size" 后整个 spanner 被丢弃（master/4.7 才加 22）。`22ma/22mb` 在 patch 校验里被明确拒绝；verifier `octave-shift-size-unsupported` 兜住其它来源（OMR、手改）的 size≠8/15。注意 MusicXML 的 octave-shift **start 是 `type="up"/"down"`**，不是 `"start"`，判断起点用 `type != "stop"`。MuseScore 渲染 mscx `<subtype>22ma</subtype>` 没问题（字形 `U+E517`），所以将来若要支持 22，得走显示层直接写 Ottava，而不是靠 MusicXML 导入。
    - 矢量 PDF 取证（`scorepipe/vector_spans.py`，`page_probe.py vector-spans`）：只用 poppler（`pdftotext -bbox` + `pdftocairo -svg`），**不引入 PyMuPDF**（AGPL）。只产 proposed 证据，永不注入。实测坑：MS4 导出的 `pdftotext` y 是字体框（偏 30–40pt），只能信 x 和同列次序，**但 SVG `<use>` 的字形基线 y 是准的**（按锚点 x 匹配），用它加"模态宽度横线、5 条等距一组"的谱线识别即可判断线在谱表上/下方；8va 与 8vb 都是字形 `U+E510`（"8"），15ma/15mb 都是 `U+E514`，22ma/22mb 都是 `U+E517`；虚线起点距锚点右缘稳定 2.3–2.6pt，放宽到 15pt 会让左边距同列的系统互相串线。**实线（踏板）不能只看 x**：MuseScore 把五线谱切成碎片，真实页面 93% 的词右侧都有实线起点、10–20% 右侧有 ≥20pt 谱线段；踏板线必须三条件合取——从 `Ped.` 右缘 0–6pt 开始、`<use>` 基线与线 y 相差 ≤8pt、线不在谱线上（实测误报 0/6821）。形状：水平段打头，带钩 ≥10pt / 无钩 ≥20pt（排除 ~16pt 的加线碎片），可选斜起始钩 + 至多两个端钩（MuseScore 的 90°/45° 两种）。MuseScore 3 导出的踏板线格式尚未见过样本，漏报只会报 UNRESOLVED。
@@ -63,5 +63,5 @@
   ```
 - **临时文件隔离**：所有测试必须使用 `tempfile.TemporaryDirectory()`（或 `mkdtemp` + 清理），**禁止**往仓库内固定目录 `tests/.runs/` 写测试输出。
 - **视觉改动必看渲染图**：涉及 `.mscx` 显示、credits/tempo 排版或 `proof_sheet/` 的改动，除跑单测外，应用真实 `.mscz` 渲染并检查输出图。
-- **禁止提交的文件**：`env.local.json`、`out/`、`tests/.runs/`、`TODO.md` 及任何本机绝对路径配置。
+- **禁止提交的文件**：`env.local.json`、`out/`、`tests/.runs/`、`TODO.md`、`.agents/`、`.agentdock/` 及任何本机绝对路径配置。
 - **提交风格**：遵循仓库现有前缀（`fix:` / `feat:` / `test:` / `docs:` / `refactor:`），按主题拆分原子 commit。
