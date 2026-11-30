@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from ..core import text_face
 from .models import (
     BACKGROUND,
     CAPTION_BAND,
-    CJK_RANGES,
     COLUMN_GAP,
     COLUMN_WIDTH,
     DESIGN_WIDTH,
@@ -22,236 +22,36 @@ from .models import (
 )
 
 
-def _needs_cjk(text: str) -> bool:
-    return any(
-        any(low <= ord(character) <= high for low, high in CJK_RANGES) for character in text
-    )
-
-
-#: Font candidates per script, most specific first.  Windows ships all of them; a file that is
-#: not installed simply falls through to the next candidate.  Ordering matters: Malgun Gothic is
-#: a Korean face and draws simplified-Chinese characters as ``.notdef`` boxes (measured on
-#: "简体中文", which the cover printed as four boxes), so the Chinese faces must come first for
-#: Han text.
-_LATIN_FONTS = (
-    "DejaVuSans.ttf",
-    "arial.ttf",
-    "segoeui.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-)
-_HAN_FONTS = (
-    "msyh.ttc",
-    "simsun.ttc",
-    "msyhbd.ttc",
-    "NotoSansCJK-Regular.ttc",
-    "NotoSansSC-Regular.otf",
-    "wqy-zenhei.ttc",
-    "wqy-microhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    "malgun.ttf",
-    "YuGothR.ttc",
-    "msgothic.ttc",
-)
-_HANGUL_FONTS = (
-    "malgun.ttf",
-    "malgunbd.ttf",
-    "NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "msyh.ttc",
-    "simsun.ttc",
-    "YuGothR.ttc",
-)
-_KANA_FONTS = (
-    "YuGothR.ttc",
-    "msgothic.ttc",
-    "NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "msyh.ttc",
-    "malgun.ttf",
-)
-
-_HAN_CHARS = ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x2E80, 0x2FFF))
-_HANGUL_CHARS = ((0x1100, 0x11FF), (0xAC00, 0xD7AF))
-_KANA_CHARS = ((0x3040, 0x30FF),)
-
-#: A private-use code point no text font maps: its bitmap is that font's ``.notdef`` box, which
-#: is how a loaded-but-glyphless candidate is detected.
-_NOTDEF_PROBE = "\ue000"
-
-
-def _in_ranges(text: str, ranges) -> bool:
-    return any(any(low <= ord(character) <= high for low, high in ranges) for character in text)
-
-
-def _cjk_font_names(text: str) -> list[str]:
-    """CJK candidates, ordered by the script the text actually uses."""
-    if _in_ranges(text, _HANGUL_CHARS):
-        primary = _HANGUL_FONTS
-    elif _in_ranges(text, _KANA_CHARS):
-        primary = _KANA_FONTS
-    else:
-        primary = _HAN_FONTS
-    names: list[str] = []
-    for name in primary + _HAN_FONTS + _HANGUL_FONTS + _KANA_FONTS:
-        if name not in names:
-            names.append(name)
-    return names
-
-
-def _covers(font, text: str) -> bool:
-    """False when the font draws its ``.notdef`` box for one of the non-Latin characters."""
-    try:
-        notdef = bytes(font.getmask(_NOTDEF_PROBE))
-    except Exception:  # a bitmap font without masks; nothing better to check
-        return True
-    for character in text:
-        if ord(character) < 0x2E80:
-            continue
-        try:
-            if bytes(font.getmask(character)) == notdef:
-                return False
-        except Exception:
-            return False
-    return True
-
-
-def _font(size: int, text: str | None = None):
-    """A font that can actually render ``text`` (CJK/Hangul files otherwise print as boxes)."""
-    from PIL import ImageFont
-
-    needs_cjk = bool(text) and _needs_cjk(text)
-    names = _cjk_font_names(text) if needs_cjk else []
-    names += [name for name in _LATIN_FONTS if name not in names]
-    fallback = None
-    for name in names:
-        try:
-            font = ImageFont.truetype(name, size)
-        except OSError:
-            continue
-        if not needs_cjk or _covers(font, text):
-            return font
-        fallback = fallback or font  # loadable but glyphless: last resort before the default
-    if fallback is not None:
-        return fallback
-    return ImageFont.load_default()
-
-
-#: Script classes that need different faces on Windows, with the code-point ranges that define
-#: them.  Everything outside these ranges -- Latin letters, digits, spaces, punctuation, and CJK
-#: symbols such as ``·`` -- is ``_COMMON_SCRIPT`` and rides along with the CJK text around it.
-_SCRIPT_RANGES = (
-    ("hangul", ((0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F))),
-    ("kana", ((0x3040, 0x30FF),)),
-    ("han", ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF))),
-)
-_COMMON_SCRIPT = "common"
-
-
-def _script_of(character: str) -> str:
-    """The script class of one character: ``"han"``, ``"hangul"``, ``"kana"`` or ``"common"``."""
-    code = ord(character)
-    for script, ranges in _SCRIPT_RANGES:
-        if any(low <= code <= high for low, high in ranges):
-            return script
-    return _COMMON_SCRIPT
-
-
-def _text_runs(text: str) -> list[tuple[str, str]]:
-    """Cut ``text`` into ``(script, run_text)`` runs, one face per run.
-
-    A caption like ``右侧原始扫描 · 가상의 악보.pdf`` mixes Han and Hangul, and no single installed
-    face covers both (Malgun draws the simplified Chinese as ``.notdef`` boxes, msyh has no
-    Hangul), so the line has to be drawn in pieces.  Common characters wait for the next CJK run
-    and join it, so a caption that opens with punctuation keeps it on the face of the text it
-    introduces.  A Common tail that nothing follows (``.pdf`` after the Hangul name) becomes a run
-    of its own and gets the Latin face it was written for.
-    """
-    runs: list[list[str]] = []
-    pending = ""
-    for character in text:
-        script = _script_of(character)
-        if script == _COMMON_SCRIPT:
-            pending += character
-            continue
-        if runs and runs[-1][0] == script:
-            runs[-1][1] += pending + character
-        else:
-            runs.append([script, pending + character])
-        pending = ""
-    if pending:
-        runs.append([_COMMON_SCRIPT, pending])
-    return [(script, run_text) for script, run_text in runs]
+#: Script-aware font choice and run drawing live in :mod:`scorepipe.core.text_face`: the
+#: confidence heat map needs the same logic and ``proof_sheet.scoring`` already imports
+#: ``confidence``, so keeping the helpers here would have made that import circular.  The names
+#: stay on this module -- the tests patch ``scorepipe.proof_sheet.compose._font`` -- as aliases
+#: and thin wrappers that read this module's ``_font`` at call time.
+_needs_cjk = text_face.needs_cjk
+_cjk_font_names = text_face.cjk_font_names
+_covers = text_face.covers
+_font = text_face.font
+_script_of = text_face.script_of
+_text_runs = text_face.text_runs
+_line_height = text_face.line_height
+_runs_width = text_face.runs_width
 
 
 def _run_layout(text: str, size: int) -> list[tuple[str, object, int, int]]:
     """``(run_text, font, ascent, descent)`` for every run of ``text`` at ``size``."""
-    layout: list[tuple[str, object, int, int]] = []
-    for _script, run_text in _text_runs(text):
-        face = _font(size, run_text)
-        ascent, descent = face.getmetrics()
-        layout.append((run_text, face, ascent, descent))
-    return layout
-
-
-def _runs_width(layout) -> float:
-    """Advance width of an already-laid-out line: the sum of its runs' ``getlength``."""
-    return sum(face.getlength(run_text) for run_text, face, _ascent, _descent in layout)
+    return text_face.run_layout(text, size, font_func=_font)
 
 
 def _text_width(text: str, size: int) -> int:
-    """Advance width of ``text`` at ``size``, summed over its runs.
-
-    ``face.getlength(whole_caption)`` measures the whole string with one face, but a mixed caption
-    is drawn run by run, so centring on that single measurement drifts by the width difference
-    between the faces.
-    """
-    return round(_runs_width(_run_layout(text, size)))
-
-
-def _line_height(layout) -> int:
-    """Height of a laid-out line: the tallest run's ``ascent + descent``.
-
-    Runs share one baseline, so the line box is as tall as the run with the deepest descent plus
-    the tallest ascent.
-    """
-    return max((ascent + descent for _text, _face, ascent, descent in layout), default=0)
+    """Advance width of ``text`` at ``size``, summed over its runs (not one face's guess)."""
+    return text_face.text_width(text, size, font_func=_font)
 
 
 def _draw_caption(draw, text: str, size: int, *, left: int, width: int, top: int, fill) -> int:
-    """Draw one centred caption under its column; returns the line height.
-
-    The line keeps the single-run anchor: the first run's *ink* top sits at ``top``, so a caption
-    does not jump by the ascent difference the moment a second script run appears.  Its baseline is
-    therefore ``top - ink_top + ascent`` of that run, and every later run is drawn at
-    ``baseline - ascent`` of its own face -- one shared baseline for faces with different
-    ascenders.  The line is as tall as the tallest run's ``ascent + descent``.  A caption that has
-    one run keeps the old ``textbbox`` arithmetic pixel for pixel, so existing sheets do not move.
-    """
-    layout = _run_layout(text, size)
-    if not layout:
-        return 0
-    if len(layout) == 1:
-        run_text, face, _ascent, _descent = layout[0]
-        box = draw.textbbox((0, 0), run_text, font=face)
-        draw.text(
-            (left + (width - (box[2] - box[0])) / 2 - box[0], top - box[1]),
-            run_text,
-            font=face,
-            fill=fill,
-        )
-        return _line_height(layout)
-    first_text, first_face, first_ascent, _first_descent = layout[0]
-    baseline = top - draw.textbbox((0, 0), first_text, font=first_face)[1] + first_ascent
-    x = left + (width - _runs_width(layout)) / 2
-    for run_text, face, ascent, _descent in layout:
-        draw.text((x, baseline - ascent), run_text, font=face, fill=fill)
-        x += face.getlength(run_text)
-    return _line_height(layout)
+    """Draw one centred caption under its column, one run at a time; returns line height."""
+    return text_face.draw_caption(
+        draw, text, size, left=left, width=width, top=top, fill=fill, font_func=_font
+    )
 
 
 def _badge(draw, text: str, box, colour, font, ink=None, image_size=None) -> None:

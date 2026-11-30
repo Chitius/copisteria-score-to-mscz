@@ -53,7 +53,7 @@
 - **控制台编码**：每个 operator 脚本入口都调用 `scorepipe.console.harden_stdout()`（`tests/test_console.py` 强制检查）；GBK 控制台下 `print` 到不可编码字符会抛 `UnicodeEncodeError`（`preflight.py` 曾因此在打印表格前崩掉）。只替换不可编码字符，不要改控制台编码，否则中文路径会变乱码。
 - **长度类 verifier code**：`measure-length` / `mscx-measure-length` / `tuplet-length` / `mscx-tuplet-length` 都表示"这一小节写出来的时值不对"（同一处超拍病灶的两个层级）。需要分组时**一律用** `scorepipe.core.invariants.LENGTH_CODES`——放过门（`review/helpers._only_overfull_violations`）、`timing-report`、对照图 `≠` 三处共用，禁止再手写 code 列表。
 - **review 报告的退出码口径**：`pipeline_exit` 是"产出根产物的那次运行"（forced 副本升为交付时即 forced 的退出码）；未截断 reviewed 运行的退出码在 `reviewed_pipeline_exit`，其 verifier code 在 `reviewed_verifier_codes`。两者不能互相覆盖。
-- **CJK 字体选择**：`proof_sheet.compose._font` 先按文字脚本排序候选（Han → msyh/simsun、谚文 → malgun、假名 → YuGothic），再用 `.notdef` 位图比对拒绝"能加载但不含该字形"的字体；Malgun 会把简体中文画成方框（实测"简体中文"四个方框）。
+- **CJK 字体选择**：逐 run 绘制的实现集中在 `scorepipe/core/text_face.py`（`proof_sheet/compose.py` 与 `confidence/paint.py` 的 `_font` 都委托它；`compose._font` 等旧名保留为别名/薄包装，测试靠 patch 它们拦截）。`font(size, text)` 先按文字脚本排序候选（Han → msyh/simsun、谚文 → malgun、假名 → YuGothic），再用 `.notdef` 位图比对拒绝"能加载但不含该字形"的字体；Malgun 会把简体中文画成方框（实测"简体中文"四个方框）。本机没有任何单一字体同时覆盖简体汉字与谚文，所以含 CJK 的文本**一律走 `text_runs` + `draw_left/draw_right/draw_caption`**（按脚本切 run、各选字体、共享基线），不要整串选一个字体再 `draw.text`。
 
 ---
 

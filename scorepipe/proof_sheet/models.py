@@ -6,6 +6,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+# The CJK range table lives with the font logic in ``core.text_face`` (the confidence package draws
+# labels too and cannot import this one), but this module -- and the package's public surface --
+# have always exported it, so it is re-exported under its own name.
+from ..core.text_face import CJK_RANGES as CJK_RANGES
+
 RED = (214, 39, 40)
 YELLOW = (235, 170, 0)
 TINT_ALPHA = 64
@@ -89,16 +94,6 @@ A4_HEIGHT = 2970
 #: left.  Real short final bars are well above it (the first/last bar of a system is short, but
 #: still tens of percent of the median).
 TRAILING_SLIVER_FRACTION = 0.20
-
-CJK_RANGES = (
-    (0x1100, 0x11FF),  # Hangul Jamo
-    (0x2E80, 0x2FFF),  # CJK radicals
-    (0x3000, 0x303F),  # CJK punctuation
-    (0x3040, 0x30FF),  # kana
-    (0x4E00, 0x9FFF),  # CJK unified
-    (0xAC00, 0xD7AF),  # Hangul syllables
-    (0xFF00, 0xFFEF),  # full-width forms
-)
 
 ROW_LABELS = (
     "confidence lowest: check for a wrong class/position or a missing/extra symbol",

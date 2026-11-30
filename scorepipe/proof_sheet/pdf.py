@@ -6,6 +6,7 @@ import datetime
 from pathlib import Path
 from typing import Sequence
 
+from ..core import text_face
 from .compose import _font
 from .models import LIST_LABELS, SHEET_FOOTER, SHEET_PDF_DPI, SHEET_PDF_SIZE
 
@@ -98,11 +99,34 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
     return markdown
 
 
-def _fit_text(draw, text: str, font, width: int) -> str:
-    """Trim ``text`` with an ellipsis until it fits ``width`` pixels."""
-    if draw.textlength(text, font=font) <= width:
+def _draw_text(draw, text: str, size: int, x: int, y: int, fill) -> None:
+    """One cover line or table cell, drawn run by run so a CJK string gets a covering face.
+
+    Every ``draw.text`` on the cover, the contents table and the packet footer goes through here:
+    one face for the whole string is what printed the Han characters as boxes, because the face
+    that covers Hangul does not cover simplified Chinese.
+    """
+    text_face.draw_left(draw, text, size, x=x, top=y, fill=fill, font_func=_font)
+
+
+def _draw_text_right(draw, text: str, size: int, right: int, y: int, fill) -> None:
+    """One right-aligned line (the packet footer's right cell), drawn run by run.
+
+    The start is the anchor minus the *sum* of the run advances, so a mixed ``source · page i/N``
+    keeps its right edge on the margin.
+    """
+    text_face.draw_right(draw, text, size, right=right, top=y, fill=fill, font_func=_font)
+
+
+def _fit_text(text: str, size: int, width: int) -> str:
+    """Trim ``text`` with an ellipsis until it fits ``width`` pixels.
+
+    The measured width is the sum of the runs' advances (a mixed label is drawn run by run), not
+    one face's measurement of the whole string, which would trim at the wrong place.
+    """
+    if text_face.text_width(text, size, font_func=_font) <= width:
         return text
-    while text and draw.textlength(text + "…", font=font) > width:
+    while text and text_face.text_width(text + "…", size, font_func=_font) > width:
         text = text[:-1]
     return text + "…"
 
@@ -197,27 +221,33 @@ def _draw_toc_row(
     *,
     margin: int,
     columns: tuple,
-    row_font,
+    row_size: int,
     scale: float,
     toc_pages: int,
 ) -> None:
-    """One contents row at ``y``, with the page reference re-based for extra contents pages."""
+    """One contents row at ``y``, with the page reference re-based for extra contents pages.
+
+    Each cell is drawn on its own (``_draw_text``), so a row whose label mixes Han and Hangul
+    still prints: the page reference, the measure count and the status are Latin, only the label
+    can be CJK.  Every cell is left-anchored on its column start, matching the left-anchored
+    column headings above the rule; the cell's right edge is therefore the anchor plus the summed
+    run advances, and it does not move with the script of the label beside it.
+    """
     label = _fit_text(
-        draw, str(entry.get("label") or ""), row_font, columns[2] - columns[1] - round(20 * scale)
+        str(entry.get("label") or ""),
+        row_size,
+        columns[2] - columns[1] - round(20 * scale),
     )
-    draw.text(
-        (margin + columns[0], y),
-        str(_toc_page_number(entry, toc_pages)),
-        font=row_font,
-        fill=(40, 40, 40),
-    )
-    draw.text((margin + columns[1], y), label, font=row_font, fill=(40, 40, 40))
-    draw.text((margin + columns[2], y), str(entry.get("measures", "")), font=row_font, fill=(40, 40, 40))
-    draw.text(
-        (margin + columns[3], y),
+    _draw_text(draw, str(_toc_page_number(entry, toc_pages)), row_size, margin + columns[0], y, (40, 40, 40))
+    _draw_text(draw, label, row_size, margin + columns[1], y, (40, 40, 40))
+    _draw_text(draw, str(entry.get("measures", "")), row_size, margin + columns[2], y, (40, 40, 40))
+    _draw_text(
+        draw,
         f"{entry.get('red', 0)} / {entry.get('yellow', 0)}",
-        font=row_font,
-        fill=(40, 40, 40),
+        row_size,
+        margin + columns[3],
+        y,
+        (40, 40, 40),
     )
     aligned = entry.get("aligned")
     if aligned:
@@ -231,7 +261,7 @@ def _draw_toc_row(
         text, colour = "not aligned", (180, 60, 60)
     else:
         text, colour = "", (60, 60, 60)
-    draw.text((margin + columns[4], y), text, font=row_font, fill=colour)
+    _draw_text(draw, text, row_size, margin + columns[4], y, colour)
 
 
 def _draw_cover_notes(
@@ -241,7 +271,7 @@ def _draw_cover_notes(
     margin: int,
     note_y: int,
     scale: float,
-    font,
+    note_size: int,
     render_mode: str,
 ) -> None:
     """The two footer lines that explain the columns, above the bottom margin."""
@@ -265,13 +295,15 @@ def _draw_cover_notes(
             "Left column: MuseScore re-engraving of that page's raw OMR MusicXML. "
             "Right column: the original scan."
         )
-    draw.text((margin, note_y), left_note, font=font, fill=(90, 90, 90))
-    draw.text(
-        (margin, note_y + round(26 * scale)),
+    _draw_text(draw, left_note, note_size, margin, note_y, (90, 90, 90))
+    _draw_text(
+        draw,
         "Colour is a reading order, not a verdict: red = content doubt, yellow = attribute doubt, "
         "\u2260 = measure length violation.",
-        font=font,
-        fill=(90, 90, 90),
+        note_size,
+        margin,
+        note_y + round(26 * scale),
+        (90, 90, 90),
     )
 
 
@@ -304,11 +336,14 @@ def build_cover_pages(
     chunk_sizes = _paginate_rows(len(entries), geometry["rows_per_page"]) or [0]
     page_count = len(chunk_sizes)
     title_text = title or "Score review"
-    title_font = _font(round(46 * scale), title_text)
-    sub_font = _font(round(20 * scale), f"{source_name or ''} {title_text}")
-    head_font = _font(round(16 * scale))
-    row_font = _font(round(17 * scale), " ".join(str(entry.get("label") or "") for entry in entries))
-    note_font = _font(round(15 * scale))
+    # Sizes, not faces: every string is cut into script runs and each run asks ``_font`` for a
+    # face that covers it (see ``_draw_text``).  Choosing one face for the whole title is what
+    # printed the Han characters of a mixed title as ``.notdef`` boxes.
+    title_size = round(46 * scale)
+    sub_size = round(20 * scale)
+    head_size = round(16 * scale)
+    row_size = round(17 * scale)
+    note_size = round(15 * scale)
     columns = tuple(round(value * scale) for value in _COLUMN_OFFSETS)
     summary_bits: list[str] = []
     if entries:
@@ -327,47 +362,57 @@ def build_cover_pages(
     for page_number, count in enumerate(chunk_sizes, start=1):
         canvas = Image.new("RGB", size, (255, 255, 255))
         draw = ImageDraw.Draw(canvas)
-        draw.text((margin, geometry["title_y"]), title_text, font=title_font, fill=(28, 28, 28))
+        _draw_text(draw, title_text, title_size, margin, geometry["title_y"], (28, 28, 28))
         if page_number == 1:
-            draw.text(
-                (margin, geometry["subtitle_y"]),
+            _draw_text(
+                draw,
                 "OMR page review \u00b7 measure-level comparison",
-                font=sub_font,
-                fill=(90, 90, 90),
+                sub_size,
+                margin,
+                geometry["subtitle_y"],
+                (90, 90, 90),
             )
             if source_name:
-                draw.text(
-                    (margin, geometry["source_y"]),
+                _draw_text(
+                    draw,
                     f"Source: {source_name}",
-                    font=sub_font,
-                    fill=(90, 90, 90),
+                    sub_size,
+                    margin,
+                    geometry["source_y"],
+                    (90, 90, 90),
                 )
-            draw.text(
-                (margin, geometry["date_y"]),
+            _draw_text(
+                draw,
                 f"Generated {datetime.date.today().isoformat()}",
-                font=sub_font,
-                fill=(120, 120, 120),
+                sub_size,
+                margin,
+                geometry["date_y"],
+                (120, 120, 120),
             )
             if summary_bits:
-                draw.text(
-                    (margin, geometry["summary_y"]),
+                _draw_text(
+                    draw,
                     "  \u00b7  ".join(summary_bits),
-                    font=sub_font,
-                    fill=(80, 80, 80),
+                    sub_size,
+                    margin,
+                    geometry["summary_y"],
+                    (80, 80, 80),
                 )
         else:
-            draw.text(
-                (margin, geometry["subtitle_y"]),
+            _draw_text(
+                draw,
                 f"Contents \u00b7 page {page_number} of {page_count}",
-                font=sub_font,
-                fill=(90, 90, 90),
+                sub_size,
+                margin,
+                geometry["subtitle_y"],
+                (90, 90, 90),
             )
         headings_y = geometry["headings_y"]
-        draw.text((margin + columns[0], headings_y), "PDF page", font=head_font, fill=(60, 60, 60))
-        draw.text((margin + columns[1], headings_y), "OMR page", font=head_font, fill=(60, 60, 60))
-        draw.text((margin + columns[2], headings_y), "Measures", font=head_font, fill=(60, 60, 60))
-        draw.text((margin + columns[3], headings_y), "Red / yellow", font=head_font, fill=(60, 60, 60))
-        draw.text((margin + columns[4], headings_y), "Alignment", font=head_font, fill=(60, 60, 60))
+        _draw_text(draw, "PDF page", head_size, margin + columns[0], headings_y, (60, 60, 60))
+        _draw_text(draw, "OMR page", head_size, margin + columns[1], headings_y, (60, 60, 60))
+        _draw_text(draw, "Measures", head_size, margin + columns[2], headings_y, (60, 60, 60))
+        _draw_text(draw, "Red / yellow", head_size, margin + columns[3], headings_y, (60, 60, 60))
+        _draw_text(draw, "Alignment", head_size, margin + columns[4], headings_y, (60, 60, 60))
         draw.line(
             (margin, geometry["rule_y"], size[0] - margin, geometry["rule_y"]),
             fill=(200, 200, 200),
@@ -381,7 +426,7 @@ def build_cover_pages(
                 y,
                 margin=margin,
                 columns=columns,
-                row_font=row_font,
+                row_size=row_size,
                 scale=scale,
                 toc_pages=page_count,
             )
@@ -393,7 +438,7 @@ def build_cover_pages(
             margin=margin,
             note_y=geometry["note_y"],
             scale=scale,
-            font=note_font,
+            note_size=note_size,
             render_mode=render_mode,
         )
         pages.append(canvas)
@@ -457,7 +502,7 @@ def write_sheet_pdf(
             pages.extend(
                 build_cover_pages(title, source_name, entries, size=target, render_mode=render_mode)
             )
-        label_font = _font(round(15 * scale), f"{title or ''} {source_name or ''}")
+        label_size = round(15 * scale)
         total = len(opened)
         for index, image in enumerate(opened, start=1):
             canvas = Image.new("RGB", target, (255, 255, 255))
@@ -475,26 +520,24 @@ def write_sheet_pdf(
             fitted.close()
             draw = ImageDraw.Draw(canvas)
             top = target[1] - SHEET_FOOTER
+            footer_y = top + round(12 * scale)
             draw.line((margin, top, target[0] - margin, top), fill=(205, 205, 205), width=1)
             left = _fit_text(
-                draw,
                 f"{title or 'Score review'} \u2014 OMR review",
-                label_font,
+                label_size,
                 target[0] // 2 - round(60 * scale),
             )
-            draw.text((margin, top + round(12 * scale)), left, font=label_font, fill=(90, 90, 90))
+            _draw_text(draw, left, label_size, margin, footer_y, (90, 90, 90))
             right = f"page {index}/{total}"
             if source_name:
-                right = (
-                    f"{_fit_text(draw, source_name, label_font, target[0] // 2 - round(160 * scale))}"
-                    f"  \u00b7  {right}"
+                fitted_source = _fit_text(
+                    source_name, label_size, target[0] // 2 - round(160 * scale)
                 )
-            draw.text(
-                (target[0] - margin - draw.textlength(right, font=label_font), top + round(12 * scale)),
-                right,
-                font=label_font,
-                fill=(90, 90, 90),
-            )
+                right = f"{fitted_source}  \u00b7  {right}"
+            # Right-aligned on the margin: the start is the anchor minus the *sum* of the runs'
+            # advances, because the source name can be CJK and a single-face measurement of the
+            # whole cell would leave its right edge off the margin.
+            _draw_text_right(draw, right, label_size, target[0] - margin, footer_y, (90, 90, 90))
             pages.append(canvas)
         pages[0].save(
             out_path,
