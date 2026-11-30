@@ -9,6 +9,9 @@ Subcommands:
   notes     List OMR detections (dets_*.json) inside a coordinate band.
   annotate  Overlay barLine/note/octave detections onto a page or cropped band.
   stack     Stack a source page crop vertically above a delivered page crop.
+  excerpt   Export a read-only <review> MusicXML excerpt for a page or measure range.
+  vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) a vector PDF anchors
+            on a text-layer glyph or word, as proposed evidence with PDF-point boxes.
 """
 
 from __future__ import annotations
@@ -34,7 +37,8 @@ from scorepipe.bbox_probe import (  # noqa: E402
     stack_crops,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
-from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges  # noqa: E402
+from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
+from scorepipe.vector_spans import probe_pdf  # noqa: E402
 
 harden_stdout()
 
@@ -310,6 +314,41 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_vector_spans(args: argparse.Namespace) -> int:
+    report = probe_pdf(
+        args.pdf,
+        args.page,
+        pdftotext=getattr(args, "pdftotext", None),
+        pdftocairo=getattr(args, "pdftocairo", None),
+    )
+    report["source_pdf_sha256"] = sha256_file(args.pdf)
+    if args.json:
+        text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [f"page {report['page']}: vector layer {'yes' if report['vector_layer'] else 'NO'}; "
+                 f"{len(report['spans'])} span(s), {len(report['unresolved'])} unresolved"]
+        for span in report["spans"]:
+            x0, x1, y = span["line"]
+            extra = f"  ({span['note']})" if span["note"] else ""
+            lines.append(
+                f"  {span['kind']:9s} {span['label']:8s} x {x0:7.1f}..{x1:7.1f} y={y:7.1f} "
+                f"len {x1 - x0:5.0f}pt  bbox {span['bbox']}{extra}"
+            )
+        for item in report["unresolved"]:
+            lines.append(f"  UNRESOLVED {item['kind']:9s} {item['label']:8s} at x={item['anchor'][0]:7.1f}: {item['reason']}")
+        lines.extend(f"  note: {note}" for note in report["notes"])
+        lines.append("  all spans are proposed evidence; confirm subtype and measure anchors before writing a patch/mark")
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -401,6 +440,18 @@ def main(argv: list[str] | None = None) -> int:
     p_exc.add_argument("--json", action="store_true", help="print metadata and measure summaries as JSON")
     p_exc.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_exc.set_defaults(func=_cmd_excerpt)
+
+    p_vec = sub.add_parser(
+        "vector-spans",
+        help="list dashed lines (8va/15ma brackets, cresc./rit. lines) a vector PDF anchors on a glyph or word",
+    )
+    p_vec.add_argument("--pdf", required=True, help="source PDF (vector export; scans have no text layer)")
+    p_vec.add_argument("--page", type=int, required=True, help="1-based page number")
+    p_vec.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    p_vec.add_argument("--pdftocairo", help="path to poppler's pdftocairo (default: PATH)")
+    p_vec.add_argument("--json", action="store_true", help="print the report as JSON")
+    p_vec.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_vec.set_defaults(func=_cmd_vector_spans)
 
     args = parser.parse_args(argv)
     try:

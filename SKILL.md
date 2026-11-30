@@ -106,6 +106,8 @@ python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 # 3.2 宏观→微观校谱：先看当页语义摘要与双向网格，再局部放大并实测紧致 bbox
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png
+# （仅矢量 PDF）先让工具列出 8va/cresc./rit. 虚线证据，再用 crop/ink-bbox 逐条核实，不要凭此直接写 patch
+python scripts/page_probe.py vector-spans --pdf "score.pdf" --page 1 --json
 python scripts/page_probe.py crop --pages-dir review/facts --page 1 --bbox 60 60 300 180 --zoom 2 -o review/facts/crop-p1.png
 python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox 60 60 300 180 --json
 

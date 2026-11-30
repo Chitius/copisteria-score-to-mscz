@@ -148,6 +148,8 @@ def _instructions(payload: dict) -> str:
 # 1. 先看当页语义边界，再画双向网格粗定位，最后局部放大并实测紧致 bbox
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py grid --pages-dir . --page 1 -o grid-p1.png
+# 源文件是矢量 PDF 时：列出 8va/cresc./rit. 虚线证据（proposed），再用 crop 逐条核实；8va 与 8vb 同为 "8"，须看线在谱表上/下方
+python scripts/page_probe.py vector-spans --pdf score.pdf --page 1 --json
 python scripts/page_probe.py crop --pages-dir . --page 1 --bbox 60 60 300 180 --zoom 2 -o crop-p1.png
 python scripts/page_probe.py ink-bbox --pages-dir . --page 1 --bbox 60 60 300 180 --json
 

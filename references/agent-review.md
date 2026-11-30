@@ -60,6 +60,17 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --step 50 --zoom 2 -o ruler.png` |
 | OMR notehead / barline overlay | `notes` / `annotate` | `--dets-dir ... --page N [--bbox ...] [--start-measure M]` |
 | Top-over-bottom source vs render diff | `stack` | `--src-image ... --src-bbox ... --dst-image ... --dst-bbox ... -o stack.png` |
+| Dashed lines of a **vector** PDF (8va/15ma brackets, `cresc. ----`, `rit. ----`) | `vector-spans` | `--pdf score.pdf --page N [--json]` |
+
+`vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
+reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is
+**proposed evidence** with a PDF-point bbox: the text-layer anchor (an ottava numeral glyph or a
+`cresc.`/`rit.` word) paired with the dashed line that starts 0–6 pt after it. 8va and 8vb print the
+same numeral "8", so confirm the subtype from the line's side of the staff with `crop`, map x to
+measure/beat anchors with `excerpt`, then write the patch or the `dashes`/`gradual` mark yourself.
+`UNRESOLVED` rows (anchors without exactly one line, pedal marks whose line is solid) must be
+reviewed by eye. Measured: Gurenge 27/27 brackets, MuseScore 4 export 3/3, Suzume's `cresc.`
+lines matched as `line-word` and never mistaken for ottavas.
 
 ## Coordinate-space, credit, and provenance discipline
 
