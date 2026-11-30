@@ -7,10 +7,14 @@ from unittest.mock import patch
 
 from scorepipe.vector_spans import (
     Anchor,
+    Geometry,
     Line,
+    Stroke,
+    match_pedal,
     match_spans,
     parse_anchors,
     parse_dashed_lines,
+    parse_geometry,
     probe_pdf,
 )
 
@@ -110,16 +114,107 @@ class MatchSpansTest(unittest.TestCase):
         self.assertEqual(spans, [])
         self.assertEqual(len(unresolved), 1)
 
-    def test_crescendo_words_match_their_line_and_pedal_is_reported(self):
+    def test_crescendo_words_match_their_line_and_pedals_are_left_to_match_pedal(self):
         anchors = [Anchor("line-word", "cresc.", 106.9, 132.5, 111.0), Anchor("pedal", "Ped.", 344.5, 363.9, 129.0)]
         spans, unresolved = match_spans(anchors, [Line(134.2, 215.0, 116.2)])
         self.assertEqual([(s.kind, s.label) for s in spans], [("line-word", "cresc.")])
         self.assertEqual(spans[0].note, "")
-        self.assertEqual([u["kind"] for u in unresolved], ["pedal"])
-        self.assertIn("solid", unresolved[0]["reason"])
+        self.assertEqual(unresolved, [])
 
     def test_dashed_lines_without_an_anchor_are_not_spans(self):
         spans, unresolved = match_spans([], [Line(107.3, 385.1, 272.1)])
+        self.assertEqual((spans, unresolved), ([], []))
+
+
+def _stroke(d: str, width: float = 2.73, dashed: bool = False) -> str:
+    dash = "stroke-dasharray:16,15;" if dashed else ""
+    return f'<path style="fill:none;stroke-width:{width};{dash}" d="{d}" transform="matrix(0.2,0,0,0.2,0,0)"/>'
+
+
+def _staff(top: float, width: float = 2.73) -> str:
+    # five staff lines in page points; the transform scales x by 0.2, so pass x in units of 5
+    return "".join(
+        f'<path style="fill:none;stroke-width:{width};" d="M 0 {y} L 2500 {y} " transform="matrix(0.2,0,0,1,0,0)"/>'
+        for y in (top, top + 5, top + 10, top + 15, top + 20)
+    )
+
+
+class ParseGeometryTest(unittest.TestCase):
+    def test_staves_uses_strokes_and_dashed_lines_are_recognised(self):
+        svg = (
+            "<svg>" + _staff(126.8)
+            + '<path style="fill:none;stroke-width:2.728;" d="M 110.4 -1.37 L 773 -1.37 L 785 -31.1 " '
+              'transform="matrix(0.2,0,0,0.2,104.6,168.6)"/>'  # pedal: horizontal + angled hook
+            + '<path style="fill:none;stroke-width:2.728;" d="M 0 0 L 78 0 " transform="matrix(0.2,0,0,0.2,108.1,360.4)"/>'  # ledger fragment 15.6pt
+            + '<path style="fill:none;stroke-width:3.97;" d="M -41 -64 L 41 -64 L 41 14 L 20 30 " transform="matrix(0.2,0,0,0.2,74.2,352.5)"/>'  # rest glyph: diagonal bend
+            + '<path style="fill:rgb(0%,0%,0%);stroke:none;" d="M 0 0 L 100 0 L 50 20 Z " transform="matrix(1,0,0,1,0,0)"/>'  # hairpin: filled
+            + _stroke("M 0 0 L 800 0 ", dashed=True)
+            + '<use xlink:href="#glyph3-1" x="104.6" y="168.6"/><use xlink:href="#glyph2-1" x="104.6" y="168.6"/>'
+            + "</svg>"
+        )
+        geometry = parse_geometry(svg)
+        self.assertEqual(geometry.staves, ((126.8, 146.8),))
+        self.assertEqual(len(geometry.uses), 2)
+        self.assertEqual(len(geometry.dashed), 1)
+        # The pedal line is horizontal-led with an angled hook; the rest glyph and the ledger
+        # fragment are not (a diagonal bend; a plain line under 20 pt).
+        self.assertEqual([(round(s.x0, 2), round(s.x1, 2), round(s.y, 1), s.points, s.plain) for s in geometry.strokes],
+                         [(round(104.6 + 110.4 * 0.2, 2), round(104.6 + 773 * 0.2, 2), 168.3, 3, False)])
+        self.assertEqual(geometry.side_of(168.3), "below")
+        self.assertEqual(geometry.side_of(100.0), "above")
+        self.assertEqual(geometry.side_of(130.0), "on")
+        self.assertEqual(Geometry((), (), (), ()).side_of(10.0), None)
+
+
+class MatchPedalTest(unittest.TestCase):
+    STAFF = ((126.8, 146.8),)
+
+    def _geometry(self, strokes, uses=((104.6, 168.6),), staves=STAFF):
+        return Geometry((), tuple(strokes), uses, staves)
+
+    def test_hooked_line_tied_to_the_glyph_below_the_staff_is_a_span(self):
+        line = Stroke(126.7, 397.5, 168.3, 3, False)
+        spans, unresolved = match_pedal([Anchor("pedal", "Ped.", 104.6, 124.0, 129.6)], self._geometry([line]))
+        self.assertEqual(unresolved, [])
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].kind, "pedal")
+        self.assertEqual(spans[0].line, [126.7, 397.5, 168.3])
+        self.assertEqual(spans[0].extra["side"], "below")
+        self.assertEqual(spans[0].bbox, [104.6, 158.3, 397.5, 178.3])
+
+    def test_continuation_after_a_change_with_an_angled_start_hook(self):
+        # Second segment of a pedal change: 4 points, the hook tip leftmost.
+        line = Stroke(277.5, 397.5, 168.3, 4, False)
+        spans, _ = match_pedal([Anchor("pedal", "Ped.", 255.5, 274.9, 129.6)], self._geometry([line], uses=((255.5, 168.6),)))
+        self.assertEqual([(s.line[0], s.extra["shape"]) for s in spans], [(277.5, "4pt")])
+
+    def test_a_stroke_on_a_staff_line_is_not_a_pedal_line(self):
+        # MuseScore cuts staff lines into segments that start right after glyphs.
+        staff_segment = Stroke(126.7, 397.5, 136.8, 2, True)
+        spans, unresolved = match_pedal([Anchor("pedal", "Ped.", 104.6, 124.0, 129.6)], self._geometry([staff_segment]))
+        self.assertEqual(spans, [])
+        self.assertIn("staff line", unresolved[0]["reason"])
+
+    def test_a_stroke_not_tied_to_the_glyph_is_rejected(self):
+        line = Stroke(126.7, 397.5, 168.3, 3, False)
+        spans, unresolved = match_pedal([Anchor("pedal", "Ped.", 104.6, 124.0, 129.6)],
+                                        self._geometry([line], uses=((104.6, 300.0),)))
+        self.assertEqual(spans, [])
+        self.assertIn("not tied", unresolved[0]["reason"])
+
+    def test_pedal_without_a_line_is_the_asterisk_style(self):
+        spans, unresolved = match_pedal([Anchor("pedal", "Ped.", 104.6, 124.0, 129.6)], self._geometry([]))
+        self.assertEqual(spans, [])
+        self.assertIn("asterisk style", unresolved[0]["reason"])
+
+    def test_two_candidates_stay_unresolved(self):
+        strokes = [Stroke(126.7, 246.6, 168.3, 3, False), Stroke(126.9, 300.0, 163.0, 2, True)]
+        spans, unresolved = match_pedal([Anchor("pedal", "Ped.", 104.6, 124.0, 129.6)], self._geometry(strokes))
+        self.assertEqual(spans, [])
+        self.assertIn("ambiguous", unresolved[0]["reason"])
+
+    def test_asterisk_glyphs_are_ignored(self):
+        spans, unresolved = match_pedal([Anchor("pedal", "*", 300.0, 305.0, 129.6)], self._geometry([]))
         self.assertEqual((spans, unresolved), ([], []))
 
 

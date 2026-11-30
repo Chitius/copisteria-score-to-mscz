@@ -10,8 +10,9 @@ Subcommands:
   annotate  Overlay barLine/note/octave detections onto a page or cropped band.
   stack     Stack a source page crop vertically above a delivered page crop.
   excerpt   Export a read-only <review> MusicXML excerpt for a page or measure range.
-  vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) a vector PDF anchors
-            on a text-layer glyph or word, as proposed evidence with PDF-point boxes.
+  vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) and solid pedal lines a
+            vector PDF anchors on a text-layer glyph or word, as proposed evidence with PDF-point
+            boxes and the side of the staff each line sits on.
 """
 
 from __future__ import annotations
@@ -330,9 +331,11 @@ def _cmd_vector_spans(args: argparse.Namespace) -> int:
         for span in report["spans"]:
             x0, x1, y = span["line"]
             extra = f"  ({span['note']})" if span["note"] else ""
+            side = span.get("extra", {}).get("side")
+            where = f" {side:>5} staff" if side else ""
             lines.append(
                 f"  {span['kind']:9s} {span['label']:8s} x {x0:7.1f}..{x1:7.1f} y={y:7.1f} "
-                f"len {x1 - x0:5.0f}pt  bbox {span['bbox']}{extra}"
+                f"len {x1 - x0:5.0f}pt{where}  bbox {span['bbox']}{extra}"
             )
         for item in report["unresolved"]:
             lines.append(f"  UNRESOLVED {item['kind']:9s} {item['label']:8s} at x={item['anchor'][0]:7.1f}: {item['reason']}")

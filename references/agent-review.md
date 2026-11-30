@@ -64,13 +64,18 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 `vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
 reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is
-**proposed evidence** with a PDF-point bbox: the text-layer anchor (an ottava numeral glyph or a
-`cresc.`/`rit.` word) paired with the dashed line that starts 0–6 pt after it. 8va and 8vb print the
-same numeral "8", so confirm the subtype from the line's side of the staff with `crop`, map x to
-measure/beat anchors with `excerpt`, then write the patch or the `dashes`/`gradual` mark yourself.
-`UNRESOLVED` rows (anchors without exactly one line, pedal marks whose line is solid) must be
-reviewed by eye. Measured: Gurenge 27/27 brackets, MuseScore 4 export 3/3, Suzume's `cresc.`
-lines matched as `line-word` and never mistaken for ottavas.
+**proposed evidence** with a PDF-point bbox: the text-layer anchor (an ottava numeral glyph, a
+`cresc.`/`rit.` word, or a `Ped.` glyph) paired with the line that starts 0–6 pt after it. 8va and
+8vb print the same numeral "8", so the report also says which side of the staff the line sits on
+(`above`/`below`); confirm it with `crop`, map x to measure/beat anchors with `excerpt`, then write
+the patch or the `dashes`/`gradual` mark yourself.  Pedal lines are solid; a solid line cannot be
+found by x alone (MuseScore cuts the staff into fragments that start right after most glyphs), so a
+pedal line is accepted only when the stroke is tied to the `Ped.` glyph's baseline and lies off the
+staff — measured 0 false positives with every word of twelve real pages treated as a `Ped.`.
+`UNRESOLVED` rows (anchors without exactly one line, a `Ped.` with no line — the asterisk style,
+pedal lines of an export the probe does not know, e.g. MuseScore 3) must be reviewed by eye.
+Measured: Gurenge 27/27 brackets, MuseScore 4 exports 3/3 ottavas and 7/7 pedal lines, Suzume's
+`cresc.` lines matched as `line-word` and never mistaken for ottavas.
 
 ## Coordinate-space, credit, and provenance discipline
 
