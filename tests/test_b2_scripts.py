@@ -211,6 +211,7 @@ class PreflightJsonOutputTest(_TempCase):
         with (
             patch.object(preflight_script, "_run", return_value=(True, "3.12.7")),
             patch.object(preflight_script, "_find_musescore", return_value=musescore),
+            patch.object(preflight_script.shutil, "which", side_effect=lambda name: f"/poppler/{name}"),
             patch.object(preflight_script, "_find_repo", return_value=repo),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),

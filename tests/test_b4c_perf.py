@@ -926,7 +926,12 @@ class RunToolTest(unittest.TestCase):
             self._assert_contract(calls[-1][1], process_module.ENV_PROBE_TIMEOUT)
 
             calls.clear()
-            with self._capture(calls, stdout=PDFINFO_OUTPUT):
+            with (
+                mock.patch.object(
+                    copisteria.shutil, "which", side_effect=lambda name: f"/poppler/{name}"
+                ),
+                self._capture(calls, stdout=PDFINFO_OUTPUT),
+            ):
                 copisteria.pdf_page_layout(pdf, 1, 1)
             self._assert_contract(calls[-1][1], process_module.PDFINFO_TIMEOUT)
 

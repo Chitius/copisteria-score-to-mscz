@@ -8,6 +8,7 @@ page must paginate instead of running off the canvas.
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import tempfile
@@ -21,6 +22,8 @@ from scorepipe.proof_sheet import pdf as sheet_pdf
 from scorepipe.proof_sheet.compose import _covers, _cjk_font_names, _font, _text_runs
 from scorepipe.proof_sheet.compose import compose as sheet_compose
 from scorepipe.proof_sheet.models import DESIGN_WIDTH
+
+COMPOSE_MODULE = importlib.import_module("scorepipe.proof_sheet.compose")
 
 
 def _page_image(path: Path, size: tuple[int, int] = (40, 40)) -> Path:
@@ -142,9 +145,9 @@ class CaptionFontTest(unittest.TestCase):
 
         left = Image.new("RGB", (600, 800), (255, 255, 255))
         right = Image.new("RGB", (600, 800), (250, 250, 250))
-        # ``scorepipe.proof_sheet.compose`` is shadowed by the re-exported ``compose`` function, so
-        # the patch target is given as a module path rather than a module object.
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=recorder):
+        # ``scorepipe.proof_sheet.compose`` is shadowed by the re-exported ``compose`` function;
+        # patch the explicitly imported module object so Python 3.10 resolves the same target.
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=recorder):
             canvas = sheet_compose(
                 left,
                 right,

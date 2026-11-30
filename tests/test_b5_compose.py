@@ -9,6 +9,7 @@ draws every run from one shared baseline (``top + ascent`` of the first run).
 
 from __future__ import annotations
 
+import importlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,6 +26,8 @@ from scorepipe.proof_sheet.compose import (
     _text_runs,
     _text_width,
 )
+
+COMPOSE_MODULE = importlib.import_module("scorepipe.proof_sheet.compose")
 
 MIXED = "右侧原始扫描 · 가상의 악보.pdf"
 TRULY_MIXED = "中文 가나"
@@ -152,7 +155,7 @@ class PerRunFontTest(unittest.TestCase):
             calls.append((size, run_text))
             return real_font(size, run_text)
 
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=recorder):
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=recorder):
             _draw_caption(draw, text, 24, left=0, width=600, top=10, fill=(0, 0, 0))
         image.close()
         return calls
@@ -182,7 +185,7 @@ class PerRunFontTest(unittest.TestCase):
         def fake_text(_self, xy, run_text=None, **kwargs):
             drawn.append(run_text)
 
-        with patch("scorepipe.proof_sheet.compose._font", return_value=ImageFont.load_default()):
+        with patch.object(COMPOSE_MODULE, "_font", return_value=ImageFont.load_default()):
             with patch("PIL.ImageDraw.ImageDraw.text", fake_text):
                 height = _draw_caption(draw, MIXED, 24, left=0, width=600, top=10, fill=(0, 0, 0))
         image.close()
@@ -221,7 +224,7 @@ class BaselineTest(unittest.TestCase):
 
         with patch("PIL.ImageDraw.ImageDraw.text", fake_text):
             with patch("PIL.ImageDraw.ImageDraw.textbbox", fake_textbbox):
-                with patch("scorepipe.proof_sheet.compose._font", side_effect=_fake_font):
+                with patch.object(COMPOSE_MODULE, "_font", side_effect=_fake_font):
                     _draw_caption(
                         draw,
                         text,
@@ -253,7 +256,7 @@ class BaselineTest(unittest.TestCase):
 
     def test_the_single_run_path_places_its_ink_top_the_same_way(self):
         """A one-run caption is drawn by the old arithmetic, so both paths agree on ink top."""
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=_fake_font):
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=_fake_font):
             drawn = self._draw_and_record("交付乐谱")
         self.assertEqual(drawn[0][0][1] + self.INK_TOP, self.TOP)
 
@@ -266,7 +269,7 @@ class BaselineTest(unittest.TestCase):
 
     def test_the_line_height_is_the_tallest_run(self):
         # The metric is script-agnostic, so fake faces keep the check independent of the host.
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=_fake_font):
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=_fake_font):
             layout = _run_layout(TRULY_MIXED, 24)
         self.assertEqual(
             _line_height(layout),
@@ -290,7 +293,7 @@ class TextWidthTest(unittest.TestCase):
             + HANGUL_FACE.getlength(" · 가상의 악보")
             + COMMON_FACE.getlength(".pdf")
         )
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=_fake_font):
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=_fake_font):
             self.assertEqual(_text_width(MIXED, 24), expected)
             per_run = sum(
                 face.getlength(run_text)
@@ -299,7 +302,7 @@ class TextWidthTest(unittest.TestCase):
         self.assertEqual(expected, round(per_run))
 
     def test_width_is_not_a_single_face_measurement_of_the_whole_line(self):
-        with patch("scorepipe.proof_sheet.compose._font", side_effect=_fake_font):
+        with patch.object(COMPOSE_MODULE, "_font", side_effect=_fake_font):
             self.assertNotEqual(_text_width(MIXED, 24), HAN_FACE.getlength(MIXED))
 
 
