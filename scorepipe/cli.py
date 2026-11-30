@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .console import harden_stdout
 from .core.document import Document
@@ -17,7 +19,7 @@ from .core.pipeline import RunReport, run_display, run_pipeline
 from .core.registry import validate_all
 from .corrections import apply_corrections, validate_corrections, verify_corrections
 from .facts import validate_facts
-from .loader import load_pages, merge_pages
+from .loader import MergedPages, load_pages, merge_pages
 from .mscz_export import export_and_display
 from .notation_patches import (
     SUPPORTED_PATCH_OPS,
@@ -36,9 +38,60 @@ from .producers import resolve as resolve_producer
 #: supported-op list rather than hand-copied here.
 DIRECTION_PATCH_OPS = tuple(op for op in SUPPORTED_PATCH_OPS if op not in ("tuplet", "clef"))
 
+#: How a wrong-shaped input file fails: XML that does not parse, and a ``.mscz`` that is not a zip.
+UNREADABLE_ERRORS = (ElementTree.ParseError, zipfile.BadZipFile)
+
+
+class UnreadableScore(Exception):
+    """A CLI input that is not the XML/MuseScore file its suffix promised.
+
+    Raised only at the CLI boundary: :meth:`Document.load`, :func:`load_pages` and
+    :meth:`MsczArchive.open` keep raising the parser's own exception, because a library cannot
+    know which path the caller cares about.
+    """
+
+    def __init__(self, path: Path, error: Exception) -> None:
+        super().__init__(str(error))
+        self.path = path
+        self.reason = error
+
+
+def _read_mscz(path: Path) -> MsczArchive:
+    try:
+        return MsczArchive.open(path)
+    except UNREADABLE_ERRORS as error:
+        raise UnreadableScore(path, error) from error
+
+
+def _read_musicxml(path: Path) -> Document:
+    try:
+        return Document.load(path)
+    except UNREADABLE_ERRORS as error:
+        raise UnreadableScore(path, error) from error
+
+
+def _read_pages(path: Path) -> MergedPages:
+    try:
+        return load_pages(path)
+    except UNREADABLE_ERRORS as error:
+        raise UnreadableScore(path, error) from error
+
 
 def main(argv: list[str] | None = None) -> int:
     harden_stdout()
+    try:
+        return _run(argv)
+    except UnreadableScore as error:
+        # A truncated MusicXML or a .mscz that is not a zip is an operator mistake, not a crash:
+        # one line on stderr and exit 1 instead of the parser's traceback.
+        print(
+            f"error: cannot read {error.path}: not a valid XML/MuseScore file ({error.reason})",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scorepipe")
     parser.add_argument("input", nargs="?", help="MusicXML file or MuseScore .mscz")
     parser.add_argument("-o", "--output", help="write the repaired score here")
@@ -106,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
 
     path = Path(args.input)
     if path.suffix.lower() == ".mscz":
-        return _run_mscz(path, args)
+        return _run_mscz(_read_mscz(path), args)
 
     facts = {}
     accepted_corrections: list[dict] = []
@@ -139,12 +192,12 @@ def main(argv: list[str] | None = None) -> int:
         doc = merged.document
         pages = merged
     elif path.is_dir():
-        merged = load_pages(path)
+        merged = _read_pages(path)
         print(f"pages: {len(merged.pages)} files, measures per page {merged.measure_counts}")
         doc = merged.document
         pages = merged
     else:
-        doc = Document.load(path)
+        doc = _read_musicxml(path)
     if accepted_corrections:
         correction_problems = validate_corrections(
             accepted_corrections, doc, require_acceptance=True
@@ -309,8 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     return status
 
 
-def _run_mscz(path: Path, args) -> int:
-    archive = MsczArchive.open(path)
+def _run_mscz(archive: MsczArchive, args) -> int:
     ctx = Context()
     report = run_display(archive.document, ctx, DISPLAY_PASSES, MSCX_VERIFIERS, args.max_rounds)
     _print_report(report, args.trace)

@@ -110,7 +110,7 @@ During a run:
 | fixpoint not reached in `max_rounds` | the phase is reported `stable=false`; the verifier still runs |
 | verifier violation with a repairable code | one more outer round, bounded by `max_outer_rounds` |
 | verifier violation without a repair | reported; the CLI exits 1 |
-| display pass cannot parse the mscx | the input archive is never rewritten, but parsing is not wrapped: `ElementTree.ParseError` propagates and aborts the run |
+| display pass cannot parse the mscx | the input archive is never rewritten; `scorepipe.cli` wraps only the *loading* of its input, so an unreadable file (truncated XML, a `.mscz` that is not a zip) is `error: cannot read <path>: not a valid XML/MuseScore file (...)` on stderr with exit 1, while a parse failure raised inside a pass still propagates and aborts the run |
 
 Facts producers are outside this lifecycle: they read the outside world and return data. A
 producing step may be an OCR pass, a PDF text layer, or the agent; none of them can mutate the
