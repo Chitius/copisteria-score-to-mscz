@@ -39,14 +39,31 @@ COLOURS = {
 KINDS = ("changed", "existence", "attribute", "low")
 
 
+def _probability(value) -> float | None:
+    """The probability a reading entry carries, or ``None`` when the value is not one.
+
+    JSON does not remember that ``1.0`` was written as ``1``: a reading that goes through a JSON
+    round trip can hold ``0``/``1`` as ``int``, and a strict ``isinstance(value, float)`` test
+    silently dropped those.  The case that mattered: a symbol the reader gave ``real: 0`` (it is
+    certain the symbol is *not* there) scored zero instead of being flagged for existence.
+
+    ``bool`` is not a probability (``True`` would read as ``1``), and neither is a value outside
+    ``0..1``: a probability above one would drive the nothing-to-do score *down*, hiding a symbol.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if 0.0 <= value <= 1.0 else None
+
+
 def summarise(token: dict) -> dict:
     """Score one symbol from its per-head readings and keep the numbers that produced it."""
     reasons: list[dict] = []
     score = 0.0
 
     real = token.get("real") or {}
-    p_real = real.get("p")
-    if isinstance(p_real, float):
+    p_real = _probability(real.get("p"))
+    if p_real is not None:
         if 0.15 <= p_real <= 0.85:
             score += 2.0
             reasons.append({"head": "real", "value": p_real, "det": real.get("det"), "ev": real.get("ev")})
@@ -56,18 +73,18 @@ def summarise(token: dict) -> dict:
     for head, weight in HEAD_WEIGHTS.items():
         entry = token.get(head)
         if head == "onset_p":
-            p = token.get("onset_p")
+            p = _probability(token.get("onset_p"))
             det = None
             value = None
             evidence = None
-        elif isinstance(entry, dict):
-            p = entry.get("p")
+        else:
+            if not isinstance(entry, dict):
+                continue
+            p = _probability(entry.get("p"))
             det = entry.get("det")
             value = entry.get("v")
             evidence = entry.get("ev")
-        else:
-            continue
-        if not isinstance(p, float):
+        if p is None:
             continue
         changed = det is not None and value is not None and det != value
         if changed:
@@ -82,8 +99,8 @@ def summarise(token: dict) -> dict:
             )
 
     for head in ("chord", "tie"):
-        p = token.get(head)
-        if isinstance(p, float) and 0.2 < p < 0.8:
+        p = _probability(token.get(head))
+        if p is not None and 0.2 < p < 0.8:
             score += 1.0
             reasons.append({"head": head, "value": p})
 

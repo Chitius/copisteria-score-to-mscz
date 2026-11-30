@@ -331,9 +331,13 @@ def compose(
 
     draw = ImageDraw.Draw(canvas)
     rule_y = body + round(20 * scale)
-    caption_font = _font(round(24 * scale))
+    caption_size = round(24 * scale)
     caption_ink = (72, 72, 68)
     for x, text in ((0, left_caption), (right_x, right_caption)):
+        # The caption carries the source file/page name, which is where a CJK name shows up; a
+        # font picked without the text lands on a face that draws it as .notdef boxes (the
+        # Malgun/简体中文 accident in AGENTS.md).  Each caption gets the font for its own script.
+        caption_font = _font(caption_size, text)
         inset = round(44 * scale)
         draw.line((x + inset, rule_y, x + width - inset, rule_y), fill=(206, 204, 197), width=1)
         left_box = draw.textbbox((0, 0), text, font=caption_font)

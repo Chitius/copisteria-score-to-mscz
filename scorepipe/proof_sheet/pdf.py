@@ -107,125 +107,146 @@ def _fit_text(draw, text: str, font, width: int) -> str:
     return text + "…"
 
 
-def build_cover_page(
-    title: str | None,
-    source_name: str | None,
-    entries: Sequence[dict],
-    *,
-    size: tuple[int, int] = SHEET_PDF_SIZE,
-    render_mode: str = "raw-pages",
-):
-    """A cover/TOC page so the printed packet explains itself.
+# Design pixels at the 1754-px design width: the vertical rhythm the cover has always used.  The
+# contents table's row capacity is derived from them, so a long list stops above the footer note
+# instead of drawing past the bottom of the canvas.
+_TITLE_Y = 96
+_SUBTITLE_Y = 176
+_SUBTITLE_STEP = 32
+_SOURCE_STEP = 28
+_DATE_STEP = 34
+_SUMMARY_STEP = 34
+_HEADINGS_STEP = 10
+_RULE_STEP = 28
+_ROWS_STEP = 10
+_ROW_HEIGHT = 28
+_NOTE_OFFSET = 128
+_NOTE_RULE_GAP = 18
+_COLUMN_OFFSETS = (0, 120, 620, 790, 1080)
 
-    ``entries`` are per source page: ``page``, ``label``, ``measures``, ``red``, ``yellow``,
-    ``aligned``.  Kept as a plain image, so the PDF stays a Pillow-only job.  Every size is scaled
-    from the 1754-px design width, so the cover stays proportional at 300 dpi.
+
+def _toc_geometry(size: tuple[int, int], *, has_source: bool, has_entries: bool) -> dict:
+    """Where the contents table starts and how many rows fit above the footer note.
+
+    The y arithmetic is the one the cover already used, so a one-page contents list keeps its exact
+    layout; only the capacity is new (it used to be unbounded, which is why past ~27 pages the last
+    rows were painted over the footer and off the page).
     """
-    from PIL import Image, ImageDraw
-
     scale = size[0] / 1754
-    canvas = Image.new("RGB", size, (255, 255, 255))
-    draw = ImageDraw.Draw(canvas)
-    margin = round(90 * scale)
-    title_text = title or "Score review"
-    title_font = _font(round(46 * scale), title_text)
-    sub_font = _font(round(20 * scale), source_name or "")
-    head_font = _font(round(16 * scale))
-    row_font = _font(round(17 * scale), " ".join(str(entry.get("label") or "") for entry in entries))
-    note_font = _font(round(15 * scale))
-    draw.text((margin, round(96 * scale)), title_text, font=title_font, fill=(28, 28, 28))
-    y = round(176 * scale)
-    draw.text(
-        (margin, y),
-        "OMR page review \u00b7 measure-level comparison",
-        font=sub_font,
-        fill=(90, 90, 90),
-    )
-    y += round(32 * scale)
-    if source_name:
-        draw.text((margin, y), f"Source: {source_name}", font=sub_font, fill=(90, 90, 90))
-        y += round(28 * scale)
+    subtitle_y = round(_SUBTITLE_Y * scale)
+    source_y = subtitle_y + round(_SUBTITLE_STEP * scale)
+    date_y = source_y + (round(_SOURCE_STEP * scale) if has_source else 0)
+    summary_y = date_y + round(_DATE_STEP * scale) if has_entries else None
+    rows_top = date_y + round(_DATE_STEP * scale)
+    if has_entries:
+        rows_top += round(_SUMMARY_STEP * scale)
+    rows_top += round(_HEADINGS_STEP * scale) + round(_RULE_STEP * scale) + round(_ROWS_STEP * scale)
+    note_y = size[1] - round(_NOTE_OFFSET * scale)
+    rows_bottom = note_y - round(_NOTE_RULE_GAP * scale) - round(_ROWS_STEP * scale)
+    row_height = max(1, round(_ROW_HEIGHT * scale))
+    return {
+        "scale": scale,
+        "margin": round(90 * scale),
+        "row_height": row_height,
+        "title_y": round(_TITLE_Y * scale),
+        "subtitle_y": subtitle_y,
+        "source_y": source_y,
+        "date_y": date_y,
+        "summary_y": summary_y,
+        "headings_y": rows_top - round((_ROWS_STEP + _RULE_STEP) * scale),
+        "rule_y": rows_top - round(_ROWS_STEP * scale),
+        "rows_top": rows_top,
+        "rows_bottom": rows_bottom,
+        "note_y": note_y,
+        "rows_per_page": max(1, (rows_bottom - rows_top) // row_height),
+    }
 
-    draw.text(
-        (margin, y),
-        f"Generated {datetime.date.today().isoformat()}",
-        font=sub_font,
-        fill=(120, 120, 120),
+
+def _paginate_rows(count: int, rows_per_page: int) -> list[int]:
+    """Rows on each contents page: full pages while they last, the remainder on the last one."""
+    if count <= 0:
+        return []
+    rows_per_page = max(1, rows_per_page)
+    full, remainder = divmod(count, rows_per_page)
+    pages = [rows_per_page] * full
+    if remainder:
+        pages.append(remainder)
+    return pages
+
+
+def _toc_page_number(entry: dict, toc_pages: int) -> int | str:
+    """The PDF page an entry really lands on once the contents list needs ``toc_pages`` pages.
+
+    Callers fill ``pdf_page`` counting **one** cover as page 1 (``pdf_page = index + 1``).  Every
+    extra contents page shifts each comparison page by one, so the printed reference is
+    ``pdf_page + toc_pages - 1``.  Falls back to the OMR page, then to the raw value.
+    """
+    page = entry.get("pdf_page", entry.get("page"))
+    if page is None:
+        return ""
+    try:
+        return int(page) + max(1, toc_pages) - 1
+    except (TypeError, ValueError):
+        return str(page)
+
+
+def _draw_toc_row(
+    draw,
+    entry: dict,
+    y: int,
+    *,
+    margin: int,
+    columns: tuple,
+    row_font,
+    scale: float,
+    toc_pages: int,
+) -> None:
+    """One contents row at ``y``, with the page reference re-based for extra contents pages."""
+    label = _fit_text(
+        draw, str(entry.get("label") or ""), row_font, columns[2] - columns[1] - round(20 * scale)
     )
-    y += round(34 * scale)
-    if entries:
-        total_measures = sum(int(entry.get("measures") or 0) for entry in entries)
-        reds = sum(int(entry.get("red") or 0) for entry in entries)
-        yellows = sum(int(entry.get("yellow") or 0) for entry in entries)
-        all_aligned = all(entry.get("aligned") for entry in entries)
-        summary_bits = [
-            f"{len(entries)} page(s)",
-            f"{total_measures} measures",
-            f"{reds} red / {yellows} yellow",
-            "all aligned" if all_aligned else "some pages not aligned",
-        ]
-        draw.text(
-            (margin, y),
-            "  \u00b7  ".join(summary_bits),
-            font=sub_font,
-            fill=(80, 80, 80),
-        )
-        y += round(34 * scale)
-    y += round(10 * scale)
-    columns = tuple(round(value * scale) for value in (0, 120, 620, 790, 1080))
-    draw.text((margin + columns[0], y), "PDF page", font=head_font, fill=(60, 60, 60))
-    draw.text((margin + columns[1], y), "OMR page", font=head_font, fill=(60, 60, 60))
-    draw.text((margin + columns[2], y), "Measures", font=head_font, fill=(60, 60, 60))
-    draw.text((margin + columns[3], y), "Red / yellow", font=head_font, fill=(60, 60, 60))
-    draw.text((margin + columns[4], y), "Alignment", font=head_font, fill=(60, 60, 60))
-    y += round(28 * scale)
-    draw.line((margin, y, size[0] - margin, y), fill=(200, 200, 200), width=1)
-    y += round(10 * scale)
-    for entry in entries:
-        label = _fit_text(
-            draw, str(entry.get("label") or ""), row_font, columns[2] - columns[1] - round(20 * scale)
-        )
-        draw.text(
-            (margin + columns[0], y),
-            str(entry.get("pdf_page", entry.get("page", ""))),
-            font=row_font,
-            fill=(40, 40, 40),
-        )
-        draw.text((margin + columns[1], y), label, font=row_font, fill=(40, 40, 40))
-        draw.text(
-            (margin + columns[2], y),
-            str(entry.get("measures", "")),
-            font=row_font,
-            fill=(40, 40, 40),
-        )
-        draw.text(
-            (margin + columns[3], y),
-            f"{entry.get('red', 0)} / {entry.get('yellow', 0)}",
-            font=row_font,
-            fill=(40, 40, 40),
-        )
-        aligned = entry.get("aligned")
-        if aligned:
-            text, colour = "aligned", (60, 60, 60)
-        elif entry.get("render_available") is False:
-            text, colour = "scan only", (90, 90, 90)
-        elif entry.get("partial"):
-            text = f"partial {entry.get('tinted') or 0}/{entry.get('measures') or 0}"
-            colour = (170, 110, 20)
-        elif aligned is not None:
-            text, colour = "not aligned", (180, 60, 60)
-        else:
-            text, colour = "", (60, 60, 60)
-        draw.text(
-            (margin + columns[4], y),
-            text,
-            font=row_font,
-            fill=colour,
-        )
-        y += round(28 * scale)
-    note_y = size[1] - round(128 * scale)
+    draw.text(
+        (margin + columns[0], y),
+        str(_toc_page_number(entry, toc_pages)),
+        font=row_font,
+        fill=(40, 40, 40),
+    )
+    draw.text((margin + columns[1], y), label, font=row_font, fill=(40, 40, 40))
+    draw.text((margin + columns[2], y), str(entry.get("measures", "")), font=row_font, fill=(40, 40, 40))
+    draw.text(
+        (margin + columns[3], y),
+        f"{entry.get('red', 0)} / {entry.get('yellow', 0)}",
+        font=row_font,
+        fill=(40, 40, 40),
+    )
+    aligned = entry.get("aligned")
+    if aligned:
+        text, colour = "aligned", (60, 60, 60)
+    elif entry.get("render_available") is False:
+        text, colour = "scan only", (90, 90, 90)
+    elif entry.get("partial"):
+        text = f"partial {entry.get('tinted') or 0}/{entry.get('measures') or 0}"
+        colour = (170, 110, 20)
+    elif aligned is not None:
+        text, colour = "not aligned", (180, 60, 60)
+    else:
+        text, colour = "", (60, 60, 60)
+    draw.text((margin + columns[4], y), text, font=row_font, fill=colour)
+
+
+def _draw_cover_notes(
+    draw,
+    size: tuple[int, int],
+    *,
+    margin: int,
+    note_y: int,
+    scale: float,
+    font,
+    render_mode: str,
+) -> None:
+    """The two footer lines that explain the columns, above the bottom margin."""
     draw.line(
-        (margin, note_y - round(18 * scale), size[0] - margin, note_y - round(18 * scale)),
+        (margin, note_y - round(_NOTE_RULE_GAP * scale), size[0] - margin, note_y - round(_NOTE_RULE_GAP * scale)),
         fill=(210, 210, 210),
         width=1,
     )
@@ -244,20 +265,153 @@ def build_cover_page(
             "Left column: MuseScore re-engraving of that page's raw OMR MusicXML. "
             "Right column: the original scan."
         )
-    draw.text(
-        (margin, note_y),
-        left_note,
-        font=note_font,
-        fill=(90, 90, 90),
-    )
+    draw.text((margin, note_y), left_note, font=font, fill=(90, 90, 90))
     draw.text(
         (margin, note_y + round(26 * scale)),
         "Colour is a reading order, not a verdict: red = content doubt, yellow = attribute doubt, "
         "\u2260 = measure length violation.",
-        font=note_font,
+        font=font,
         fill=(90, 90, 90),
     )
-    return canvas
+
+
+def build_cover_pages(
+    title: str | None,
+    source_name: str | None,
+    entries: Sequence[dict],
+    *,
+    size: tuple[int, int] = SHEET_PDF_SIZE,
+    render_mode: str = "raw-pages",
+) -> list:
+    """The cover/contents page(s) so the printed packet explains itself.
+
+    ``entries`` are per source page: ``page``, ``label``, ``measures``, ``red``, ``yellow``,
+    ``aligned``.  Kept as plain images, so the PDF stays a Pillow-only job.  Every size is scaled
+    from the 1754-px design width, so the cover stays proportional at 300 dpi.
+
+    A long score does not fit one contents page: past ~27 pages the old code drew the extra rows
+    over the footer note and off the canvas.  The table is split over as many pages as it needs
+    rather than shrinking the type, because 26 rows at the design size stay readable; a short list
+    still renders exactly as before.
+    """
+    from PIL import Image, ImageDraw
+
+    entries = list(entries)
+    has_source = bool(source_name)
+    geometry = _toc_geometry(size, has_source=has_source, has_entries=bool(entries))
+    scale = geometry["scale"]
+    margin = geometry["margin"]
+    chunk_sizes = _paginate_rows(len(entries), geometry["rows_per_page"]) or [0]
+    page_count = len(chunk_sizes)
+    title_text = title or "Score review"
+    title_font = _font(round(46 * scale), title_text)
+    sub_font = _font(round(20 * scale), f"{source_name or ''} {title_text}")
+    head_font = _font(round(16 * scale))
+    row_font = _font(round(17 * scale), " ".join(str(entry.get("label") or "") for entry in entries))
+    note_font = _font(round(15 * scale))
+    columns = tuple(round(value * scale) for value in _COLUMN_OFFSETS)
+    summary_bits: list[str] = []
+    if entries:
+        total_measures = sum(int(entry.get("measures") or 0) for entry in entries)
+        reds = sum(int(entry.get("red") or 0) for entry in entries)
+        yellows = sum(int(entry.get("yellow") or 0) for entry in entries)
+        all_aligned = all(entry.get("aligned") for entry in entries)
+        summary_bits = [
+            f"{len(entries)} page(s)",
+            f"{total_measures} measures",
+            f"{reds} red / {yellows} yellow",
+            "all aligned" if all_aligned else "some pages not aligned",
+        ]
+    pages = []
+    first = 0
+    for page_number, count in enumerate(chunk_sizes, start=1):
+        canvas = Image.new("RGB", size, (255, 255, 255))
+        draw = ImageDraw.Draw(canvas)
+        draw.text((margin, geometry["title_y"]), title_text, font=title_font, fill=(28, 28, 28))
+        if page_number == 1:
+            draw.text(
+                (margin, geometry["subtitle_y"]),
+                "OMR page review \u00b7 measure-level comparison",
+                font=sub_font,
+                fill=(90, 90, 90),
+            )
+            if source_name:
+                draw.text(
+                    (margin, geometry["source_y"]),
+                    f"Source: {source_name}",
+                    font=sub_font,
+                    fill=(90, 90, 90),
+                )
+            draw.text(
+                (margin, geometry["date_y"]),
+                f"Generated {datetime.date.today().isoformat()}",
+                font=sub_font,
+                fill=(120, 120, 120),
+            )
+            if summary_bits:
+                draw.text(
+                    (margin, geometry["summary_y"]),
+                    "  \u00b7  ".join(summary_bits),
+                    font=sub_font,
+                    fill=(80, 80, 80),
+                )
+        else:
+            draw.text(
+                (margin, geometry["subtitle_y"]),
+                f"Contents \u00b7 page {page_number} of {page_count}",
+                font=sub_font,
+                fill=(90, 90, 90),
+            )
+        headings_y = geometry["headings_y"]
+        draw.text((margin + columns[0], headings_y), "PDF page", font=head_font, fill=(60, 60, 60))
+        draw.text((margin + columns[1], headings_y), "OMR page", font=head_font, fill=(60, 60, 60))
+        draw.text((margin + columns[2], headings_y), "Measures", font=head_font, fill=(60, 60, 60))
+        draw.text((margin + columns[3], headings_y), "Red / yellow", font=head_font, fill=(60, 60, 60))
+        draw.text((margin + columns[4], headings_y), "Alignment", font=head_font, fill=(60, 60, 60))
+        draw.line(
+            (margin, geometry["rule_y"], size[0] - margin, geometry["rule_y"]),
+            fill=(200, 200, 200),
+            width=1,
+        )
+        y = geometry["rows_top"]
+        for entry in entries[first : first + count]:
+            _draw_toc_row(
+                draw,
+                entry,
+                y,
+                margin=margin,
+                columns=columns,
+                row_font=row_font,
+                scale=scale,
+                toc_pages=page_count,
+            )
+            y += geometry["row_height"]
+        first += count
+        _draw_cover_notes(
+            draw,
+            size,
+            margin=margin,
+            note_y=geometry["note_y"],
+            scale=scale,
+            font=note_font,
+            render_mode=render_mode,
+        )
+        pages.append(canvas)
+    return pages
+
+
+def build_cover_page(
+    title: str | None,
+    source_name: str | None,
+    entries: Sequence[dict],
+    *,
+    size: tuple[int, int] = SHEET_PDF_SIZE,
+    render_mode: str = "raw-pages",
+):
+    """The first cover/contents page (a one-page list is the common case)."""
+    return build_cover_pages(
+        title, source_name, entries, size=size, render_mode=render_mode
+    )[0]
 
 
 def write_sheet_pdf(
@@ -273,10 +427,11 @@ def write_sheet_pdf(
     """Bind the per-page comparison images into one A4-landscape PDF, in page order.
 
     One file is what a human actually opens: a folder of ``*.compare.png`` is fine for tooling but
-    nobody wants to click through ten PNGs.  With ``entries`` the PDF opens with a cover/TOC page;
-    every comparison page is fitted on A4 landscape at 300 dpi and carries a footer with the score
-    name, the source file name and ``page i/N``.  Pillow writes the multi-page PDF without any
-    external dependency.
+    nobody wants to click through ten PNGs.  With ``entries`` the PDF opens with a cover/contents
+    page -- or several, when the score is long enough to need them (see
+    :func:`build_cover_pages`); every comparison page is fitted on A4 landscape at 300 dpi and
+    carries a footer with the score name, the source file name and ``page i/N``.  Pillow writes the
+    multi-page PDF without any external dependency.
     """
     from PIL import Image, ImageDraw
 
@@ -296,10 +451,8 @@ def write_sheet_pdf(
     pages = []
     try:
         if entries is not None:
-            pages.append(
-                build_cover_page(
-                    title, source_name, entries, size=target, render_mode=render_mode
-                )
+            pages.extend(
+                build_cover_pages(title, source_name, entries, size=target, render_mode=render_mode)
             )
         label_font = _font(round(15 * scale), f"{title or ''} {source_name or ''}")
         total = len(opened)

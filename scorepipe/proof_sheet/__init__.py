@@ -28,6 +28,9 @@ reader to the wrong bar; an entirely uncoloured page throws away the bars that w
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from .alignment import (
     common_prefix_measures,
     fit_cells_to_count,
@@ -89,11 +92,10 @@ from .models import (
     YELLOW_MIN,
     SheetPage,
 )
-from .pdf import build_cover_page, status, write_priority_list, write_sheet_pdf
+from .pdf import build_cover_page, build_cover_pages, status, write_priority_list, write_sheet_pdf
 from .pipeline import analyze_page, build_sheet, review_sheets
 from .render import (
     _group_overflow_pages as _group_overflow_pages,
-    _page_sort_key as _page_sort_key,
     copy_header,
     prepare_paginated_mscz,
     prepare_paginated_musicxml,
@@ -118,6 +120,29 @@ from .svg import (
     parse_svg_measures,
     svg_cells_to_panel,
 )
+
+_PAGE_NUMBER = re.compile(r"\d+")
+
+
+def page_sort_key(path: Path | str) -> tuple[int, str]:
+    """Numeric page order for page-per-file outputs (``-1`` … ``-10``), never plain ``sorted()``.
+
+    MuseScore and pdftoppm do not zero-pad their page numbers, so ``sorted()`` puts ``-10``
+    before ``-2`` (AGENTS.md, "MuseScore 多页导出排序").  The page number is the **last** run of
+    digits in the file name, which covers ``paginated_svg-10.svg`` (the MuseScore shape),
+    ``rendered_10.png`` and ``score.p7.png`` alike; a name without digits sorts first, by name.
+
+    This generalizes :func:`scorepipe.proof_sheet.render._page_sort_key`, which only looks at the
+    segment after the last ``-`` -- enough for MuseScore's own exports, not for a render directory
+    a caller filled in another way.
+    """
+    name = Path(path)
+    digits = _PAGE_NUMBER.findall(name.stem)
+    return (int(digits[-1]), name.name) if digits else (0, name.name)
+
+
+#: The name the proof-sheet internals and their tests already use.
+_page_sort_key = page_sort_key
 
 __all__ = [
     "A4_HEIGHT",
@@ -161,6 +186,7 @@ __all__ = [
     "barline_columns",
     "barline_columns_from_dets",
     "build_cover_page",
+    "build_cover_pages",
     "build_sheet",
     "collapse_blank_bands",
     "common_prefix_measures",
@@ -180,6 +206,7 @@ __all__ = [
     "measure_cells",
     "measure_scores",
     "page_measure_count",
+    "page_sort_key",
     "parse_svg_measures",
     "prepare_paginated_mscz",
     "prepare_paginated_musicxml",

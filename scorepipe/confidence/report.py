@@ -33,20 +33,26 @@ def plan(
     """Find reading/page pairs.
 
     Page lookup is by identical stem in the reading directory, then in ``page_dirs``, then in
-    ``work_dir/pages`` and ``work_dir``.  A rendered page is matched by stem unless
-    ``positional_rendered`` says the caller knows the render is paginated like the scan (same
-    count, same order), which is the only reason that pairing is offered.
+    ``work_dir/pages`` and ``work_dir``.  Both globs are read in *numeric* page order: the reading
+    files and the rendered pages are named ``page-1`` … ``page-10`` without zero padding, so a
+    plain ``sorted()`` would hand out page 10 before page 2.  A rendered page is matched by stem
+    unless ``positional_rendered`` says the caller knows the render is paginated like the scan
+    (same count, same order), which is the only reason that pairing is offered.
     """
+    # Lazy: ``scorepipe.proof_sheet`` imports ``scorepipe.confidence``, so a module-level import
+    # here would make the two packages import each other at load time.
+    from scorepipe.proof_sheet import page_sort_key
+
     readings: list[Path] = list(reading_paths)
     if readings_dir is not None:
-        readings.extend(sorted(Path(readings_dir).glob("*.reading.json")))
+        readings.extend(sorted(Path(readings_dir).glob("*.reading.json"), key=page_sort_key))
     if work_dir is not None:
         work = Path(work_dir)
         candidate = work / "copisteria"
         if candidate.is_dir():
-            readings.extend(sorted(candidate.glob("*.reading.json")))
+            readings.extend(sorted(candidate.glob("*.reading.json"), key=page_sort_key))
         elif not readings:
-            readings.extend(sorted(work.glob("*.reading.json")))
+            readings.extend(sorted(work.glob("*.reading.json"), key=page_sort_key))
 
     search_dirs = [Path(reading).parent for reading in readings]
     search_dirs.extend(Path(directory) for directory in page_dirs)
@@ -55,7 +61,9 @@ def plan(
 
     rendered_paths: list[Path] = []
     if rendered_dir is not None and Path(rendered_dir).is_dir():
-        rendered_paths = sorted(Path(rendered_dir).glob("*.png"))
+        # MuseScore/pdftoppm page names are not zero-padded: plain ``sorted()`` puts ``-10``
+        # before ``-2``, which pairs page 10's render with page 2 (AGENTS.md).
+        rendered_paths = sorted(Path(rendered_dir).glob("*.png"), key=page_sort_key)
 
     jobs: list[PageJob] = []
     seen: set[Path] = set()
