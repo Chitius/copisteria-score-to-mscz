@@ -234,10 +234,6 @@ def normalize_tuplets(voice: ElementTree.Element, measure: Fraction) -> tuple[in
     return 0, "tuplet normalization did not converge"
 
 
-def _voice_children(voice: ElementTree.Element) -> list[ElementTree.Element]:
-    return list(voice)
-
-
 def _tuplet_bounds(voice: ElementTree.Element, node: ElementTree.Element) -> tuple[int, int] | None:
     children = list(voice)
     start = None

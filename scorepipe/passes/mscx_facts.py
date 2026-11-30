@@ -5,6 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 from xml.etree import ElementTree
 
+from ..core.fractions import fraction_quarters as _fraction_quarters
 from ..core.mscx import MsxcDocument
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .tempo_text import (
@@ -287,13 +288,6 @@ class ApplyCreditsDisplay:
         return PassResult(changed=added)
 
 
-def _before_first_staff(score) -> int:
-    for index, child in enumerate(list(score)):
-        if child.tag == "Staff":
-            return index
-    return len(score)
-
-
 def _parent_of(root, target):
     for parent in root.iter():
         if target in list(parent):
@@ -559,16 +553,6 @@ def _append_location(parent, measures: int, fractions: Fraction) -> None:
 
 def _spanner_text(spanner) -> str:
     return (spanner.findtext("GradualTempoChange/beginText") or "").strip()
-
-
-def _fraction_quarters(fraction: str) -> float:
-    if "/" in fraction:
-        numerator, denominator = fraction.lstrip("-").split("/", 1)
-        try:
-            return float(numerator) / float(denominator) * 4.0
-        except (ValueError, ZeroDivisionError):
-            return 0.0
-    return 0.0
 
 
 class ApplyDashesStyle:

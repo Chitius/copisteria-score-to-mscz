@@ -9,6 +9,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document
+from ..core.fractions import fraction_quarters as _fraction_quarters
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .tempo_text import (
     TEMPO_WORDS,
@@ -202,17 +203,6 @@ def _insert_dashes_stop(
         ElementTree.SubElement(direction, "offset").text = str(int(round(end_beat * divisions)))
     _insert(end_measure, direction)
     return 1
-
-
-def _fraction_quarters(fraction: str) -> float:
-    """``-1/8`` -> ``0.5`` quarter notes; the sign is ignored, as for gradual tempo spans."""
-    if "/" in fraction:
-        numerator, denominator = fraction.lstrip("-").split("/", 1)
-        try:
-            return float(numerator) / float(denominator) * 4.0
-        except (ValueError, ZeroDivisionError):
-            return 0.0
-    return 0.0
 
 
 def _style_attributes(mark: dict) -> dict:

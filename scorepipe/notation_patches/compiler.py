@@ -146,11 +146,11 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
                 part_counters["ottava"] = next_number
             elif op == "pedal":
                 next_number = part_counters.get("pedal") or _next_pedal_number(doc, part_id)
-                delta, next_number = _apply_pedal(doc, part_id, part, patch, next_number)
+                delta, next_number = _apply_pedal(doc, part_id, part, patch, next_number, trace)
                 part_counters["pedal"] = next_number
             elif op == "wedge":
                 next_number = part_counters.get("wedge") or _next_wedge_number(doc, part_id)
-                delta, next_number = _apply_wedge(doc, part_id, part, patch, next_number)
+                delta, next_number = _apply_wedge(doc, part_id, part, patch, next_number, trace)
                 part_counters["wedge"] = next_number
             elif op == "glissando":
                 next_number = part_counters.get("glissando") or _next_glissando_number(doc, part_id)

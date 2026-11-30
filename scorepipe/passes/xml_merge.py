@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from ..core.pitch import pitch_key as _pitch_key
 from .xml_redundant_voices import delete_voice_block, measure_segments
 
 
@@ -144,17 +145,6 @@ def _insert_chord(measure, base_note, clone) -> None:
     if _pitch_key(clone) in existing:
         return  # the primary chord already sounds this pitch; do not double it
     measure.insert(index + 1, clone)
-
-
-def _pitch_key(note) -> str | None:
-    pitch = note.find("pitch")
-    if pitch is None:
-        return None
-    return (
-        (pitch.findtext("step") or "")
-        + (pitch.findtext("alter") or "0")
-        + (pitch.findtext("octave") or "")
-    )
 
 
 MERGE_ALIGNED_VOICES = MergeAlignedVoices()

@@ -5,29 +5,13 @@ from __future__ import annotations
 from fractions import Fraction
 
 from ..core.document import Document
+from ..core.note_values import NOTE_TYPE_BEATS
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .xml_redundant_voices import (
     delete_voice_block,
     measure_segments,
     replace_note_with_gap,
 )
-
-_NOTE_TYPE_BEATS = {
-    "maxima": Fraction(32),
-    "long": Fraction(16),
-    "breve": Fraction(8),
-    "whole": Fraction(4),
-    "half": Fraction(2),
-    "quarter": Fraction(1),
-    "eighth": Fraction(1, 2),
-    "16th": Fraction(1, 4),
-    "32nd": Fraction(1, 8),
-    "64th": Fraction(1, 16),
-    "128th": Fraction(1, 32),
-    "256th": Fraction(1, 64),
-    "512th": Fraction(1, 128),
-    "1024th": Fraction(1, 256),
-}
 
 
 class StripOrphanTupletModifiers:
@@ -241,7 +225,7 @@ def _int_text(element, tag: str) -> int | None:
 
 def _nominal_beats(note) -> Fraction | None:
     note_type = (note.findtext("type") or "").strip()
-    base = _NOTE_TYPE_BEATS.get(note_type)
+    base = NOTE_TYPE_BEATS.get(note_type)
     if base is None:
         return None
     dots = len(note.findall("dot"))

@@ -11,7 +11,6 @@ import argparse
 import glob
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -32,25 +31,23 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_page_images,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.copisteria import pdf_page_count  # noqa: E402
+from scorepipe.core.process import POPPLER_TIMEOUT, run_tool  # noqa: E402
 from scorepipe.review_excerpt import sha256_file  # noqa: E402
 
 harden_stdout()
 
 
 def _pdf_pages(pdf: Path) -> int | None:
-    binary = shutil.which("pdfinfo")
-    if not binary:
+    """PDF page count, or ``None`` when poppler cannot tell us (the packet is still usable).
+
+    Same shared pdfinfo parsing as the review loop (:func:`scorepipe.copisteria.pdf_page_count`),
+    with its "install poppler" ``RuntimeError`` turned into "unknown page count".
+    """
+    try:
+        return pdf_page_count(pdf)
+    except RuntimeError:
         return None
-    completed = subprocess.run(
-        [binary, str(pdf)], capture_output=True, text=True, encoding="utf-8", errors="replace"
-    )
-    for line in completed.stdout.splitlines():
-        if line.lower().startswith("pages:"):
-            try:
-                return int(line.split(":", 1)[1].strip())
-            except ValueError:
-                return None
-    return None
 
 
 def _render(pdf: Path, outdir: Path, dpi: int) -> list[Path]:
@@ -59,12 +56,10 @@ def _render(pdf: Path, outdir: Path, dpi: int) -> list[Path]:
         raise RuntimeError("pdftoppm not found; install poppler or pass --images")
     outdir.mkdir(parents=True, exist_ok=True)
     prefix = outdir / "page"
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-png", "-r", str(dpi), str(pdf), str(prefix)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=POPPLER_TIMEOUT,
+        what="pdftoppm",
     )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftoppm failed: {(completed.stderr or '').strip()[:500]}")

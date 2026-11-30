@@ -22,10 +22,10 @@ poppler, applying ``/Rotate`` and the ASCII page-stem rule -- is the supported r
 
 from __future__ import annotations
 
-import re
 import subprocess
-import sys
 from pathlib import Path
+
+from .core.page_order import page_sort_key as _page_sort_key
 
 #: Seconds an OMR run may take before it is killed.  Reading a page at 300 dpi takes minutes, so a
 #: normal multi-page run stays far below this; the limit exists because a wedged converter would
@@ -92,18 +92,6 @@ def build_command(command: str, pdf: str | Path, outdir: str | Path) -> list[str
     return args
 
 
-def _page_sort_key(path: Path) -> tuple[int, str]:
-    """Order page files by the page number in the name, not lexicographically.
-
-    A converter names its pages ``score_p1.musicxml`` .. ``score_p10.musicxml`` (no zero padding
-    is guaranteed), so plain ``sorted()`` puts page 10 between pages 1 and 2 -- the same trap as
-    MuseScore's ``-1.svg`` .. ``-10.svg`` (see :func:`scorepipe.proof_sheet._page_sort_key`).  The
-    last digit group of the stem is the page number; a name without digits sorts first, by name.
-    """
-    numbers = re.findall(r"\d+", path.stem)
-    return (int(numbers[-1]) if numbers else 0), path.name
-
-
 def run_omr(
     command: str,
     pdf: str | Path,
@@ -140,7 +128,3 @@ def run_omr(
     if not pages:
         raise RuntimeError(f"OMR command produced no page MusicXML in {destination}")
     return pages
-
-
-def default_python() -> str:
-    return sys.executable

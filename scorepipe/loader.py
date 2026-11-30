@@ -8,14 +8,12 @@ page-local ``<divisions>`` resolution. Merging rescales all durations to one com
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
 from .core.document import Document
-
-_PAGE_NUMBER = re.compile(r"\d+")
+from .core.page_order import page_sort_key as page_order_key
 
 
 @dataclass
@@ -197,19 +195,12 @@ def load_pages(directory: str | Path, pattern: str = "*.musicxml") -> MergedPage
     return merge_pages(paths)
 
 
-def page_sort_key(path: str | Path) -> tuple[int, str]:
-    """Order page files by the page number in the name, not lexicographically.
-
-    A converter names its pages ``score_p1.musicxml`` .. ``score_p10.musicxml`` (no zero padding is
-    guaranteed), so plain ``sorted()`` puts page 10 between pages 1 and 2 -- the same trap as
-    MuseScore's ``-1.svg`` .. ``-10.svg``.  Mirrors :func:`scorepipe.proof_sheet.page_sort_key`
-    (the last digit group of the stem is the page number; a name without digits sorts first, by
-    name).  Kept local: ``proof_sheet`` pulls in the whole rendering stack, which ``loader`` must
-    not depend on.
-    """
-    name = Path(path).name
-    numbers = _PAGE_NUMBER.findall(Path(name).stem)
-    return (int(numbers[-1]) if numbers else 0), name
+#: Numeric page order, never plain ``sorted()``.  A converter names its pages
+#: ``score_p1.musicxml`` .. ``score_p10.musicxml`` (no zero padding is guaranteed), the same trap as
+#: MuseScore's ``-1.svg`` .. ``-10.svg`` (AGENTS.md).  The rule itself lives in
+#: :func:`scorepipe.core.page_order.page_sort_key`; this is the loader's long-standing name for it,
+#: re-exported so callers (``review_excerpt``, the loader's tests) keep importing from here.
+page_sort_key = page_order_key
 
 
 #: The private spelling the loader's own tests and callers used before it became shared.

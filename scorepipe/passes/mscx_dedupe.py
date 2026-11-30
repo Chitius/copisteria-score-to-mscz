@@ -114,18 +114,6 @@ def _barline_owner(measure, voice):
     return after[0] if after else None
 
 
-TEXT_TAGS = {
-    "Tempo",
-    "StaffText",
-    "SystemText",
-    "RehearsalMark",
-    "Expression",
-    "Dynamic",
-    "Harmony",
-    "Fingering",
-}
-
-
 class MergeTextVoices:
     spec = PassSpec(
         name="merge_text_voices",

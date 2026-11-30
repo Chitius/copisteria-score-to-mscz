@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import shutil
-import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -31,6 +30,39 @@ try:  # the probe must still run when the pipeline package itself is broken
 except Exception:  # pragma: no cover - reported by the scorepipe import check
     _discover_musescore = None
 
+# One shared environment contract (CLI > env > env.local.json > autodetect) for every script; see
+# ``scorepipe.core.env``.  Imported defensively like ``discovery`` above: when the pipeline package
+# itself cannot be imported, the probe still has to print the table that says so, so the shell flags
+# are all it can honour in that one case (there is no env file to read either, which is the same as
+# an empty config).
+try:
+    from scorepipe.core.env import default_env_file as _default_env_file_for_root
+    from scorepipe.core.env import load_env
+    from scorepipe.core.env import pick as _pick_shared
+    from scorepipe.core.process import ENV_PROBE_TIMEOUT
+    from scorepipe.core.process import run_tool
+except Exception:  # pragma: no cover - reported by the scorepipe import check
+    _default_env_file_for_root = None
+    _pick_shared = None
+    ENV_PROBE_TIMEOUT = 300.0
+
+    def load_env(path) -> dict:  # type: ignore[misc]
+        return {}
+
+    def run_tool(args, *, timeout, what, cwd=None):  # type: ignore[misc]
+        """:func:`scorepipe.core.process.run_tool`'s failure mode without the package.
+
+        Every probe needs an interpreter, so with ``scorepipe`` unimportable there is nothing to
+        run *through* it: the check reports this one line instead of crashing the table.
+        """
+        raise RuntimeError(f"{what} cannot run: scorepipe is not importable")
+
+
+def _pick(explicit: str | None, variable: str, config: dict, key: str) -> str | None:
+    if _pick_shared is not None:
+        return _pick_shared(explicit, variable, config, key)
+    return explicit or os.environ.get(variable) or None  # pragma: no cover - broken scorepipe
+
 
 @dataclass
 class Check:
@@ -42,11 +74,17 @@ class Check:
 
 
 def _run(python: str, code: str) -> tuple[bool, str]:
+    """One interpreter probe: ``(ok, detail)``, never an exception.
+
+    A missing interpreter or a probe that hangs is a *failed check* in the table this script
+    prints, not a crash -- so the ``RuntimeError`` :func:`run_tool` raises for both is caught
+    here and becomes the detail line.
+    """
     try:
-        completed = subprocess.run(
-            [python, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace"
+        completed = run_tool(
+            [python, "-c", code], timeout=ENV_PROBE_TIMEOUT, what="interpreter probe"
         )
-    except OSError as exc:
+    except RuntimeError as exc:
         return False, str(exc)
     text = (completed.stdout or completed.stderr or "").strip().replace("\n", " ")
     return completed.returncode == 0, text[:300]
@@ -101,38 +139,11 @@ def _find_musescore(explicit: str | None) -> Path | None:
     return None
 
 
-def load_env(path: str | Path | None) -> dict:
-    """Read the file ``--save`` writes; missing or unreadable means "no defaults".
-
-    The quick path in SKILL.md saves ``env.local.json`` once and expects later runs to use it.
-    Reading it back here is what makes that promise true; an explicit flag or environment
-    variable still wins, so a stale file can always be overridden.  Absent *autodetected* files
-    are normal ({}), while an explicitly named ``--env`` that does not exist is rejected by
-    :func:`main` with ``error: env file not found: <path>``.
-    """
-    if not path:
-        return {}
-    source = Path(path)
-    if not source.is_file():
-        return {}
-    try:
-        payload = json.loads(source.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
 def _default_env_file() -> Path | None:
-    """``env.local.json`` beside the caller, else beside the repository."""
-    for candidate in (Path.cwd() / "env.local.json", ROOT / "env.local.json"):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _pick(explicit: str | None, variable: str, config: dict, key: str) -> str | None:
-    """Explicit flag > environment variable > env file > nothing (the probe may autodetect)."""
-    return explicit or os.environ.get(variable) or (config.get(key) or None)
+    """``env.local.json`` beside the caller, else beside the repository (``scorepipe.core.env``)."""
+    if _default_env_file_for_root is None:  # pragma: no cover - broken scorepipe
+        return None
+    return _default_env_file_for_root(ROOT)
 
 
 def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:

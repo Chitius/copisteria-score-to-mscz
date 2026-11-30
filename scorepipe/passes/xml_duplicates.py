@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from ..core.pitch import pitch_key
 from .xml_redundant_voices import remove_cursor_span
 
 
@@ -24,14 +25,10 @@ class DropDuplicateNotes:
             for event in doc.events(measure):
                 if event.rest:
                     continue
-                pitch = event.element.find("pitch")
-                if pitch is None:
+                name = pitch_key(event.element)
+                if name is None:
+                    # An unpitched/percussion note has no <pitch> to compare: never a duplicate.
                     continue
-                name = (
-                    (pitch.findtext("step") or "")
-                    + (pitch.findtext("alter") or "0")
-                    + (pitch.findtext("octave") or "")
-                )
                 key = (event.staff, event.voice, round(event.onset, 4), name)
                 groups.setdefault(key, []).append(event)
             losers = []

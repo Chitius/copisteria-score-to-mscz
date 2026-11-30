@@ -453,33 +453,6 @@ class BeamGrouper:
         return chunks
 
 
-def _beat_length(meter: tuple[float, float]) -> float:
-    beats, beat_type = meter
-    unit = 4.0 / beat_type
-    if beat_type in (8, 16) and beats % 3 == 0:
-        return unit * 3.0
-    return unit
-
-
-def _split_by_beat(run: list[dict], beat_length: float) -> list[list[dict]]:
-    """Split every beam run at the active metre's notated beat boundaries."""
-    if not run:
-        return [run]
-    chunks: list[list[dict]] = []
-    chunk: list[dict] = []
-    current_beat = None
-    for record in run:
-        beat = int((record["start"] + 1e-6) // beat_length)
-        if chunk and beat != current_beat:
-            chunks.append(chunk)
-            chunk = []
-        chunk.append(record)
-        current_beat = beat
-    if chunk:
-        chunks.append(chunk)
-    return chunks
-
-
 def _split_isolated_eighths(run: list[dict]) -> list[list[dict]]:
     """Keep an explicit un-beamed eighth out of surrounding sixteenth groups.
 
@@ -561,18 +534,6 @@ def _complete_run(run: list[dict], divisions: float, beat_origin: float = 0.0) -
                 insert_at += 1
             changed += 1
     return changed
-
-
-def _has_beam(note, value: str) -> bool:
-    return any(
-        beam.get("number") in (None, "1") and (beam.text or "").strip() == value
-        for beam in note.findall("beam")
-    )
-
-
-def _last_begin(run: list[dict], limit: int) -> int:
-    starts = [index for index in range(limit + 1) if _has_beam(run[index]["element"], "begin")]
-    return starts[-1] if starts else limit
 
 
 def _beam_values(

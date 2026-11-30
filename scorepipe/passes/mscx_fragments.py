@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
 from ..core.mscx_invariants import iter_measures_with_meter
+from ..core.note_values import DURATION_TYPE_BEATS
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
 TYPE_FOR_BEATS = [
@@ -143,15 +144,7 @@ def _set_type(element, beats: float) -> None:
 
 def _beats(element) -> float:
     name = element.findtext("durationType") or "quarter"
-    base = {
-        "breve": 8.0,
-        "whole": 4.0,
-        "half": 2.0,
-        "quarter": 1.0,
-        "eighth": 0.5,
-        "16th": 0.25,
-        "32nd": 0.125,
-    }.get(name, 1.0)
+    base = DURATION_TYPE_BEATS.get(name, 1.0)
     dots = int(element.findtext("dots") or 0)
     return base * sum(0.5**index for index in range(dots + 1))
 

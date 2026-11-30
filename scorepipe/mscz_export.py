@@ -8,7 +8,6 @@ voices, tempo text). The conversion is a boundary, not a pass, so it runs once b
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from .core.mscz import MsczArchive
 from .core.mscx_invariants import ADVISORY_MSCX_VERIFIERS, MSCX_VERIFIERS
 from .core.pass_base import Context
 from .core.pipeline import PhaseReport, RunReport, TraceEntry, run_display
+from .core.process import MUSESCORE_TIMEOUT, run_tool
 from .discovery import find_musescore as _discover_musescore
 from .passes import DISPLAY_PASSES, TRUNCATE_OVERFULL_MSCX
 from .passes.mscx_display import compact_secondary_padding
@@ -34,12 +34,10 @@ def convert(musicxml: str | Path, mscz: str | Path, musescore: str | None = None
     binary = find_musescore(musescore)
     destination = Path(mscz)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    completed = subprocess.run(
+    completed = run_tool(
         [binary, "-f", "-o", str(destination), str(musicxml)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=MUSESCORE_TIMEOUT,
+        what="MuseScore export",
     )
     if completed.returncode != 0 or not destination.is_file():
         raise RuntimeError(f"MuseScore conversion failed: {(completed.stderr or '').strip()[:500]}")

@@ -8,25 +8,9 @@ from fractions import Fraction
 from .document import Document
 from .line_words import has_line_word
 from .musescore_ticks import duration_parts
+from .note_values import NOTE_TYPE_BEATS
 from .pass_base import Context
 from .tempo_words import leading_tempo_word
-
-_NOTE_TYPE_BEATS = {
-    "maxima": Fraction(32),
-    "long": Fraction(16),
-    "breve": Fraction(8),
-    "whole": Fraction(4),
-    "half": Fraction(2),
-    "quarter": Fraction(1),
-    "eighth": Fraction(1, 2),
-    "16th": Fraction(1, 4),
-    "32nd": Fraction(1, 8),
-    "64th": Fraction(1, 16),
-    "128th": Fraction(1, 32),
-    "256th": Fraction(1, 64),
-    "512th": Fraction(1, 128),
-    "1024th": Fraction(1, 256),
-}
 
 
 @dataclass(frozen=True)
@@ -233,7 +217,7 @@ def _tuplet_ratio(note) -> tuple[int, int] | None:
 
 def _nominal_note_beats(note) -> Fraction | None:
     note_type = (note.findtext("type") or "").strip()
-    base = _NOTE_TYPE_BEATS.get(note_type)
+    base = NOTE_TYPE_BEATS.get(note_type)
     if base is None:
         return None
     dots = len(note.findall("dot"))

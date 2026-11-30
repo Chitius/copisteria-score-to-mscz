@@ -237,7 +237,7 @@ def stack(panels: Sequence):
     return canvas, offsets
 
 
-def legend_size(canvas, red: int, yellow: int, length_count: int, font, small, *, scale: float = 1.0) -> tuple[int, int]:
+def legend_size(canvas, length_count: int, font, small, *, scale: float = 1.0) -> tuple[int, int]:
     """Wide enough for its longest line, so the text never spills out of the box."""
     from PIL import ImageDraw
 
@@ -262,7 +262,7 @@ def legend_size(canvas, red: int, yellow: int, length_count: int, font, small, *
     return int(width) + 2 * pad + round(8 * scale), int(height)
 
 
-def draw_legend(canvas, box, red: int, yellow: int, length_count: int, font, small, *, scale: float = 1.0) -> None:
+def draw_legend(canvas, box, length_count: int, font, small, *, scale: float = 1.0) -> None:
     from PIL import ImageDraw
 
     pad = round(LEGEND_PAD * scale)
@@ -355,7 +355,10 @@ def compose(
 
     font = _font(round(20 * scale))
     small = _font(round(15 * scale))
-    legend_w, legend_h = legend_size(canvas, red, yellow, length_count, font, small, scale=scale)
+    # The legend colours are the fixed RED/YELLOW swatches, so it needs no counts -- only whether
+    # the length badges exist (``length_count``).  ``compose`` keeps ``red``/``yellow`` in its own
+    # signature: callers pass the bar counts and the parameter names are part of that API.
+    legend_w, legend_h = legend_size(canvas, length_count, font, small, scale=scale)
     band_height = caption_band + legend_h + round(24 * scale)
     extended = Image.new("RGB", (canvas.width, body + band_height), BACKGROUND)
     extended.paste(canvas, (0, 0))
@@ -368,8 +371,6 @@ def compose(
     draw_legend(
         canvas,
         (legend_margin, body + caption_band + round(6 * scale), legend_margin + legend_w, body + caption_band + round(6 * scale) + legend_h),
-        red,
-        yellow,
         length_count,
         font,
         small,

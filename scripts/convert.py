@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -19,6 +18,16 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
+from scorepipe.core.env import load_env as _load_config  # noqa: E402
+from scorepipe.core.env import pick as _pick  # noqa: E402
+from scorepipe.core.process import (  # noqa: E402
+    OMR_TIMEOUT,
+    PDFINFO_TIMEOUT,
+    budget_for,
+    command_label,
+    run_tool,
+)
 
 harden_stdout()
 
@@ -33,14 +42,19 @@ except Exception:  # pragma: no cover - the scorepipe import is probed separatel
 
 
 def _run(command: list[str], cwd: Path, tolerate: bool = False) -> tuple[int, str]:
+    """Run one delivery child; a timeout or an unstartable binary raises ``RuntimeError``.
+
+    Three kinds of command pass through here -- the OMR converter, ``scorepipe.cli`` and
+    MuseScore -- so the budget comes from the command itself
+    (:func:`scorepipe.core.process.budget_for`): the converter keeps the OMR hour, a repair run
+    gets the probe budget and MuseScore its export budget.
+    """
     print("+ " + " ".join(str(part) for part in command))
-    completed = subprocess.run(
+    completed = run_tool(
         [str(part) for part in command],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        timeout=budget_for(command, default=OMR_TIMEOUT),
+        what=command_label(command),
+        cwd=cwd,
     )
     output = (completed.stdout or "") + (completed.stderr or "")
     if output.strip():
@@ -48,12 +62,6 @@ def _run(command: list[str], cwd: Path, tolerate: bool = False) -> tuple[int, st
     if completed.returncode != 0 and not tolerate:
         raise RuntimeError(f"command failed ({completed.returncode}): {' '.join(map(str, command))}")
     return completed.returncode, output
-
-
-def _load_config(path: str | None) -> dict:
-    if not path:
-        return {}
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def _resolve_page_dir(work: Path) -> Path | None:
@@ -98,9 +106,7 @@ def _pdf_pages(pdf: Path) -> int | None:
     binary = which("pdfinfo")
     if not binary:
         return None
-    completed = subprocess.run(
-        [binary, str(pdf)], capture_output=True, text=True, encoding="utf-8", errors="replace"
-    )
+    completed = run_tool([binary, str(pdf)], timeout=PDFINFO_TIMEOUT, what="pdfinfo")
     for line in completed.stdout.splitlines():
         if line.lower().startswith("pages:"):
             try:
@@ -111,24 +117,12 @@ def _pdf_pages(pdf: Path) -> int | None:
 
 
 def _default_env_file() -> Path | None:
-    """``env.local.json`` beside the caller, else beside the repository.
+    """``env.local.json`` beside the caller, else beside the repository (``scorepipe.core.env``).
 
     ``preflight.py --save`` writes it once; reading it back here is what makes the documented
     two-step quick start work without repeating every path on every command.
     """
-    for candidate in (Path.cwd() / "env.local.json", ROOT / "env.local.json"):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _pick(explicit: str | None, variable: str, config: dict, key: str) -> str | None:
-    """Explicit flag > environment variable > env file > nothing (the caller autodetects).
-
-    Same signature and order as ``preflight._pick``: the env file is a saved default, never an
-    override of the shell that launched the run.
-    """
-    return explicit or os.environ.get(variable) or (config.get(key) or None)
+    return _default_env_file_for_root(ROOT)
 
 
 def main(argv: list[str] | None = None) -> int:

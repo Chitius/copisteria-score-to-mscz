@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -32,21 +31,22 @@ if str(ROOT) not in sys.path:
 
 from scorepipe import proof_sheet  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
+from scorepipe.core.env import load_env as _load_config  # noqa: E402
+from scorepipe.core.env import pick  # noqa: E402
 from scorepipe.discovery import find_musescore  # noqa: E402
-from scorepipe.review import _default_env_file as _default_env_file_for_root  # noqa: E402
-from scorepipe.review import _load_config as _load_config  # noqa: E402
 
 harden_stdout()
 
 
 def _default_env_file() -> Path | None:
-    """``env.local.json`` beside the caller, else beside the repository."""
+    """``env.local.json`` beside the caller, else beside the repository (``scorepipe.core.env``)."""
     return _default_env_file_for_root(ROOT)
 
 
 def _resolve_musescore(explicit: str | None, config: dict) -> str | None:
-    """CLI flag > ``MUSESCORE_EXE`` > env file > autodiscovery (the preflight/convert order)."""
-    return find_musescore(explicit or os.environ.get("MUSESCORE_EXE") or config.get("musescore"))
+    """CLI flag > ``MUSESCORE_EXE`` > env file > autodiscovery (``scorepipe.core.env.pick``)."""
+    return find_musescore(pick(explicit, "MUSESCORE_EXE", config, "musescore"))
 
 
 def _stems(directory: Path) -> list[str]:

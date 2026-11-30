@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from xml.etree import ElementTree
 
+from ..core.directions import direction_onsets
 from ..core.document import Document
 from .common import (
     WEDGE_SUBTYPES,
+    _anchor_point,
     _chord_run_end,
     _direction_insertion_index,
     _next_direction_number,
+    _overlaps_range,
     _positive_integer,
     _resolve_patch_part,
     _validate_acceptance,
@@ -66,6 +69,7 @@ def _apply_wedge(
     part: ElementTree.Element,
     patch: dict,
     next_number: int,
+    trace: list | None = None,
 ) -> tuple[int, int]:
     measures = doc.part_measures(part)
     start = patch["start"]
@@ -77,13 +81,7 @@ def _apply_wedge(
     niente = bool(patch.get("niente", False))
     changed = 0
     if mode in ("replace", "remove"):
-        changed += remove_wedges(
-            doc,
-            staff,
-            part_id=part_id,
-            start_measure=start["measure"],
-            end_measure=end["measure"],
-        )
+        changed += remove_wedges(doc, staff, part_id=part_id, start=start, end=end, trace=trace)
     if mode == "remove":
         return changed, next_number
 
@@ -135,15 +133,21 @@ def _verify_wedge(doc: Document, patch: dict, prefix: str) -> list[str]:
     staff = str(patch.get("staff"))
     start_measure = (patch.get("start") or {}).get("measure")
     end_measure = (patch.get("end") or {}).get("measure")
-    wedges = list_wedges(doc, part_id=part_id)
     if patch.get("mode") == "remove":
+        bounds = _patch_bounds(patch)
         remaining = [
-            w
-            for w in wedges
-            if w["staff"] == staff and start_measure <= w["measure"] <= end_measure
+            span
+            for span in _wedge_spans(doc, part_id=part_id, staff=staff)
+            if bounds is None
+            or _overlaps_range(span["start"], span["end"], bounds[0], bounds[1])
         ]
-        return [f"{prefix}: wedge directions still present in m{start_measure}..m{end_measure}"] if remaining else []
+        return (
+            [f"{prefix}: wedge directions still present in m{start_measure}..m{end_measure}"]
+            if remaining
+            else []
+        )
 
+    wedges = list_wedges(doc, part_id=part_id)
     subtype = patch.get("subtype")
     starts = [
         (index, w)
@@ -167,29 +171,150 @@ def _verify_wedge(doc: Document, patch: dict, prefix: str) -> list[str]:
     return []
 
 
+def _wedge_spans(
+    doc: Document, part_id: str | None = None, staff: str | None = None
+) -> list[dict]:
+    """Pair wedge directions into hairpin spanners with honest ``(measure, beat)`` bounds.
+
+    MusicXML writes a hairpin as **two** ``<direction>`` elements -- a ``<wedge
+    type="crescendo">``/``type="diminuendo"`` start and a ``<wedge type="stop">`` -- and the pair is
+    what a ``replace``/``remove`` patch has to retract, not "every wedge direction in these
+    measures" (that made two non-overlapping hairpins in one bar overwrite each other).
+
+    Pairing strategy (MusicXML's ``number`` is optional):
+
+    * numbered spanners pair with the ``stop`` of the same ``number`` on the same staff/part;
+    * an unnumbered start pairs with the **most recent unmatched** unnumbered ``stop`` on the same
+      staff -- "only one unnumbered spanner of a kind is open at a time", so this is the same as
+      in-order pairing, and it is the only reading that keeps two sequential hairpins apart;
+    * a ``stop`` with no start stays removable as a zero-length span at its own point;
+    * a start that is never stopped has ``end`` ``None`` and therefore runs to the end of the part.
+
+    ``_elements`` keeps every direction of the span (start and stop) so the caller can retract
+    exactly these elements.
+    """
+    spans: list[dict] = []
+    open_numbered: dict[tuple[str, str], dict] = {}
+    open_unnumbered: dict[str, list[dict]] = {}
+    active_part = None
+    for current_part, part, number, measure in doc.iter_part_measures():
+        if part_id is not None and current_part != part_id:
+            continue
+        if active_part is not None and current_part != active_part:
+            # Spanner numbers are per part; never pair a start with another part's stop.
+            spans.extend(open_numbered.values())
+            open_numbered.clear()
+            for stack in open_unnumbered.values():
+                spans.extend(stack)
+            open_unnumbered.clear()
+        active_part = current_part
+        divisions = doc.effective_divisions(measure, part) or 1
+        onsets = direction_onsets(measure)
+        for direction in measure.findall("direction"):
+            wedge = direction.find("direction-type/wedge")
+            if wedge is None:
+                continue
+            note_staff = direction.findtext("staff") or "1"
+            if staff is not None and note_staff != staff:
+                continue
+            point = {
+                "measure": number,
+                "beat": round(onsets.get(id(direction), 0) / divisions, 4),
+            }
+            key = wedge.get("number")
+            if wedge.get("type") == "stop":
+                span = None
+                if key:
+                    span = open_numbered.pop((note_staff, key), None)
+                else:
+                    stack = open_unnumbered.get(note_staff) or []
+                    if stack:
+                        span = stack.pop()
+                if span is None:
+                    spans.append(
+                        {
+                            "part": current_part,
+                            "staff": note_staff,
+                            "number": key or "1",
+                            "start": point,
+                            "end": point,
+                            "_elements": [(measure, direction)],
+                        }
+                    )
+                    continue
+                span["end"] = point
+                span["_elements"].append((measure, direction))
+                spans.append(span)
+                continue
+            span = {
+                "part": current_part,
+                "staff": note_staff,
+                "number": key or "1",
+                "start": point,
+                "end": None,
+                "_elements": [(measure, direction)],
+            }
+            if key:
+                # Two starts with one number (illegal, but OMR writes it): the earlier one can never
+                # be stopped any more, so it becomes an unterminated span instead of being dropped.
+                previous = open_numbered.pop((note_staff, key), None)
+                if previous is not None:
+                    spans.append(previous)
+                open_numbered[(note_staff, key)] = span
+            else:
+                open_unnumbered.setdefault(note_staff, []).append(span)
+    spans.extend(open_numbered.values())
+    for stack in open_unnumbered.values():
+        spans.extend(stack)
+    return spans
+
+
+def _patch_bounds(patch: dict) -> tuple[tuple[int, float], tuple[int, float]] | None:
+    start = patch.get("start")
+    end = patch.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    if not isinstance(start.get("measure"), int) or not isinstance(end.get("measure"), int):
+        return None
+    return _anchor_point(start), _anchor_point(end)
+
+
 def remove_wedges(
     doc: Document,
     staff: str,
     part_id: str | None = None,
     *,
-    start_measure: int | None = None,
-    end_measure: int | None = None,
+    start: dict | None = None,
+    end: dict | None = None,
+    trace: list | None = None,
 ) -> int:
-    """Remove wedge directions on one staff (optionally scoped to a measure range)."""
+    """Remove wedge directions on one staff; returns directions removed.
+
+    With ``start``/``end`` anchors only the hairpins that overlap that range are retracted, so two
+    non-overlapping ``replace`` patches on the same staff no longer overwrite each other.  Every
+    removed spanner is written to ``trace`` (range and staff/number included) before it is dropped.
+    """
+    spans = _wedge_spans(doc, part_id=part_id, staff=staff)
+    bounds = None
+    if isinstance(start, dict) and isinstance(end, dict):
+        bounds = (_anchor_point(start), _anchor_point(end))
     removed = 0
-    for current_part, _part, number, measure in doc.iter_part_measures():
-        if part_id is not None and current_part != part_id:
+    for span in spans:
+        if bounds is not None and not _overlaps_range(span["start"], span["end"], *bounds):
             continue
-        if start_measure is not None and number < start_measure:
-            continue
-        if end_measure is not None and number > end_measure:
-            continue
-        for direction in list(measure.findall("direction")):
-            if direction.find("direction-type/wedge") is None:
-                continue
-            if (direction.findtext("staff") or "1") != staff:
-                continue
-            measure.remove(direction)
+        if trace is not None:
+            trace.append(
+                {
+                    "op": "wedge",
+                    "action": "remove-span",
+                    "staff": span["staff"],
+                    "number": span["number"],
+                    "start": dict(span["start"]),
+                    "end": dict(span["end"]) if span["end"] else None,
+                }
+            )
+        for measure, element in span["_elements"]:
+            measure.remove(element)
             removed += 1
     return removed
 

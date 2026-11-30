@@ -18,6 +18,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.directions import direction_insertion_index, direction_onsets, set_direction_offset
+from ..core.pitch import pitch_key, unpitched_key
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -100,21 +101,13 @@ def _redundant(events: list, primary: list) -> bool:
 
 
 def _pitch(note) -> str | None:
-    pitch = note.find("pitch")
-    if pitch is not None:
-        return (
-            (pitch.findtext("step") or "")
-            + (pitch.findtext("alter") or "0")
-            + (pitch.findtext("octave") or "")
-        )
-    unpitched = note.find("unpitched")
-    if unpitched is not None:
-        return (
-            "U:"
-            + (unpitched.findtext("display-step") or "")
-            + (unpitched.findtext("display-octave") or "")
-        )
-    return None
+    """Pitched notes compare by step/alter/octave; percussion by its display position.
+
+    Unlike the plain :func:`scorepipe.core.pitch.pitch_key` this also accepts an ``<unpitched>``
+    note (a drum voice in a redundant layer is still redundant), which is why the fallback lives
+    here instead of in the shared helper.
+    """
+    return pitch_key(note) or unpitched_key(note)
 
 
 def _remove_voice(measure, events: list) -> bool:

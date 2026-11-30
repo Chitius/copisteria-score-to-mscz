@@ -15,7 +15,6 @@ measure-level proof sheets run last, on the delivered tree, and are also bound i
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -27,6 +26,9 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
+from scorepipe.core.env import load_env as _load_config  # noqa: E402
+from scorepipe.core.env import pick as _pick  # noqa: E402
 
 harden_stdout()
 
@@ -34,8 +36,6 @@ from scorepipe.mscz_export import find_musescore  # noqa: E402
 from scorepipe.review import (  # noqa: E402
     ReviewHooks,
     _confidence_map as _confidence_map,
-    _default_env_file as _default_env_file_for_root,
-    _load_config as _load_config,
     _pdf_pages as _pdf_pages,
     _render_pages as _render_pages,
     _run as _run,
@@ -47,7 +47,7 @@ from scorepipe.review import (  # noqa: E402
 
 
 def _default_env_file() -> Path | None:
-    """``env.local.json`` beside the caller, else beside the repository."""
+    """``env.local.json`` beside the caller, else beside the repository (``scorepipe.core.env``)."""
     return _default_env_file_for_root(ROOT)
 
 
@@ -137,15 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"env file not found: {args.env}")
     env_path = Path(args.env) if args.env else _default_env_file()
     config = _load_config(env_path)
-    python = (
-        args.python
-        or os.environ.get("SCOREPIPE_PYTHON")
-        or config.get("python")
-        or sys.executable
-    )
-    musescore = find_musescore(
-        args.musescore or os.environ.get("MUSESCORE_EXE") or config.get("musescore")
-    )
+    python = _pick(args.python, "SCOREPIPE_PYTHON", config, "python") or sys.executable
+    musescore = find_musescore(_pick(args.musescore, "MUSESCORE_EXE", config, "musescore"))
     hooks = ReviewHooks(
         run=_run,
         pdf_pages=_pdf_pages,

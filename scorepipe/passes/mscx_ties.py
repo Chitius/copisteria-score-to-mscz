@@ -12,19 +12,8 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
+from ..core.note_values import DURATION_TYPE_BEATS as DURATIONS
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
-
-DURATIONS = {
-    "breve": 8.0,
-    "whole": 4.0,
-    "half": 2.0,
-    "quarter": 1.0,
-    "eighth": 0.5,
-    "16th": 0.25,
-    "32nd": 0.125,
-    "64th": 0.0625,
-    "128th": 0.03125,
-}
 
 
 class RestoreMscxTies:
@@ -135,11 +124,6 @@ def _beats(element) -> float:
     for index in range(dots + 1):
         multiplier += 0.5**index
     return base * multiplier
-
-
-def _pitch_midi(step: str, alter: str, octave: str) -> int:
-    semitones = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-    return (int(octave) + 1) * 12 + semitones[step] + int(float(alter or 0))
 
 
 MSXC_TIES = RestoreMscxTies()

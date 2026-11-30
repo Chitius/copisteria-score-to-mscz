@@ -20,6 +20,7 @@ from xml.etree import ElementTree
 from ..core.document import Document
 from ..core.pairing import Endpoint, pair_endpoints
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from ..core.pitch import pitch_parts
 from ..core.positions import between
 from .xml_slur_chains import _free_slur_number as _part_free_slur_number
 
@@ -105,15 +106,9 @@ def _lies_between(
     return between(number, onset, start_measure, start_onset, stop_measure, stop_onset)
 
 
-def _pitch(note) -> tuple | None:
-    pitch = note.find("pitch")
-    if pitch is None:
-        return None
-    return (
-        pitch.findtext("step") or "",
-        pitch.findtext("alter") or "0",
-        pitch.findtext("octave") or "",
-    )
+def _pitch(note) -> tuple[str, str, str] | None:
+    """``(step, alter, octave)`` of a pitched note, ``None`` for a rest/percussion note."""
+    return pitch_parts(note)
 
 
 def _collect(doc: Document, part: ElementTree.Element):

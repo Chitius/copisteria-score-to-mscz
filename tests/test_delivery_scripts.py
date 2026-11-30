@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -222,7 +223,7 @@ class ReviewFailureTest(_TempWorkMixin, unittest.TestCase):
                 patch.object(review_script, "_run", side_effect=fake_run),
             ):
                 os_env_backup = {
-                    k: review_script.os.environ.pop(k, None)
+                    k: os.environ.pop(k, None)
                     for k in ("SCOREPIPE_PYTHON", "MUSESCORE_EXE")
                 }
                 try:
@@ -245,7 +246,7 @@ class ReviewFailureTest(_TempWorkMixin, unittest.TestCase):
                 finally:
                     for k, v in os_env_backup.items():
                         if v is not None:
-                            review_script.os.environ[k] = v
+                            os.environ[k] = v
 
             self.assertEqual(code, 0)
             probe.assert_called_once_with("custom-mscore")

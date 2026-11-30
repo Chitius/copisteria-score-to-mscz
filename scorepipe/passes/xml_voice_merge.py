@@ -15,6 +15,7 @@ from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
 from ..core.musescore_ticks import TICKS_PER_WHOLE, duration_parts, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
+from ..core.pitch import pitch_parts
 
 
 class MergeStaffVoices:
@@ -201,14 +202,6 @@ def _notated_duration(note_element) -> float | None:
         if actual > 0 and normal > 0:
             base *= normal / actual
     return base
-
-
-def _forward(duration: float, divisions: float, staff: str) -> ElementTree.Element:
-    element = ElementTree.Element("forward")
-    ElementTree.SubElement(element, "duration").text = str(int(round(duration * divisions)))
-    ElementTree.SubElement(element, "voice").text = "1"
-    ElementTree.SubElement(element, "staff").text = staff
-    return element
 
 
 def _protected_blocks(events: list, limit: float, divisions: float, staff: str) -> list[list]:
@@ -501,11 +494,16 @@ def _insert_grace(block: list, element: ElementTree.Element, onset: float, divis
 
 
 def _pitch(note_element) -> tuple[str, str, str] | None:
-    step = note_element.findtext("pitch/step")
-    octave = note_element.findtext("pitch/octave")
-    if step is None or octave is None:
+    """``(step, alter, octave)``, or ``None`` when the note cannot be re-written.
+
+    Stricter than :func:`scorepipe.core.pitch.pitch_parts`: a note without a step **and** an
+    octave is not a pitch this pass may copy into a new ``<note>``, so it is left out of the merge
+    instead of being rebuilt from empty fields.
+    """
+    parts = pitch_parts(note_element)
+    if parts is None or not parts[0] or not parts[2]:
         return None
-    return (step, note_element.findtext("pitch/alter") or "", octave)
+    return parts
 
 
 def _note(

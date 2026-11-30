@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 from ..core.document import Document
 from .common import (
-    OTTAAVA_SUBTYPES,
+    OTTAVA_SUBTYPES,
     OTTAVA_SIZES,
     UNSUPPORTED_OTTAVA_SUBTYPES,
     _anchor_point,
@@ -34,12 +34,12 @@ def _validate_ottava(
     measure_count = len(doc.part_measures(part)) if doc is not None and part is not None else None
     if patch.get("mode") not in (None, "add", "replace", "remove"):
         problems.append(f"{prefix}: mode must be add/replace/remove")
-    if patch.get("subtype") not in OTTAAVA_SUBTYPES:
+    if patch.get("subtype") not in OTTAVA_SUBTYPES:
         reason = UNSUPPORTED_OTTAVA_SUBTYPES.get(patch.get("subtype"))
         if reason:
             problems.append(f"{prefix}: subtype {patch.get('subtype')!r} is not supported: {reason}")
         else:
-            problems.append(f"{prefix}: subtype must be one of {sorted(OTTAAVA_SUBTYPES)}")
+            problems.append(f"{prefix}: subtype must be one of {sorted(OTTAVA_SUBTYPES)}")
     if not isinstance(patch.get("staff"), int) or patch["staff"] < 1:
         problems.append(f"{prefix}: staff must be a positive integer")
     start = patch.get("start") or {}
@@ -92,7 +92,7 @@ def _apply_ottava(
     end_measure = measures[end["measure"] - 1]
     start_beat = float(start.get("beat") or 0)
     end_beat = float(end.get("beat") or 0)
-    way = OTTAAVA_SUBTYPES[subtype]
+    way = OTTAVA_SUBTYPES[subtype]
     size = OTTAVA_SIZES[subtype]
     if start["measure"] == end["measure"] and abs(end_beat - start_beat) <= 1e-6:
         divisions = doc.effective_divisions(start_measure, part)
@@ -146,7 +146,7 @@ def _verify_ottava(doc: Document, patch: dict, prefix: str) -> list[str]:
             else []
         )
     shifts = list_octave_shifts(doc, part_id=part_id)
-    expected_type = OTTAAVA_SUBTYPES.get(patch.get("subtype"))
+    expected_type = OTTAVA_SUBTYPES.get(patch.get("subtype"))
     expected_size = str(OTTAVA_SIZES.get(patch.get("subtype")))
     starts = [
         (index, shift)

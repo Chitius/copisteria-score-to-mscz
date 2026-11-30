@@ -18,7 +18,6 @@ class Phase(str, Enum):
 class Kind(str, Enum):
     MECHANICAL = "mechanical"
     ANALYSIS = "analysis"
-    FACT = "fact"
 
 
 @dataclass(frozen=True)
