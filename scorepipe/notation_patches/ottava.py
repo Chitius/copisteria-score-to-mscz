@@ -15,6 +15,8 @@ from .common import (
     _measure_slots,
     _overlaps_range,
     _resolve_patch_part,
+    _validate_acceptance,
+    _validate_evidence,
 )
 
 
@@ -22,10 +24,11 @@ def _validate_ottava(
     patch: dict, doc: Document | None, prefix: str, require_acceptance: bool = False
 ) -> list[str]:
     problems: list[str] = []
-    if require_acceptance:
-        status = patch.get("status")
-        if status not in (None, "accepted"):
-            problems.append(f"{prefix}: ottava patch must be accepted before apply")
+    problems.extend(
+        _validate_acceptance(
+            patch, prefix, op="ottava", require_acceptance=require_acceptance
+        )
+    )
     _part_id, part, part_problems = _resolve_patch_part(patch, doc, prefix)
     problems.extend(part_problems)
     measure_count = len(doc.part_measures(part)) if doc is not None and part is not None else None
@@ -58,8 +61,7 @@ def _validate_ottava(
         < (start["measure"], float(start.get("beat") or 0))
     ):
         problems.append(f"{prefix}: end must not be before start")
-    if not (patch.get("page") or patch.get("bbox") or patch.get("crop")):
-        problems.append(f"{prefix}: page/bbox evidence is required")
+    problems.extend(_validate_evidence(patch, prefix))
     return problems
 
 

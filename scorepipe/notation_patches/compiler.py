@@ -209,9 +209,13 @@ def validate_patch_bboxes(
     page_images: dict | None = None,
     detections: dict | None = None,
     detection_image_sizes: dict[int, tuple[int, int]] | None = None,
-    dpi: int = 150,
+    dpi: float | None = None,
 ) -> list[str]:
-    """Warn when notation patch bboxes fall on blank space or miss OMR detections."""
+    """Warn when notation patch bboxes fall on blank space or miss OMR detections.
+
+    ``dpi`` is the page-image resolution a ``pdf-points`` bbox is converted with; ``None``
+    reads it from each page image's pHYs metadata (150 when the image carries none).
+    """
     from ..bbox_probe import check_bbox_alignment
 
     if not page_images and not detections:

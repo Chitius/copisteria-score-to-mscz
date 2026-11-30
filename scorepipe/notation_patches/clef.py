@@ -5,7 +5,13 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document
-from .common import CLEF_SIGNS, _positive_integer, _resolve_patch_part
+from .common import (
+    CLEF_SIGNS,
+    _positive_integer,
+    _resolve_patch_part,
+    _validate_acceptance,
+    _validate_evidence,
+)
 
 
 def _validate_clef(patch: dict, doc: Document | None, prefix: str) -> list[str]:
@@ -23,8 +29,7 @@ def _validate_clef(patch: dict, doc: Document | None, prefix: str) -> list[str]:
         problems.append(f"{prefix}: clef must be one of G/F/C")
     if not _positive_integer(patch.get("line")) or patch["line"] > 5:
         problems.append(f"{prefix}: line must be 1..5")
-    if patch.get("status") != "accepted":
-        problems.append(f"{prefix}: status must be accepted")
+    problems.extend(_validate_acceptance(patch, prefix, op="clef", always=True))
     from_measure = patch.get("from_measure")
     if from_measure is not None:
         if not _positive_integer(from_measure):
@@ -33,12 +38,7 @@ def _validate_clef(patch: dict, doc: Document | None, prefix: str) -> list[str]:
             problems.append(f"{prefix}: from_measure exceeds {measure_count}")
         elif from_measure == patch.get("measure"):
             problems.append(f"{prefix}: from_measure must differ from measure")
-    if not _positive_integer(patch.get("page")):
-        problems.append(f"{prefix}: page must be a positive integer")
-    if not (patch.get("bbox") or patch.get("crop")):
-        problems.append(f"{prefix}: bbox or crop evidence is required")
-    if not isinstance(patch.get("evidence"), str) or not patch["evidence"]:
-        problems.append(f"{prefix}: evidence is required")
+    problems.extend(_validate_evidence(patch, prefix))
     return problems
 
 

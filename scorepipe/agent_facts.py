@@ -18,9 +18,38 @@ from .core.tempo_words import TEMPO_WORDS, canonical_tempo_word
 CREDIT_TYPES = {
     "title", "subtitle", "composer", "arranger", "transcriber", "lyricist", "translator", "copyright",
 }
-CREDIT_JUSTIFY = {"left", "center", "right"}
+#: MusicXML's ``justify`` values, shared by credits and marks (the display layer writes the value
+#: straight into ``<words justify="...">``).
+TEXT_JUSTIFY = {"left", "center", "right"}
+#: Kept for the schema-sync test and for callers that only deal with credits.
+CREDIT_JUSTIFY = TEXT_JUSTIFY
 MARK_KEYS = ("text", "rehearsal", "tempo", "metronome", "tempo_word")
 PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program", "midi_channel")
+#: Every mark field that changes what is written into the score.  The merge dedup key uses all of
+#: them: a ``tempo_word`` next to the same plain ``text``, a ``gradual`` span next to a bare
+#: ``rit.``, or the same word on two different parts are different claims, and collapsing them
+#: would silently drop a printed mark.
+MARK_IDENTITY_FIELDS = (
+    "part",
+    "measure",
+    "beat",
+    "placement",
+    "text",
+    "rehearsal",
+    "tempo",
+    "metronome",
+    "tempo_word",
+    "gradual",
+    "length_measures",
+    "length_fractions",
+    "dashes",
+    "beat_unit",
+    "italic",
+    "font_size",
+    "font_family",
+    "font_weight",
+    "justify",
+)
 #: Provenance hashes a page may declare on ``producer``; they must agree across a merged set.
 PRODUCER_HASH_FIELDS = ("pdf_sha256", "musicxml_sha256")
 #: MuseScore's GradualTempoChangeType values (``<tempoChangeType>``), all lowercase XML names.
@@ -77,7 +106,7 @@ def validate_agent_facts(
         if value is not None and not isinstance(value, list):
             problems.append(f"{field} must be an array")
 
-    for index, credit in enumerate(payload.get("credits") or []):
+    for index, credit in enumerate(_section(payload, "credits")):
         _common_evidence(credit, f"credits[{index}]", problems, page_count)
         if not isinstance(credit, dict):
             continue
@@ -87,9 +116,9 @@ def validate_agent_facts(
         if not isinstance(credit.get("text"), str) or not credit["text"].strip():
             problems.append(f"credits[{index}]: text must be a non-empty string")
         justify = credit.get("justify")
-        if justify is not None and justify not in CREDIT_JUSTIFY:
+        if justify is not None and justify not in TEXT_JUSTIFY:
             problems.append(
-                f"credits[{index}]: justify must be one of {sorted(CREDIT_JUSTIFY)}, got {justify!r}"
+                f"credits[{index}]: justify must be one of {sorted(TEXT_JUSTIFY)}, got {justify!r}"
             )
         text = credit.get("text")
         if isinstance(text, str) and text.strip().startswith(("©", "(c)", "(C)", "Copyright ")):
@@ -99,9 +128,11 @@ def validate_agent_facts(
                     f"got {credit_type!r} (credit-type-mismatch)"
                 )
 
-    for index, mark in enumerate(payload.get("marks") or []):
+    for index, mark in enumerate(_section(payload, "marks")):
         prefix = f"marks[{index}]"
         _common_evidence(mark, prefix, problems, page_count)
+        if not isinstance(mark, dict):
+            continue
         if not isinstance(mark.get("measure"), int) or mark["measure"] < 1:
             problems.append(f"{prefix}: measure must be a positive integer")
         elif measure_count is not None and mark["measure"] > measure_count:
@@ -132,11 +163,16 @@ def validate_agent_facts(
             )
         if mark.get("placement") not in (None, "above", "below"):
             problems.append(f"{prefix}: placement must be above/below")
+        justify = mark.get("justify")
+        if justify is not None and justify not in TEXT_JUSTIFY:
+            problems.append(
+                f"{prefix}: justify must be one of {sorted(TEXT_JUSTIFY)}, got {justify!r}"
+            )
         beat = mark.get("beat")
         if beat is not None and (not isinstance(beat, (int, float)) or beat < 0):
             problems.append(f"{prefix}: beat must be a non-negative number")
 
-    for index, entry in enumerate(payload.get("parts") or []):
+    for index, entry in enumerate(_section(payload, "parts")):
         prefix = f"parts[{index}]"
         _common_evidence(entry, prefix, problems, page_count)
         if not isinstance(entry, dict):
@@ -155,9 +191,11 @@ def validate_agent_facts(
         if ch is not None and (isinstance(ch, bool) or not isinstance(ch, int) or not 1 <= ch <= 16):
             problems.append(f"{prefix}: midi_channel must be an integer 1..16")
 
-    for index, correction in enumerate(payload.get("corrections") or []):
+    for index, correction in enumerate(_section(payload, "corrections")):
         prefix = f"corrections[{index}]"
         _common_evidence(correction, prefix, problems, page_count)
+        if not isinstance(correction, dict):
+            continue
         if not isinstance(correction.get("measure"), int) or correction["measure"] < 1:
             problems.append(f"{prefix}: measure must be a positive integer")
         elif measure_count is not None and correction["measure"] > measure_count:
@@ -172,22 +210,43 @@ def validate_agent_facts(
             problems.append(f"{prefix}: from and to are identical")
         if correction.get("kind") not in (None, "pitch", "octave", "duration"):
             problems.append(f"{prefix}: kind must be pitch/octave/duration")
+        # ``scorepipe.corrections.validate_corrections`` refuses an anchor without both fields, so
+        # a proposal that omits them can never be accepted: report it here, not at apply time.
+        beat = correction.get("beat")
+        if (
+            isinstance(beat, bool)
+            or not isinstance(beat, (int, float))
+            or beat < 0
+        ):
+            problems.append(f"{prefix}: beat must be a non-negative number")
+        staff = correction.get("staff")
+        if not isinstance(staff, int) or isinstance(staff, bool) or staff < 1:
+            problems.append(f"{prefix}: staff must be a positive integer")
         if correction.get("status") not in (None, "proposed", "accepted", "rejected"):
             problems.append(f"{prefix}: status must be proposed/accepted/rejected")
 
-    for index, item in enumerate(payload.get("unresolved") or []):
+    for index, item in enumerate(_section(payload, "unresolved")):
         prefix = f"unresolved[{index}]"
         if not isinstance(item, dict):
             problems.append(f"{prefix}: must be an object")
             continue
-        if not item.get("reason"):
-            if item.get("note"):
-                item["reason"] = item["note"]
-            else:
-                problems.append(f"{prefix}: reason is required")
+        # ``note`` is the legacy spelling of ``reason`` (``normalize_agent_facts`` rewrites it on
+        # its own copy); validation must not mutate the caller's payload.
+        if not item.get("reason") and not item.get("note"):
+            problems.append(f"{prefix}: reason is required")
         if "page" in item and not isinstance(item["page"], int):
             problems.append(f"{prefix}: page must be an integer")
     return problems
+
+
+def _section(payload: dict, field: str) -> list:
+    """The entries of one facts section.
+
+    A section that is not an array was already reported by the caller; iterating a string or an
+    object here would only produce one bogus "must be an object" per character or key.
+    """
+    value = payload.get(field)
+    return value if isinstance(value, list) else []
 
 
 def _common_evidence(item, prefix: str, problems: list[str], page_count: int | None) -> None:
@@ -221,6 +280,28 @@ def _common_evidence(item, prefix: str, problems: list[str], page_count: int | N
         problems.append(f"{prefix}: confidence must be between 0 and 1")
 
 
+def _identity_value(value):
+    """One claim field, normalized so two pages describing the same claim agree.
+
+    Strings lose surrounding whitespace, numbers lose their int/float spelling (``0`` and ``0.0``
+    are the same beat) and booleans stay distinct from the integers ``0``/``1``.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return round(float(value), 6)
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (dict, list, tuple)):
+        return repr(value)
+    return value
+
+
+def _claim_key(item: dict, fields: tuple[str, ...]) -> tuple:
+    """A hashable identity for one claim, built from every semantic field it has."""
+    return tuple(_identity_value(item.get(field)) for field in fields)
+
+
 def merge_agent_facts(parts: list[dict]) -> dict:
     """Merge agent page/part outputs, preserving first evidence for duplicate claims.
 
@@ -228,6 +309,12 @@ def merge_agent_facts(parts: list[dict]) -> dict:
     that declares one pins the source document it was read from.  Dropping them here silently
     disabled the "facts were produced for a different source PDF" gate in the review loop, so the
     merge keeps the one value every page agrees on and refuses a mixed set.
+
+    Duplicate claims are dropped by their *full* identity (see ``MARK_IDENTITY_FIELDS``): two
+    marks that agree only on measure/beat/text/tempo are not duplicates -- one may carry the
+    ``tempo_word`` that turns it into a real tempo, the other the ``gradual`` spanner, or they may
+    sit on different parts.  Non-object entries are skipped (``validate_agent_facts`` reports
+    them); this function never raises on them.
     """
     normalized_parts = [normalize_agent_facts(part) for part in parts]
     merged = {
@@ -250,36 +337,35 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         for page in producer.get("pages") or []:
             if isinstance(page, int):
                 pages.add(page)
-        for credit in part.get("credits") or []:
+        for credit in _section(part, "credits"):
+            if not isinstance(credit, dict):
+                continue
             key = (credit.get("type"), (credit.get("text") or "").strip())
             if key in seen_credits:
                 continue
             seen_credits.add(key)
             merged["credits"].append(credit)
-        for mark in part.get("marks") or []:
-            key = (
-                mark.get("measure"),
-                round(float(mark.get("beat") or 0), 4),
-                (mark.get("text") or "").strip(),
-                (mark.get("rehearsal") or "").strip(),
-                mark.get("tempo"),
-            )
+        for mark in _section(part, "marks"):
+            if not isinstance(mark, dict):
+                continue
+            key = _claim_key(mark, MARK_IDENTITY_FIELDS)
             if key in seen_marks:
                 continue
             seen_marks.add(key)
             merged["marks"].append(mark)
-        for entry in part.get("parts") or []:
+        for entry in _section(part, "parts"):
+            if not isinstance(entry, dict):
+                continue
             key = (entry.get("part") or "").strip()
             if not key or key in seen_parts:
                 continue
             seen_parts.add(key)
             merged["parts"].append(entry)
-        for correction in part.get("corrections") or []:
+        for correction in _section(part, "corrections"):
+            if not isinstance(correction, dict):
+                continue
             key = (
-                correction.get("measure"),
-                round(float(correction.get("beat") or 0), 4),
-                correction.get("staff"),
-                correction.get("voice"),
+                _claim_key(correction, ("part", "measure", "beat", "staff", "voice", "kind")),
                 (correction.get("from") or "").strip().upper(),
                 (correction.get("to") or "").strip().upper(),
             )
@@ -287,7 +373,9 @@ def merge_agent_facts(parts: list[dict]) -> dict:
                 continue
             seen_corrections.add(key)
             merged["corrections"].append(correction)
-        merged["unresolved"].extend(part.get("unresolved") or [])
+        merged["unresolved"].extend(
+            item for item in _section(part, "unresolved") if isinstance(item, dict)
+        )
     merged["producer"]["pages"] = sorted(pages)
     for field in PRODUCER_HASH_FIELDS:
         value = _merged_producer_hash(normalized_parts, field)
@@ -328,9 +416,13 @@ def validate_agent_facts_bboxes(
     page_images: dict[int, Path] | None = None,
     detections: dict[int, list[dict]] | None = None,
     detection_image_sizes: dict[int, tuple[int, int]] | None = None,
-    dpi: int = 150,
+    dpi: float | None = None,
 ) -> list[str]:
-    """Warn when visual fact/correction bboxes point to blank space or miss detections."""
+    """Warn when visual fact/correction bboxes point to blank space or miss detections.
+
+    ``dpi`` is the page-image resolution a ``pdf-points`` bbox is converted with; ``None``
+    reads it from each page image's pHYs metadata (150 when the image carries none).
+    """
     from .bbox_probe import check_bbox_alignment
 
     if not page_images and not detections:

@@ -13,6 +13,8 @@ from .common import (
     _positive_integer,
     _prune_empty_barline,
     _resolve_patch_part,
+    _validate_acceptance,
+    _validate_evidence,
     _sort_barline_children,
 )
 
@@ -27,8 +29,11 @@ def _validate_volta(
     patch: dict, doc: Document | None, prefix: str, require_acceptance: bool = False
 ) -> list[str]:
     problems: list[str] = []
-    if require_acceptance and patch.get("status") not in (None, "accepted"):
-        problems.append(f"{prefix}: volta patch must be accepted before apply")
+    problems.extend(
+        _validate_acceptance(
+            patch, prefix, op="volta", require_acceptance=require_acceptance
+        )
+    )
     _part_id, part, part_problems = _resolve_patch_part(patch, doc, prefix)
     problems.extend(part_problems)
     measure_count = len(doc.part_measures(part)) if doc is not None and part is not None else None
@@ -53,10 +58,7 @@ def _validate_volta(
         problems.append(f"{prefix}: stop_type must be stop/discontinue")
     if patch.get("text") is not None and not isinstance(patch.get("text"), str):
         problems.append(f"{prefix}: text must be a string")
-    if not (patch.get("page") or patch.get("bbox") or patch.get("crop")):
-        problems.append(f"{prefix}: page/bbox evidence is required")
-    if not isinstance(patch.get("evidence"), str) or not patch["evidence"].strip():
-        problems.append(f"{prefix}: evidence is required")
+    problems.extend(_validate_evidence(patch, prefix))
     return problems
 
 

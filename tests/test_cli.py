@@ -235,6 +235,7 @@ class CliTest(unittest.TestCase):
                             "start": {"measure": 1, "beat": 0},
                             "end": {"measure": 1, "beat": 4},
                             "page": 1,
+                            "bbox": [10, 20, 30, 40],
                             "evidence": "misread 8vb as pedal",
                         }
                     ]
@@ -272,6 +273,7 @@ class CliTest(unittest.TestCase):
                             "start": {"measure": 1, "beat": 0},
                             "end": {"measure": 1, "beat": 4},
                             "page": 1,
+                            "bbox": [10, 20, 30, 40],
                             "evidence": "add conflicting pedal at same beat",
                         }
                     ]

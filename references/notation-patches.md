@@ -172,6 +172,12 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
   --patches review/patches.accepted.json --report out/report.json
 ```
 
+`apply`, `review --patches` and the pipeline CLI only accept a file that went through `accept`:
+every patch must carry `status: "accepted"` (a missing `status` does not count) and `accepted_by`
+is written by `accept`. Every patch, proposed or accepted, needs `page` + `evidence` + `bbox` or
+`crop`; a `replace`/`remove` patch retracts only the spanners overlapping its own range and lists
+each retracted span in the run report.
+
 ## Pedal, wedge (hairpin), and dynamic patches
 
 - **`pedal`**: writes MusicXML `<pedal>` directions between `start` and `end` (with optional `changes` anchors, `line` boolean, `placement`, and `mode`: `add`/`replace`/`remove`). A printed solid `Ped.` line is proposed evidence from `page_probe.py vector-spans`; the applied anchors still come from the score map, never from the bbox.

@@ -61,6 +61,21 @@
         "confidence": {"type": "number", "minimum": 0, "maximum": 1}
       }
     },
+    "acceptance": {
+      "type": "object",
+      "description": "promotion record written by scripts/notation_patches.py accept: the agent proposes, a human accepts. status is absent until then; require_acceptance refuses a payload without it.",
+      "properties": {
+        "status": {
+          "enum": ["proposed", "accepted"],
+          "description": "proposed patches are never applied; accept promotes them to accepted"
+        },
+        "accepted_by": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the reviewer who accepted this patch"
+        }
+      }
+    },
     "clef-patch": {
       "allOf": [
         {"$ref": "#/$defs/evidence"},
@@ -81,7 +96,8 @@
             },
             "status": {"const": "accepted"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "ottava-patch": {
@@ -99,7 +115,8 @@
             "start": {"$ref": "#/$defs/anchor"},
             "end": {"$ref": "#/$defs/anchor"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "pedal-patch": {
@@ -122,7 +139,8 @@
               "items": {"$ref": "#/$defs/anchor"}
             }
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "wedge-patch": {
@@ -142,7 +160,8 @@
             "start": {"$ref": "#/$defs/anchor"},
             "end": {"$ref": "#/$defs/anchor"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "dynamic-patch": {
@@ -168,7 +187,8 @@
               ]
             }
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "repeat-patch": {
@@ -185,7 +205,8 @@
             "direction": {"enum": ["forward", "backward"]},
             "times": {"type": "integer", "minimum": 2}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "volta-patch": {
@@ -204,7 +225,8 @@
             "stop_type": {"enum": ["stop", "discontinue"]},
             "text": {"type": "string"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "fermata-patch": {
@@ -224,7 +246,8 @@
             "type": {"enum": ["upright", "inverted"]},
             "shape": {"enum": ["normal", "angled", "square"]}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "navigation-patch": {
@@ -243,7 +266,8 @@
             "placement": {"enum": ["above", "below"]},
             "mark": {"enum": ["segno", "coda"]}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "ornament-patch": {
@@ -274,7 +298,8 @@
             },
             "slashes": {"type": "integer", "minimum": 1, "maximum": 5}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "glissando-patch": {
@@ -294,7 +319,8 @@
             "start": {"$ref": "#/$defs/anchor"},
             "end": {"$ref": "#/$defs/anchor"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "arpeggio-patch": {
@@ -321,7 +347,8 @@
             "kind": {"enum": ["arpeggiate", "non-arpeggiate"]},
             "direction": {"enum": ["none", "up", "down"]}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "parentheses-patch": {
@@ -341,7 +368,8 @@
             "pitch": {"type": "string", "minLength": 2},
             "target": {"enum": ["notehead", "accidental", "both"]}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     },
     "tuplet-patch": {
@@ -386,7 +414,8 @@
             },
             "status": {"const": "accepted"}
           }
-        }
+        },
+        {"$ref": "#/$defs/acceptance"}
       ]
     }
   }

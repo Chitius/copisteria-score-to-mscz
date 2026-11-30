@@ -63,7 +63,11 @@
             "description": "a gradual tempo word that becomes a GradualTempoChange spanner"
           },
           "length_measures": {"type": "integer", "minimum": 1},
-          "length_fractions": {"type": "string", "pattern": "^-?(\\d+/\\d+)?$"},
+          "length_fractions": {
+            "type": "string",
+            "pattern": "^-?\\d+/\\d+$",
+            "description": "a fraction of a bar added to length_measures, written with a slash: '1/4' extends, '-1/8' moves the end back. A bare integer or an empty string is not a span (scorepipe.passes.xml_facts._fraction_quarters returns 0 for anything without '/')."
+          },
           "dashes": {
             "type": "boolean",
             "description": "true for a printed 'cresc. ----' / 'dim. ----' text line: the words become a MuseScore TextLine (MusicXML <dashes>) ending length_measures bars later (default 1, i.e. at the next barline) plus length_fractions of a bar. A cresc./dim. word without it is staff text and the span is lost."
@@ -71,7 +75,17 @@
           "beat_unit": {"type": "string", "enum": ["whole", "half", "quarter", "eighth", "16th", "32nd"]},
           "italic": {"type": "boolean"},
           "font_size": {"type": "number"},
-          "justify": {"type": "string"},
+          "font_family": {
+            "type": "string",
+            "minLength": 1,
+            "description": "MusicXML <words font-family>: the printed face, e.g. 'Times New Roman' or a CJK face the OMR/agent transcribed"
+          },
+          "font_weight": {
+            "type": "string",
+            "minLength": 1,
+            "description": "MusicXML <words font-weight>; MuseScore writes 'bold' for a bold tempo/rehearsal mark. Omitting it means normal weight."
+          },
+          "justify": {"type": "string", "enum": ["left", "center", "right"]},
           "page": {"type": "integer", "minimum": 1},
           "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
           "bbox_space": {"type": "string", "enum": ["pdf-points", "image-px"]},
@@ -170,7 +184,8 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["measure", "from", "to"],
+        "required": ["measure", "beat", "staff", "from", "to", "page", "evidence"],
+        "anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}],
         "additionalProperties": true,
         "properties": {
           "part": {"type": "string", "minLength": 1},

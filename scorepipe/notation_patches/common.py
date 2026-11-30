@@ -395,6 +395,71 @@ def _validate_anchor(anchor, prefix: str, label: str, measure_count: int | None)
     return problems
 
 
+def _validate_acceptance(
+    patch: dict,
+    prefix: str,
+    *,
+    op: str,
+    require_acceptance: bool = False,
+    always: bool = False,
+) -> list[str]:
+    """Shared ``status``/``accepted_by`` gate for every patch operation.
+
+    ``scripts/notation_patches.py accept`` is the only writer of ``status: "accepted"`` and
+    ``accepted_by``: the agent proposes, a human promotes.  ``require_acceptance`` is the
+    apply/verify gate, so a payload that omits ``status`` is refused there exactly like one
+    marked ``proposed`` (an omitted field is not an acceptance).  ``always=True`` covers ``clef``
+    and ``tuplet``, whose schema requires acceptance even for an un-applied proposal.
+    """
+    problems: list[str] = []
+    status = patch.get("status")
+    if status not in (None, "proposed", "accepted"):
+        problems.append(f"{prefix}: status must be proposed or accepted")
+    elif always and status != "accepted":
+        problems.append(f"{prefix}: status must be accepted")
+    elif require_acceptance and status != "accepted":
+        problems.append(f"{prefix}: {op} patch must be accepted before apply")
+    accepted_by = patch.get("accepted_by")
+    if accepted_by is not None and (
+        not isinstance(accepted_by, str) or not accepted_by.strip()
+    ):
+        problems.append(f"{prefix}: accepted_by must be a non-empty string")
+    return problems
+
+
+def _validate_evidence(patch: dict, prefix: str) -> list[str]:
+    """Shared provenance check: ``page`` + ``evidence`` + ``bbox``/``crop`` are all required.
+
+    ``references/notation-patches.md`` is the contract ("All of these ... require
+    ``page`` + ``bbox``/``crop`` + ``evidence``", repeated in the ottava section), and
+    ``schemas/notation-patches.schema.json``'s ``$defs/evidence`` requires the same three.  The
+    coordinates never place a mark -- the musical anchors do -- they only let a human re-check the
+    claim against the page, so no operation may be proposed without them.
+    """
+    problems: list[str] = []
+    if not _positive_integer(patch.get("page")):
+        problems.append(f"{prefix}: page must be a positive integer")
+    if not isinstance(patch.get("evidence"), str) or not patch["evidence"].strip():
+        problems.append(f"{prefix}: evidence is required")
+    bbox = patch.get("bbox")
+    if bbox is not None:
+        if (
+            not isinstance(bbox, (list, tuple))
+            or len(bbox) != 4
+            or not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for value in bbox
+            )
+        ):
+            problems.append(f"{prefix}: bbox must be [x0, y0, x1, y1]")
+            bbox = None
+    if bbox is None and not (
+        isinstance(patch.get("crop"), str) and patch["crop"].strip()
+    ):
+        problems.append(f"{prefix}: bbox or crop is required")
+    return problems
+
+
 _BARLINE_ORDER = {
     "bar-style": 0,
     "footnote": 1,

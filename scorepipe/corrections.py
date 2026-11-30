@@ -176,6 +176,10 @@ def validate_corrections(
 
     for index, correction in enumerate(corrections):
         prefix = f"corrections[{index}]"
+        # Track this entry's own problems: the anchor check below reads ``correction["from"]`` and
+        # must only run for an entry whose fields were actually usable.  A module-wide ``not
+        # problems`` skipped the anchor check for *every* later entry once one entry was bad.
+        first_problem = len(problems)
         if not isinstance(correction, dict):
             problems.append(f"{prefix}: must be an object")
             continue
@@ -253,7 +257,7 @@ def validate_corrections(
         if not isinstance(correction.get("evidence"), str) or not correction["evidence"].strip():
             problems.append(f"{prefix}: evidence is required")
 
-        if doc is not None and not problems:
+        if doc is not None and len(problems) == first_problem:
             matches, _part, _divisions = _find_targets(
                 correction, doc, match_value=correction["from"], kind=kind, include_voice=True
             )

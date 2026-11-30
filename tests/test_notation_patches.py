@@ -198,8 +198,21 @@ class NotationPatchesTest(unittest.TestCase):
         )
 
     def test_evidence_is_required(self):
-        bad = patch(page=None, bbox=None)
-        self.assertTrue(any("evidence is required" in problem for problem in validate_patches(bad)))
+        # The contract is page + evidence + bbox/crop, each checked on its own: the old single
+        # "page/bbox evidence is required" message let a patch with only a page through.
+        no_page = patch(page=None)
+        self.assertTrue(
+            any("page must be a positive integer" in problem for problem in validate_patches(no_page))
+        )
+        no_bbox = patch(bbox=None)
+        self.assertTrue(
+            any("bbox or crop is required" in problem for problem in validate_patches(no_bbox))
+        )
+        no_evidence = patch(evidence="")
+        self.assertTrue(
+            any("evidence is required" in problem for problem in validate_patches(no_evidence))
+        )
+        self.assertEqual(validate_patches(patch()), [])
 
     def test_replace_removes_existing_ottava_before_adding(self):
         doc = Document.load(TINY)

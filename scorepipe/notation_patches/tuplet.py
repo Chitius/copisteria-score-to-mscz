@@ -13,6 +13,8 @@ from .common import (
     _pitch_name,
     _positive_integer,
     _resolve_patch_part,
+    _validate_acceptance,
+    _validate_evidence,
 )
 
 
@@ -33,8 +35,7 @@ def _validate_tuplet(
         or span <= 0
     ):
         problems.append(f"{prefix}: span_beats must be a positive number")
-    if patch.get("status") != "accepted":
-        problems.append(f"{prefix}: status must be accepted")
+    problems.extend(_validate_acceptance(patch, prefix, op="tuplet", always=True))
     start = patch.get("start") or {}
     end = patch.get("end") or {}
     for label, anchor in (("start", start), ("end", end)):
@@ -63,12 +64,7 @@ def _validate_tuplet(
             and end["beat"] <= start["beat"]
         ):
             problems.append(f"{prefix}: end onset must be after start onset")
-    if not _positive_integer(patch.get("page")):
-        problems.append(f"{prefix}: page must be a positive integer")
-    if not (patch.get("bbox") or patch.get("crop")):
-        problems.append(f"{prefix}: bbox or crop evidence is required")
-    if not isinstance(patch.get("evidence"), str) or not patch["evidence"]:
-        problems.append(f"{prefix}: evidence is required")
+    problems.extend(_validate_evidence(patch, prefix))
     notes_spec = patch.get("notes")
     if notes_spec is not None:
         if not isinstance(notes_spec, list) or not notes_spec:
