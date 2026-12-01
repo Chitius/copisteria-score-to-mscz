@@ -1,22 +1,15 @@
-"""Place octave-shift directions at the cursor position of their real onset.
+"""Place octave-shift directions at the cursor position of their onset.
 
-MuseScore honours ``<offset>`` on an octave-shift **start** but ignores it on the
-**stop**: the stop stays where the element sits in the stream, i.e. at the measure
-cursor of that point.  A pair written as "both directions before the first note,
-positioned with <offset>" therefore imports as a spanner whose end lands *before*
-its start, and MuseScore keeps the shift applied from the start bar to the next
-stop: a two-beat 8va then transposes every following bar by an octave while no
-bracket is printed there.
+A direction plays at its measure cursor plus ``<offset>``.  The MuseScore
+importer applies that offset to an octave-shift start but positions a stop at the
+element's cursor alone, so a stop written with ``<offset>`` lands at the wrong
+beat and the spanner can end before it starts or overshoot the bars it covers.
 
-The pass rewrites such a direction into the form the importer reads correctly: the
-element moves to the position where the cursor already equals its onset, and its
-``<offset>`` is dropped.  A direction whose onset does not coincide with a note of
-its own staff is left untouched, because moving it to a different beat would
-change what it covers.
-
-Measured on MuseScore 4.6: a start at beat 1 written with ``<offset>24</offset>``
-and a stop at beat 3 with ``<offset>72</offset>`` import as a ``+1/4``-beat span;
-the same pair written at the cursor positions imports as ``+1/2``.
+The pass rewrites such a direction into the form the importer reads: the element
+moves to the position where the cursor already equals its onset and the
+``<offset>`` is dropped.  A direction whose onset is not a note onset of its own
+staff is left untouched, because moving it to another beat would change what it
+covers.
 """
 
 from __future__ import annotations
@@ -79,7 +72,11 @@ def _anchor_measure(measure, divisions: int) -> int:
                 continue
             if _shift_of(child) is None or _offset_ticks(child) == 0:
                 continue
-            target = onsets[id(child)] / divisions
+            raw = onsets[id(child)]
+            if raw <= 0 and _offset_ticks(child) < 0:
+                # The onset resolves before the measure: not a position this pass may move it to.
+                continue
+            target = raw / divisions
             placement = _onset_index(measure, target, _staff_of(child), divisions)
             if placement is None:
                 continue

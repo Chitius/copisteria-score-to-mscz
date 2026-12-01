@@ -43,9 +43,8 @@ def pair_endpoints(
     open_starts: dict[tuple, list[Endpoint]] = {}
     result = Pairing()
 
-    # Chronological order, not document order: a slur whose start sits in a lower voice is written
-    # after its stop in MusicXML (the voices are separated by <backup>), and pairing in document
-    # order would then see the stop first and orphan both ends.
+    # Musical order, not document order: MusicXML writes the voices of a measure in order behind
+    # <backup>, so a start in a lower voice can be written after its stop.
     for endpoint in sorted(
         endpoints, key=lambda item: (item.position, 0 if item.kind == "start" else 1)
     ):
