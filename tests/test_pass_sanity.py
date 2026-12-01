@@ -162,6 +162,18 @@ def two_voices():
     )
 
 
+def two_voices_with_mid_bar_clef():
+    """Two voices that merge, with a clef change halfway through the bar."""
+    body = (
+        note("C", duration=8, voice="1")
+        + "<attributes><clef><sign>F</sign><line>4</line></clef></attributes>"
+        + note("D", duration=8, voice="1")
+        + "<backup><duration>16</duration></backup>"
+        + note("E", octave=3, duration=16, voice="2")
+    )
+    return build(measure(1, body) + measure(2, note("G")))
+
+
 def redundant_voices():
     return build(
         measure(1, note("C") + "<backup><duration>16</duration></backup>" + note("C", duration=16, voice="2"))
@@ -442,7 +454,7 @@ FACTORIES = {
     "pad_empty_staves": empty_staff,
     "rebuild_voice_layers": fragmented,
     "strip_orphan_tuplet_modifiers": orphan_tuplet_modifier,
-    "merge_staff_voices": two_voices,
+    "merge_staff_voices": [two_voices, two_voices_with_mid_bar_clef],
     "drop_redundant_voices": redundant_voices,
     "drop_junk_voices": junk_voices,
     "rebase_measures": overflow,
