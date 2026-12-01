@@ -352,6 +352,27 @@ def percussion_drums():
     )
 
 
+def number_octave_shifts():
+    """Two unnumbered spans open at once: an 8va on staff 1, an 8vb on staff 2."""
+    body = (
+        '<direction placement="above"><direction-type><octave-shift type="down" size="8"/></direction-type>'
+        "<offset>0</offset><staff>1</staff></direction>"
+        '<direction placement="below"><direction-type><octave-shift type="up" size="8"/></direction-type>'
+        "<offset>0</offset><staff>2</staff></direction>"
+        + note("C", voice="1", staff=1)
+        + note("C", 3, voice="5", staff=2)
+    )
+    body2 = (
+        '<direction placement="above"><direction-type><octave-shift type="stop" size="8"/></direction-type>'
+        "<offset>0</offset><staff>1</staff></direction>"
+        '<direction placement="below"><direction-type><octave-shift type="stop" size="8"/></direction-type>'
+        "<offset>0</offset><staff>2</staff></direction>"
+        + note("D", voice="1", staff=1)
+        + note("D", 3, voice="5", staff=2)
+    )
+    return build(measure(1, body) + measure(2, body2))
+
+
 STRUCTURAL = {pass_obj.spec.name: pass_obj for pass_obj in STRUCTURAL_PASSES}
 INJECT = {pass_obj.spec.name: pass_obj for pass_obj in INJECT_PASSES}
 
@@ -389,6 +410,7 @@ FACTORIES = {
     "restore_page_arpeggios": pages_notation,
     "restore_page_articulations": pages_notation,
     "restore_page_wedges": pages_notation,
+    "number_octave_shifts": number_octave_shifts,
     "normalize_percussion": percussion_drums,
     "apply_marks_facts": facts_marks,
     "apply_credits_facts": facts_credits,
@@ -470,6 +492,7 @@ CONTRACTS = {
     "restore_page_arpeggios": PassContract("restore_page_arpeggios"),
     "restore_page_articulations": PassContract("restore_page_articulations"),
     "restore_page_wedges": PassContract("restore_page_wedges"),
+    "number_octave_shifts": PassContract("number_octave_shifts"),
     "normalize_percussion": PassContract("normalize_percussion"),
     "apply_marks_facts": PassContract("apply_marks_facts"),
     "apply_credits_facts": PassContract("apply_credits_facts"),
