@@ -51,6 +51,7 @@ from .xml_layers import REBUILD_VOICE_LAYERS, RebuildVoiceLayers
 from .xml_measures import FILL_PASS, FillShortMeasures
 from .xml_merge import MERGE_ALIGNED_VOICES, MergeAlignedVoices
 from .xml_ottava import NUMBER_OCTAVE_SHIFTS, NumberOctaveShifts
+from .xml_ottava_anchor import ANCHOR_OCTAVE_SHIFTS, AnchorOctaveShifts
 from .xml_overflow import DROP_OVERFLOW_DUPLICATES, DropOverflowDuplicates
 from .xml_parts import INJECT_PARTS, ApplyPartsFacts
 from .xml_percussion import NORMALIZE_PERCUSSION, NormalizePercussion
@@ -94,6 +95,7 @@ STRUCTURAL_PASSES = (
         RESTORE_PAGE_ARPEGGIOS,
         RESTORE_PAGE_ARTICULATIONS,
         RESTORE_PAGE_WEDGES,
+        ANCHOR_OCTAVE_SHIFTS,
         NUMBER_OCTAVE_SHIFTS,
         MERGE_ADJACENT_SLURS,
         RECONCILE_TIE_SLURS,
@@ -166,4 +168,6 @@ __all__ = [
     "FILL_PASS",
     "NUMBER_OCTAVE_SHIFTS",
     "NumberOctaveShifts",
+    "ANCHOR_OCTAVE_SHIFTS",
+    "AnchorOctaveShifts",
 ]

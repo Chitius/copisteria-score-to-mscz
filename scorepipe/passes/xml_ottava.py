@@ -1,20 +1,17 @@
 """Give every octave-shift start/stop pair the pairing ``number`` MusicXML requires.
 
 MusicXML pairs an octave-shift start (``type="up"`` / ``type="down"``) with its
-stop (``type="stop"``) through the ``number`` attribute.  When several spans are
-open at the same time -- an 8va on one staff and an 8vb on another, which is the
-normal case in piano scores with cross-staff passages -- a pair without a number
-has no identity of its own, and the MuseScore importer can match a start with the
-stop of a different staff.  The spanner then covers the wrong staff, and the
-imported ``.mscx`` carries that staff transposed by an octave from the first
-affected bar to the end of the score, while the MusicXML master stays correct.
+stop (``type="stop"``) through the ``number`` attribute.  Several spans can be
+open at once -- an 8va on one staff and an 8vb on another in a score with
+cross-staff passages -- and a pair without a number has no identity of its own:
+the MuseScore importer then matches a start with the stop of another staff and
+applies the shift to the wrong one.
 
 The pass only writes an attribute: notes, durations, staves and onsets are never
 touched.  Pairs that already carry a number are left alone, so the pass is
-idempotent and never renumbers a span that a patch or the OMR already numbered.
+idempotent and never renumbers a span that the OMR or a patch already numbered.
 A stray stop (no matching start on the same staff) gets an unused number instead
-of borrowing an open one, so a pair this pass numbers never collides with
-another.
+of borrowing an open one, so a pair this pass numbers never collides with another.
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ class NumberOctaveShifts:
         name="number_octave_shifts",
         phase=Phase.STRUCTURAL,
         kind=Kind.MECHANICAL,
-        owns=("octave-shifts",),
+        owns=("octave-shift-numbers",),
         description="give every octave-shift start/stop pair a matching pairing number",
         measure="unnumbered octave-shift directions",
     )

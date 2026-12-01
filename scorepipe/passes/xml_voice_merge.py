@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
+from ..core.measure_edit import insert_at_onset, onset_of
 from ..core.musescore_ticks import TICKS_PER_WHOLE, duration_parts, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.pitch import pitch_parts
@@ -265,6 +266,13 @@ def _replace_staff(
     onsets = direction_onsets(measure)
     graces = _staff_graces(measure, staff)
     children = list(measure)
+    positions = onset_of(measure, divisions)
+    deferred = [
+        (positions[id(child)], child)
+        for child in children
+        if child.tag == "attributes" and positions.get(id(child), 0.0) > 1e-6
+    ]
+    moved = {id(child) for _onset, child in deferred}
     segments: list[tuple[list, ElementTree.Element | None]] = []
     current: list = []
     for child in children:
@@ -278,7 +286,11 @@ def _replace_staff(
     leading_tags = ("attributes", "print", "sound", "barline")
     # A right <barline> must be the last element of music-data (XSD); putting it first makes
     # MuseScore reject the measure or drop the barline.
-    head = [child for child in children if _is_head_element(child)]
+    head = [
+        child
+        for child in children
+        if _is_head_element(child) and id(child) not in moved
+    ]
     tail = [child for child in children if _is_right_barline(child)]
     rescued_directions: list[ElementTree.Element] = []
     other_blocks: list[list] = []
@@ -310,6 +322,10 @@ def _replace_staff(
     rebuilt_blocks = [sequence] + list(extras or [])
     _attach_graces(graces, rebuilt_blocks, divisions)
     blocks = rebuilt_blocks + other_blocks
+    for onset, attributes in sorted(deferred, key=lambda item: item[0]):
+        # A clef or key change inside the bar applies from its own beat on; in the header it would
+        # also apply to the notes before that beat.
+        insert_at_onset(blocks[0], attributes, onset, divisions)
 
     for child in children:
         measure.remove(child)

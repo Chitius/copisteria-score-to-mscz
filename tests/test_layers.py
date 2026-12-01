@@ -88,6 +88,33 @@ class VoiceLayersTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertEqual(notes[0].findtext("duration"), "16")
 
+    def test_mid_measure_clef_keeps_its_beat(self):
+        """A clef change halfway through a rebuilt bar still applies from its own beat."""
+        body = (
+            note("C", 4, 4)
+            + note("E", 4, 4)
+            + "<attributes><clef><sign>F</sign><line>4</line></clef></attributes>"
+            + note("G", 3, 4)
+            + note("A", 3, 4)
+            + "<backup><duration>16</duration></backup>"
+            + note("F", 2, 16)
+        )
+        doc = build(measure(1, body))
+        run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
+
+        children = list(doc.measures()[0])
+        clef_index = next(
+            index
+            for index, child in enumerate(children)
+            if child.tag == "attributes" and child.find("clef") is not None
+        )
+        self.assertGreater(clef_index, 0, "a mid-bar clef must stay behind the downbeat")
+        beats_before = 0.0
+        for child in children[:clef_index]:
+            if child.tag == "note" and child.find("chord") is None:
+                beats_before += int(child.findtext("duration")) / 4
+        self.assertAlmostEqual(beats_before, 2.0)
+
     def test_second_run_is_a_no_op(self):
         body = (
             note("C", 4, 16)

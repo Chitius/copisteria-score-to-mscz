@@ -162,6 +162,18 @@ def two_voices():
     )
 
 
+def two_voices_with_mid_bar_clef():
+    """Two voices that merge, with a clef change halfway through the bar."""
+    body = (
+        note("C", duration=8, voice="1")
+        + "<attributes><clef><sign>F</sign><line>4</line></clef></attributes>"
+        + note("D", duration=8, voice="1")
+        + "<backup><duration>16</duration></backup>"
+        + note("E", octave=3, duration=16, voice="2")
+    )
+    return build(measure(1, body) + measure(2, note("G")))
+
+
 def redundant_voices():
     return build(
         measure(1, note("C") + "<backup><duration>16</duration></backup>" + note("C", duration=16, voice="2"))
@@ -401,6 +413,24 @@ def number_octave_shifts_nested():
     return build(measure(1, first) + measure(2, second))
 
 
+def anchor_octave_shifts():
+    """An 8va whose start and stop are both placed with <offset> before the first note."""
+    shift = (
+        '<direction placement="above"><direction-type>'
+        '<octave-shift type="{kind}" size="8" number="1"/></direction-type>'
+        "<offset>{offset}</offset><staff>1</staff></direction>"
+    )
+    body = (
+        shift.format(kind="down", offset=4)
+        + shift.format(kind="stop", offset=12)
+        + note("C", 5, duration=4, voice="1", staff=1)
+        + note("D", 5, duration=4, voice="1", staff=1)
+        + note("E", 5, duration=4, voice="1", staff=1)
+        + note("F", 5, duration=4, voice="1", staff=1)
+    )
+    return build(measure(1, body))
+
+
 STRUCTURAL = {pass_obj.spec.name: pass_obj for pass_obj in STRUCTURAL_PASSES}
 INJECT = {pass_obj.spec.name: pass_obj for pass_obj in INJECT_PASSES}
 
@@ -424,7 +454,7 @@ FACTORIES = {
     "pad_empty_staves": empty_staff,
     "rebuild_voice_layers": fragmented,
     "strip_orphan_tuplet_modifiers": orphan_tuplet_modifier,
-    "merge_staff_voices": two_voices,
+    "merge_staff_voices": [two_voices, two_voices_with_mid_bar_clef],
     "drop_redundant_voices": redundant_voices,
     "drop_junk_voices": junk_voices,
     "rebase_measures": overflow,
@@ -439,6 +469,7 @@ FACTORIES = {
     "restore_page_articulations": pages_notation,
     "restore_page_wedges": pages_notation,
     "number_octave_shifts": [number_octave_shifts, number_octave_shifts_nested],
+    "anchor_octave_shifts": anchor_octave_shifts,
     "normalize_percussion": percussion_drums,
     "apply_marks_facts": facts_marks,
     "apply_credits_facts": facts_credits,
@@ -521,6 +552,7 @@ CONTRACTS = {
     "restore_page_articulations": PassContract("restore_page_articulations"),
     "restore_page_wedges": PassContract("restore_page_wedges"),
     "number_octave_shifts": PassContract("number_octave_shifts"),
+    "anchor_octave_shifts": PassContract("anchor_octave_shifts"),
     "normalize_percussion": PassContract("normalize_percussion"),
     "apply_marks_facts": PassContract("apply_marks_facts"),
     "apply_credits_facts": PassContract("apply_credits_facts"),

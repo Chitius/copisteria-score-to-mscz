@@ -16,6 +16,7 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
+from ..core.measure_edit import insert_at_onset, onset_of
 from ..core.musescore_ticks import TICKS_PER_WHOLE, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -76,6 +77,8 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
     graces = _grace_notes(measure)
     leading: list[ElementTree.Element] = []
     trailing: list[ElementTree.Element] = []
+    deferred: list[tuple[float, ElementTree.Element]] = []
+    positions = onset_of(measure, divisions)
     for child in list(measure):
         if child.tag == "barline" and child.get("location", "right") != "left":
             # ``<barline location="right">`` must be the last element of music-data (XSD); putting
@@ -84,6 +87,11 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
         elif child.tag in ("attributes", "print", "direction", "sound", "barline"):
             if child.tag == "direction":
                 set_direction_offset(child, onsets.get(id(child), 0))
+            elif child.tag == "attributes" and positions.get(id(child), 0.0) > 1e-6:
+                # A clef or key change inside the bar applies from its own beat on; keeping it in
+                # the header would apply it to the notes before that beat as well.
+                deferred.append((positions[id(child)], child))
+                continue
             leading.append(child)
     by_staff: dict[str, list] = {}
     for event in events:
@@ -98,6 +106,12 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
             _staff_blocks(by_staff[staff], staff, limit, divisions, block_of)
         )
     _attach_graces(graces, by_staff, block_of, divisions)
+
+    for onset, attributes in sorted(deferred, key=lambda item: item[0]):
+        if contents:
+            insert_at_onset(contents[0], attributes, onset, divisions)
+        else:
+            leading.append(attributes)
 
     for event in events:
         element = event.element

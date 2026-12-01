@@ -56,8 +56,7 @@ class PairEndpointsTest(unittest.TestCase):
             [(start.position, stop.position) for start, stop in pairing.pairs],
             [((7, 0), (8, 0)), ((8, 3), (10, 0)), ((10, 3), (12, 0))],
         )
-        # Pairing on musical time never leaves two starts open here, so the reused number is not
-        # ambiguous; the old document-order walk reported it as ambiguous by accident.
+        # No two starts are open at once here, so the reused number is not ambiguous.
         self.assertEqual(pairing.ambiguous_keys, set())
 
     def test_max_span_rejects_both_endpoints(self):
