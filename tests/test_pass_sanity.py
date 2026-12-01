@@ -373,6 +373,34 @@ def number_octave_shifts():
     return build(measure(1, body) + measure(2, body2))
 
 
+def number_octave_shifts_nested():
+    """An 8va with a 15ma inside it on staff 1, an 8vb on staff 2; stops come inner first."""
+    shift = (
+        '<direction placement="{placement}"><direction-type>'
+        '<octave-shift type="{kind}" size="{size}"/></direction-type>'
+        "<staff>{staff}</staff></direction>"
+    )
+
+    def span(kind, staff, size=8, placement="above"):
+        return shift.format(kind=kind, staff=staff, size=size, placement=placement)
+
+    first = (
+        span("down", 1, 8)
+        + span("down", 1, 15)
+        + span("up", 2, 8, "below")
+        + note("C", 5, voice="1", staff=1)
+        + note("C", 3, voice="5", staff=2)
+    )
+    second = (
+        span("stop", 1, 15)
+        + span("stop", 1, 8)
+        + span("stop", 2, 8, "below")
+        + note("D", 5, voice="1", staff=1)
+        + note("D", 3, voice="5", staff=2)
+    )
+    return build(measure(1, first) + measure(2, second))
+
+
 STRUCTURAL = {pass_obj.spec.name: pass_obj for pass_obj in STRUCTURAL_PASSES}
 INJECT = {pass_obj.spec.name: pass_obj for pass_obj in INJECT_PASSES}
 
@@ -410,7 +438,7 @@ FACTORIES = {
     "restore_page_arpeggios": pages_notation,
     "restore_page_articulations": pages_notation,
     "restore_page_wedges": pages_notation,
-    "number_octave_shifts": number_octave_shifts,
+    "number_octave_shifts": [number_octave_shifts, number_octave_shifts_nested],
     "normalize_percussion": percussion_drums,
     "apply_marks_facts": facts_marks,
     "apply_credits_facts": facts_credits,
@@ -513,9 +541,27 @@ def test_every_mechanical_pass_has_a_contract():
     assert set(MECHANICAL) == set(CONTRACTS), "a registered mechanical pass has no declared contract"
 
 
-@pytest.mark.parametrize("name", sorted(MECHANICAL))
-def test_pass_obeys_contract(name):
-    factory = FACTORIES[name]
+def _fixtures(name):
+    """The fixture factories of one pass; a single callable is one fixture."""
+    entry = FACTORIES[name]
+    if callable(entry):
+        return [entry]
+    return list(entry)
+
+
+def _fixture_cases():
+    """(pass name, fixture factory) pairs; one case per fixture shape."""
+    cases = []
+    for name in sorted(MECHANICAL):
+        factories = _fixtures(name)
+        for index, factory in enumerate(factories):
+            case_id = name if len(factories) == 1 else f"{name}-{index}"
+            cases.append(pytest.param(name, factory, id=case_id))
+    return cases
+
+
+@pytest.mark.parametrize("name, factory", _fixture_cases())
+def test_pass_obeys_contract(name, factory):
     result = factory()
     if isinstance(result, tuple):
         ctx, doc = result
@@ -533,8 +579,8 @@ def test_pass_obeys_contract(name):
     assert not report.checker_violations, f"{name} failed sanity checks: {report.checker_violations}"
 
 
-@pytest.mark.parametrize("name", sorted(MECHANICAL))
-def test_pass_reports_its_own_state_change(name):
+@pytest.mark.parametrize("name, factory", _fixture_cases())
+def test_pass_reports_its_own_state_change(name, factory):
     """Batch 5-core: ``run_phase`` trusts ``PassResult.changed`` instead of re-hashing per pass.
 
     The guard that used to run inside the pipeline (serialise the score before and after every
@@ -543,7 +589,6 @@ def test_pass_reports_its_own_state_change(name):
     must leave it alone -- exactly the assumption the fixpoint loop is built on.  The second run
     exercises the ``changed == 0`` branch, since every fixture is a no-op by then.
     """
-    factory = FACTORIES[name]
     result = factory()
     if isinstance(result, tuple):
         ctx, doc = result

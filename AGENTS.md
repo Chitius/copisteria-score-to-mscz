@@ -18,7 +18,7 @@
 
 1. **一属性一写手 + 单调不动点**：
    - 每个机械 pass 必须声明 `PassSpec.owns` 与单调指标 `measure`，同 phase 内不允许两个 pass 声明同一个 `owns` 属性（`scorepipe.core.registry.validate_all` 强制检查）。
-   - 新增机械 pass 后，必须在 `tests/test_pass_sanity.py` 注册对应 fixture 与契约测试（验证发声不变式、幂等性、不新增 verifier 违规）。
+   - 新增机械 pass 后，必须在 `tests/test_pass_sanity.py` 注册对应 fixture 与契约测试（验证发声不变式、幂等性、不新增 verifier 违规）。`FACTORIES` 的值可以是单个工厂，也可以是工厂列表：同一 pass 的多种输入形状（空输入、并行跨、嵌套跨、残缺起始等）各给一个 fixture，测试会按 `<pass>-<i>` 分别展开。
    - Analysis pass 和 verifier 必须严格只读（禁止修改文档）。
 2. **语义权威边界**：
    - `score.musicxml` 永远保持未截断的语义主文件；`truncate_overfull_mscx`（forced-truncation）仅作用于 `.mscx` 显示层，且必须诚实记录所有删除/缩短操作。
