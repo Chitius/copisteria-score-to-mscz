@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from ..core.mscx import MsxcDocument
+from ..core.mscx_invariants import iter_measures_with_meter
+from ..core.musescore_ticks import voice_timeline
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
 
@@ -39,29 +41,45 @@ class DedupeTextObjects:
         phase=Phase.DISPLAY,
         kind=Kind.MECHANICAL,
         owns=("display-text-duplicates",),
-        description="remove a second text object with the same words in the same measure",
+        description="remove a second text object with the same words at the same onset",
         measure="duplicate text objects in a measure",
     )
 
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
         text_tags = {"StaffText", "SystemText", "Expression", "Tempo"}
         removed = 0
-        for _staff, _index, measure in doc.iter_measures():
-            seen: set[str] = set()
+        for _staff, _index, measure, meter in iter_measures_with_meter(doc):
+            seen: set[tuple] = set()
             for voice in doc.voices(measure):
+                onsets = _text_onsets(voice, meter, text_tags)
                 for child in list(voice):
                     if child.tag not in text_tags:
                         continue
                     text = (child.findtext("text") or "").strip()
                     if not text:
                         continue
-                    signature = (child.tag, text)
+                    signature = (child.tag, text, onsets[id(child)])
                     if signature in seen:
                         voice.remove(child)
                         removed += 1
                     else:
                         seen.add(signature)
         return PassResult(changed=removed)
+
+
+def _text_onsets(voice, meter, text_tags: set[str]) -> dict[int, object]:
+    """Exact tick at which each text object is anchored, including tuplets and locations."""
+    timeline = voice_timeline(voice, meter)
+    items = list(timeline.items)
+    timed = {id(item.element) for item in items}
+    onsets = {}
+    index = 0
+    for child in voice:
+        if child.tag in text_tags:
+            onsets[id(child)] = items[index].start if index < len(items) else timeline.final
+        if id(child) in timed:
+            index += 1
+    return onsets
 
 
 class DropEmptyVoices:

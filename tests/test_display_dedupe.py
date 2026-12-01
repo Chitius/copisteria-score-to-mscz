@@ -7,7 +7,7 @@ from scorepipe.core.mscx import MsxcDocument
 from scorepipe.core.pass_base import Context, Phase
 from scorepipe.core.pipeline import run_phase
 from scorepipe.passes import DISPLAY_PASSES
-from scorepipe.passes.mscx_dedupe import DISPLAY_DEDUPE_PASSES
+from scorepipe.passes.mscx_dedupe import DISPLAY_DEDUPE_PASSES, DedupeTextObjects
 
 MSCX = """
 <museScore><Score><Staff id="1"><Measure>
@@ -80,6 +80,37 @@ class DisplayDedupeTest(unittest.TestCase):
         ]
         self.assertEqual(len(texts), 1)
         self.assertEqual(len(pedals), 1)
+
+    def test_same_words_at_different_onsets_are_preserved(self):
+        doc = MsxcDocument(
+            ElementTree.fromstring(
+                """<museScore><Score><Staff id="1"><Measure><voice>
+                <StaffText><text>simile</text></StaffText>
+                <Chord><durationType>half</durationType><Note><pitch>60</pitch></Note></Chord>
+                <StaffText><text>simile</text></StaffText>
+                <Chord><durationType>half</durationType><Note><pitch>62</pitch></Note></Chord>
+                </voice></Measure></Staff></Score></museScore>"""
+            )
+        )
+        result = DedupeTextObjects().run(doc, Context())
+        self.assertEqual(result.changed, 0)
+        self.assertEqual(len(list(doc.root.iter("StaffText"))), 2)
+
+    def test_same_words_at_the_same_onset_are_deduped_across_voices(self):
+        doc = MsxcDocument(
+            ElementTree.fromstring(
+                """<museScore><Score><Staff id="1"><Measure>
+                <voice><StaffText><text>simile</text></StaffText>
+                <Chord><durationType>whole</durationType><Note><pitch>60</pitch></Note></Chord></voice>
+                <voice><StaffText><text>simile</text></StaffText>
+                <Chord><durationType>whole</durationType><Note><pitch>60</pitch></Note></Chord></voice>
+                </Measure></Staff></Score></museScore>"""
+            )
+        )
+        result = DedupeTextObjects().run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        self.assertEqual(len(list(doc.root.iter("StaffText"))), 1)
+        self.assertEqual(len(list(doc.root.iter("Chord"))), 2)
 
     def test_second_run_is_idempotent(self):
         doc = MsxcDocument(ElementTree.fromstring(MSCX))
