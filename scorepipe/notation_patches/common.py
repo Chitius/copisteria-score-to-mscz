@@ -66,6 +66,8 @@ SUPPORTED_PATCH_OPS = (
     "glissando",
     "arpeggio",
     "parentheses",
+    "tie",
+    "slur",
 )
 DYNAMIC_MARKS = (
     "p",
@@ -156,6 +158,28 @@ def load_patches(path: str | Path | None) -> dict:
     if not path:
         return {"patches": []}
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def _patch_point(anchor: dict) -> str:
+    return f"m{anchor.get('measure')}b{float(anchor.get('beat') or 0):g}"
+
+
+def describe_retracted_spans(trace: list[dict]) -> list[str]:
+    """Format one readable line per span retracted by a patch."""
+    described = []
+    for entry in trace:
+        start = _patch_point(entry.get("start") or {})
+        end = _patch_point(entry["end"]) if entry.get("end") else "?"
+        details = []
+        if entry.get("op") in ("tie", "slur") and entry.get("part"):
+            details.append(f"part={entry['part']}")
+        details.append(f"staff={entry.get('staff')}")
+        if entry.get("number") is not None:
+            details.append(f"number={entry['number']}")
+        if entry.get("pitch"):
+            details.append(f"pitch={entry['pitch']}")
+        described.append(f"retracted {entry.get('op')} {' '.join(details)} {start}-{end}")
+    return described
 
 
 def _positive_integer(value) -> bool:

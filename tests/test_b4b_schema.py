@@ -54,7 +54,7 @@ EVIDENCE = {
 }
 ACCEPTED = {"status": "accepted", "accepted_by": "reviewer"}
 
-#: One accepted, fully evidenced payload per operation (all 14).
+#: One accepted, fully evidenced payload per operation.
 ACCEPTED_PATCHES: dict[str, dict] = {
     "ottava": {
         "op": "ottava",
@@ -139,6 +139,20 @@ ACCEPTED_PATCHES: dict[str, dict] = {
         "staff": 1,
         "pitch": "E5",
         "target": "both",
+    },
+    "tie": {
+        "op": "tie",
+        "mode": "remove",
+        "staff": 1,
+        "start": {"measure": 3, "beat": 0, "pitch": "B4"},
+        "end": {"measure": 3, "beat": 1, "pitch": "B4"},
+    },
+    "slur": {
+        "op": "slur",
+        "mode": "add",
+        "staff": 1,
+        "start": {"measure": 3, "beat": 0, "pitch": "B4"},
+        "end": {"measure": 3, "beat": 1, "pitch": "D5"},
     },
     "clef": {
         "op": "clef",
@@ -236,7 +250,7 @@ class PatchesSchemaAcceptanceTest(unittest.TestCase):
     def schema_errors(self, payload: dict) -> list[str]:
         return [error.message for error in self.validator.iter_errors(payload)]
 
-    def test_all_fourteen_ops_declare_the_acceptance_record(self):
+    def test_all_sixteen_ops_declare_the_acceptance_record(self):
         defs = self.schema["$defs"]
         self.assertIn("acceptance", defs)
         self.assertEqual(set(ACCEPTED_PATCHES), set(SUPPORTED_PATCH_OPS))

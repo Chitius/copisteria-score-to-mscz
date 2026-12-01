@@ -36,6 +36,7 @@ from scorepipe.notation_patches import (
     OTTAAVA_SUBTYPES,
     PARENTHESES_TARGETS,
     REPEAT_DIRECTIONS,
+    SUPPORTED_PATCH_OPS,
     VOLTA_STOP_TYPES,
     WEDGE_SUBTYPES,
     validate_patches,
@@ -141,6 +142,25 @@ class JsonSchemaContractTest(unittest.TestCase):
             set(defs["parentheses-patch"]["allOf"][1]["properties"]["target"]["enum"]),
             set(PARENTHESES_TARGETS),
         )
+
+    def test_patches_schema_covers_every_supported_op(self):
+        schema = json.loads(PATCHES_SCHEMA.read_text(encoding="utf-8"))
+        defs = schema["$defs"]
+        schema_ops = {
+            defs[item["$ref"].rsplit("/", 1)[-1]]["allOf"][1]["properties"]["op"]["const"]
+            for item in schema["properties"]["patches"]["items"]["oneOf"]
+        }
+        self.assertEqual(schema_ops, set(SUPPORTED_PATCH_OPS))
+        for op in ("tie", "slur"):
+            note_pair = defs[f"{op}-patch"]["allOf"][1]
+            self.assertEqual(
+                note_pair["properties"]["mode"],
+                {"enum": ["add", "replace", "remove"]},
+            )
+            self.assertEqual(
+                note_pair["properties"]["start"], {"$ref": "#/$defs/note-anchor"}
+            )
+            self.assertEqual(note_pair["properties"]["end"], {"$ref": "#/$defs/note-anchor"})
 
     @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
     def test_facts_payload_passes_both_json_schema_and_validator(self):
@@ -357,6 +377,32 @@ class JsonSchemaContractTest(unittest.TestCase):
                     "evidence": "parenthesized optional notehead and accidental",
                 },
                 {
+                    "op": "tie",
+                    "part": "P2",
+                    "mode": "remove",
+                    "staff": 2,
+                    "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                    "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+                    "status": "accepted",
+                    "accepted_by": "reviewer",
+                    "page": 1,
+                    "crop": "crops/tie.png",
+                    "evidence": "spurious tie joining B4 across the barline",
+                },
+                {
+                    "op": "slur",
+                    "part": "P2",
+                    "mode": "add",
+                    "staff": 2,
+                    "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                    "end": {"measure": 2, "beat": 0, "pitch": "D5"},
+                    "status": "accepted",
+                    "accepted_by": "reviewer",
+                    "page": 1,
+                    "crop": "crops/slur.png",
+                    "evidence": "phrase arc joining B4 to D5 across the barline",
+                },
+                {
                     "op": "clef",
                     "measure": 5,
                     "staff": 2,
@@ -417,6 +463,34 @@ class JsonSchemaContractTest(unittest.TestCase):
         )
         tuplet_only = {"patches": [p for p in payload["patches"] if p["op"] == "tuplet"]}
         self.assertEqual(validate_patches(tuplet_only, tuplet_doc, require_acceptance=True), [])
+
+    @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+    def test_tie_and_slur_schema_allow_all_modes_but_require_complete_anchors(self):
+        schema = json.loads(PATCHES_SCHEMA.read_text(encoding="utf-8"))
+        validator = Draft202012Validator(schema)
+        for op in ("tie", "slur"):
+            value = {
+                "op": op,
+                "staff": 1,
+                "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+                "status": "accepted",
+                "page": 1,
+                "crop": f"crops/{op}.png",
+                "evidence": "printed note pair",
+            }
+            for mode in (None, "add", "replace", "remove"):
+                with self.subTest(op=op, mode=mode):
+                    item = value if mode is None else {**value, "mode": mode}
+                    self.assertEqual(list(validator.iter_errors({"patches": [item]})), [])
+            bad_values = [
+                {**value, "mode": "duplicate"},
+                {key: item for key, item in value.items() if key != "staff"},
+                {**value, "start": {"measure": 1, "beat": 3}},
+            ]
+            for bad in bad_values:
+                with self.subTest(op=op, bad=bad):
+                    self.assertTrue(list(validator.iter_errors({"patches": [bad]})))
 
 
 if __name__ == "__main__":

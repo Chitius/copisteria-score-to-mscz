@@ -168,10 +168,11 @@ MuseScore's `poet` slot. See [`references/facts.md`](../references/facts.md).
 
 ### Constrained notation patches
 
-Long-tail symbols are not forced into facts. The notation-patch compiler supports 14 musical-anchor
+Long-tail symbols are not forced into facts. The notation-patch compiler supports 16 musical-anchor
 operations: `tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `clef`, `pedal`, `wedge` (hairpin),
 `dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament`, `glissando`,
-`arpeggio`, and `parentheses`; it writes standard MusicXML directions/elements and MuseScore builds the
+`arpeggio`, `parentheses`, `tie`, and `slur`; the last two support exact-pair add/replace/remove.
+The compiler writes standard MusicXML directions/elements and MuseScore builds the
 spanner/bracket. Accepted pitch/octave/duration `corrections` go through the same validated path
 (`scripts/notation_patches.py apply --corrections`):
 
@@ -209,7 +210,7 @@ See [`references/review.md`](../references/review.md).
 
 - Agent/vision facts support page preparation, coverage checks, evidence validation and corrections
   review; delivery still requires per-page review and resolving `unresolved`/`corrections`.
-- The notation-patch compiler supports the 14 operations listed above, but a patch's range must be
+- The notation-patch compiler supports the 16 operations listed above, but a patch's range must be
   explicitly evidenced; `22ma`/`22mb` octave shifts are rejected because MuseScore 4.6 drops size 22 on
   import, and the rendered spanner/bracket still needs visual confirmation.
 - Beam reconstruction groups each staff/voice against the effective metre's beat spans (compound and

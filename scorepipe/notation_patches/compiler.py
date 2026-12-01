@@ -15,6 +15,8 @@ from .ottava import _apply_ottava, _next_octave_number, _validate_ottava, _verif
 from .parentheses import _apply_parentheses, _validate_parentheses, _verify_parentheses
 from .pedal import _apply_pedal, _next_pedal_number, _validate_pedal, _verify_pedal
 from .repeat import _apply_repeat, _validate_repeat, _verify_repeat
+from .slurs import _apply_slur, _validate_slur, _verify_slur
+from .ties import _apply_tie, _validate_tie, _verify_tie
 from .tuplet import _apply_tuplet, _select_tuplet, _validate_tuplet, _verify_tuplet
 from .volta import _apply_volta, _validate_volta, _verify_volta
 from .wedge import _apply_wedge, _next_wedge_number, _validate_wedge, _verify_wedge
@@ -70,6 +72,12 @@ def validate_patches(
         if op == "parentheses":
             problems.extend(_validate_parentheses(patch, doc, prefix, require_acceptance))
             continue
+        if op == "tie":
+            problems.extend(_validate_tie(patch, doc, prefix, require_acceptance))
+            continue
+        if op == "slur":
+            problems.extend(_validate_slur(patch, doc, prefix, require_acceptance))
+            continue
         if op == "clef":
             problems.extend(_validate_clef(patch, doc, prefix))
             continue
@@ -93,7 +101,7 @@ def validate_patches(
 
 
 def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) -> int:
-    """Apply validated patches; return directions written plus tuplet spans rewritten.
+    """Apply validated patches and return their reported change count.
 
     ``trace`` (optional) receives one entry per spanner that a ``replace``/``remove`` patch
     retracts, so a delivery can state exactly which existing marks it deleted.
@@ -119,6 +127,13 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
             changed += 1
         elif op == "clef":
             changed += _apply_clef(doc, patch)
+        elif op in ("tie", "slur"):
+            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
+            assert part is not None and part_id is not None
+            if op == "tie":
+                changed += _apply_tie(doc, part_id, part, patch, trace)
+            else:
+                changed += _apply_slur(doc, part_id, part, patch, trace)
         elif op in ("dynamic", "repeat", "volta", "fermata", "navigation", "ornament", "parentheses"):
             part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
             assert part is not None and part_id is not None
@@ -194,6 +209,10 @@ def verify_patches(doc: Document, payload: dict) -> list[str]:
             problems.extend(_verify_arpeggio(doc, patch, prefix))
         elif op == "parentheses":
             problems.extend(_verify_parentheses(doc, patch, prefix))
+        elif op == "tie":
+            problems.extend(_verify_tie(doc, patch, prefix))
+        elif op == "slur":
+            problems.extend(_verify_slur(doc, patch, prefix))
         elif op == "clef":
             problems.extend(_verify_clef(doc, patch, prefix))
         elif op == "tuplet":

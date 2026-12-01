@@ -1,14 +1,15 @@
 """Constrained notation patches: agent proposes symbols, the compiler writes MusicXML.
 
-``SUPPORTED_PATCH_OPS`` is the single source of truth for the 14 operations: ``tuplet`` rewrites an
+``SUPPORTED_PATCH_OPS`` is the single source of truth for the 16 operations: ``tuplet`` rewrites an
 explicitly evidenced, continuous note segment with one duration ratio and bracket; ``clef`` places a
 staff clef at a musical anchor (and can retire the clef the OMR put elsewhere); ``ottava``
 (8va/8vb/15ma/15mb) is emitted as standard MusicXML ``<octave-shift>`` directions.  The remaining
 ops -- ``pedal``, ``wedge``, ``dynamic``, ``repeat``, ``volta``, ``fermata``, ``navigation``,
 ``ornament``, ``glissando``, ``arpeggio``, ``parentheses`` -- add their namesake direction or
-notation, and ``replace``/``remove`` modes retract the spans they overlap (see ``apply_patches``'s
-``trace``).  Evidence-backed pitch/octave/duration ``corrections`` are a separate payload living in
-:mod:`scorepipe.corrections`.  The agent never has to serialize mscx ids or location fractions.
+notation, and ``replace``/``remove`` modes retract existing marks.  ``tie`` and ``slur`` support
+add/replace/remove between exact note anchors (see ``apply_patches``'s ``trace``).
+Evidence-backed pitch/octave/duration
+``corrections`` are a separate payload living in :mod:`scorepipe.corrections`.  The agent never has to serialize mscx ids or location fractions.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from .common import (
     SUPPORTED_PATCH_OPS,
     VOLTA_STOP_TYPES,
     WEDGE_SUBTYPES,
+    describe_retracted_spans,
     load_patches,
     score_map,
 )
@@ -68,6 +70,7 @@ __all__ = [
     "VOLTA_STOP_TYPES",
     "WEDGE_SUBTYPES",
     "apply_patches",
+    "describe_retracted_spans",
     "list_arpeggios",
     "list_clefs",
     "list_dynamics",

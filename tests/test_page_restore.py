@@ -11,6 +11,7 @@ from scorepipe.core.pass_base import Context
 from scorepipe.core.pairing import Endpoint, pair_endpoints
 from scorepipe.core.pipeline import run_pipeline
 from scorepipe.loader import load_pages, merge_pages
+from scorepipe.notation_patches import apply_patches, verify_patches
 from scorepipe.passes import STRUCTURAL_PASSES
 from scorepipe.passes.page_restore import _direction_entries, _musical_order, _slur_signature
 
@@ -116,6 +117,131 @@ class PageRestoreTest(unittest.TestCase):
                     self.assertEqual([tie.get("type") for tie in event.element.findall("tie")], [])
                 if event.element.findtext("pitch/step") == "C" and octave == "4":
                     self.assertTrue(event.element.findall("tie"))
+
+    def test_inferred_chord_member_tie_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "page1.musicxml"
+            page.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+                '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+                '<part id="P1">'
+                '<measure number="1"><attributes><divisions>4</divisions>'
+                "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+                '<note><pitch><step>G</step><alter>1</alter><octave>5</octave></pitch>'
+                '<duration>16</duration><tie type="start"/><voice>1</voice>'
+                '<notations><tied type="start"/></notations></note>'
+                "<backup><duration>16</duration></backup>"
+                '<note><pitch><step>B</step><octave>4</octave></pitch>'
+                '<duration>16</duration><voice>2</voice></note></measure>'
+                '<measure number="2">'
+                '<note><pitch><step>G</step><alter>1</alter><octave>5</octave></pitch>'
+                '<duration>16</duration><tie type="stop"/><voice>1</voice>'
+                '<notations><tied type="stop"/></notations></note>'
+                "<backup><duration>16</duration></backup>"
+                '<note><pitch><step>B</step><octave>4</octave></pitch>'
+                '<duration>16</duration><voice>2</voice></note></measure>'
+                "</part></score-partwise>",
+                encoding="utf-8",
+            )
+            merged = merge_pages([page])
+            ctx = Context(pages=merged)
+            report = run_pipeline(
+                merged.document, ctx, structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+            inferred = [
+                note
+                for entry in report.trace
+                if entry.pass_name == "restore_page_ties"
+                for note in entry.notes
+                if note.startswith("INFERRED-TIE")
+            ]
+            self.assertEqual(len(inferred), 1)
+            self.assertIn("part=P1 staff=1 pitch=B4", inferred[0])
+            self.assertIn("start=m1b0 end=m2b0 source=G#5", inferred[0])
+            b_notes = [
+                note
+                for note in merged.document.root.iter("note")
+                if note.findtext("pitch/step") == "B"
+            ]
+            self.assertEqual(
+                [[tie.get("type") for tie in note.findall("tie")] for note in b_notes],
+                [["start"], ["stop"]],
+            )
+            again = run_pipeline(
+                merged.document, ctx, structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+            self.assertEqual(again.changes, 0)
+            self.assertFalse(
+                [
+                    note
+                    for entry in again.trace
+                    if entry.pass_name == "restore_page_ties"
+                    for note in entry.notes
+                ]
+            )
+
+            # Tie retractions are post-structural patches: removing one earlier would only let
+            # RestorePageTies infer it again during the same run.
+            payload = {
+                "patches": [
+                    {
+                        "op": "tie",
+                        "mode": "remove",
+                        "part": "P1",
+                        "staff": 1,
+                        "start": {"measure": 1, "beat": 0, "pitch": "B4"},
+                        "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+                        "status": "accepted",
+                        "accepted_by": "reviewer",
+                        "page": 1,
+                        "crop": "crops/tie.png",
+                        "evidence": "B4 is a separate voice; only G#5 is tied",
+                    }
+                ]
+            }
+            patch_trace = []
+            self.assertEqual(apply_patches(merged.document, payload, trace=patch_trace), 4)
+            self.assertEqual(verify_patches(merged.document, payload), [])
+            self.assertEqual(len(patch_trace), 1)
+            self.assertEqual(
+                [[tie.get("type") for tie in note.findall("tie")] for note in b_notes],
+                [[], []],
+            )
+            g_notes = [
+                note
+                for note in merged.document.root.iter("note")
+                if note.findtext("pitch/step") == "G"
+            ]
+            self.assertEqual(
+                [[tie.get("type") for tie in note.findall("tie")] for note in g_notes],
+                [["start"], ["stop"]],
+            )
+
+            # Slurs use the same post-structural stage, so page restoration and tie/slur
+            # reconciliation cannot rewrite the accepted cross-pitch patch.
+            slur_payload = {
+                "patches": [
+                    {
+                        "op": "slur",
+                        "mode": "add",
+                        "part": "P1",
+                        "staff": 1,
+                        "start": {"measure": 1, "beat": 0, "pitch": "B4"},
+                        "end": {"measure": 2, "beat": 0, "pitch": "G#5"},
+                        "status": "accepted",
+                        "accepted_by": "reviewer",
+                        "page": 1,
+                        "crop": "crops/slur.png",
+                        "evidence": "a printed phrase arc connects these different pitches",
+                    }
+                ]
+            }
+            self.assertEqual(apply_patches(merged.document, slur_payload), 2)
+            self.assertEqual(verify_patches(merged.document, slur_payload), [])
+            self.assertEqual(
+                [slur.get("type") for slur in merged.document.root.iter("slur")],
+                ["start", "stop"],
+            )
 
     def test_pedal_directions_come_from_the_pages(self):
         doc, _ctx, _report = run()

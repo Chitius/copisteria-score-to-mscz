@@ -24,6 +24,7 @@ from .mscz_export import export_and_display
 from .notation_patches import (
     SUPPORTED_PATCH_OPS,
     apply_patches,
+    describe_retracted_spans as _describe_retracted_spans,
     load_patches,
     validate_patches,
     verify_patches,
@@ -345,8 +346,7 @@ def _run(argv: list[str] | None = None) -> int:
             ]
     retracted = _describe_retracted_spans(patch_trace)
     if retracted:
-        # A ``replace``/``remove`` patch deletes existing ottava/glissando spans; the delivery
-        # report must say which ones, otherwise the run looks like it invented the notation.
+        # Record every span removed or replaced so the delivery report identifies its anchors.
         report.analysis.append(
             {"phase": "patches", "pass": "notation_patches", "notes": retracted}
         )
@@ -475,22 +475,6 @@ def _print_report(report: RunReport, trace: bool) -> None:
     else:
         print("verifier: clean")
 
-
-def _describe_retracted_spans(trace: list[dict]) -> list[str]:
-    """One readable line per spanner a patch retracted: ``retracted ottava staff=1 number=1 m1b0-m2b0``."""
-    described = []
-    for entry in trace:
-        start = _patch_point(entry.get("start") or {})
-        end = _patch_point(entry["end"]) if entry.get("end") else "?"
-        described.append(
-            f"retracted {entry.get('op')} staff={entry.get('staff')} "
-            f"number={entry.get('number')} {start}-{end}"
-        )
-    return described
-
-
-def _patch_point(anchor: dict) -> str:
-    return f"m{anchor.get('measure')}b{float(anchor.get('beat') or 0):g}"
 
 
 def _write_report(

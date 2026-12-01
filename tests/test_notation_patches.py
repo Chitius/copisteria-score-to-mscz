@@ -92,6 +92,95 @@ def tuplet_patch(**overrides):
     return {"patches": [value]}
 
 
+def tie_patch(**overrides):
+    value = {
+        "op": "tie",
+        "mode": "remove",
+        "staff": 1,
+        "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+        "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+        "status": "accepted",
+        "accepted_by": "reviewer",
+        "page": 1,
+        "crop": "crops/tie.png",
+        "evidence": "curved line joins the same B4 across the barline",
+    }
+    value.update(overrides)
+    return {"patches": [value]}
+
+
+def tied_chord_doc() -> Document:
+    start_notations = '<notations><tied type="start"/><slur type="start" number="2"/></notations>'
+    stop_notations = '<notations><tied type="stop"/><fermata/></notations>'
+    doc = make_doc(
+        note_xml("C4")
+        + note_xml("D4")
+        + note_xml("E4")
+        + note_xml("B4", extra=f'<tie type="start"/>{start_notations}')
+        + note_xml(
+            "D5",
+            chord=True,
+            extra='<tie type="start"/><notations><tied type="start"/></notations>',
+        )
+    )
+    doc.part.append(
+        ElementTree.fromstring(
+            '<measure number="2">'
+            + note_xml(
+                "B4",
+                duration=80,
+                note_type="whole",
+                extra=f'<tie type="stop"/>{stop_notations}',
+            )
+            + note_xml(
+                "D5",
+                duration=80,
+                note_type="whole",
+                chord=True,
+                extra='<tie type="stop"/><notations><tied type="stop"/></notations>',
+            )
+            + "</measure>"
+        )
+    )
+    return doc
+
+
+def slur_patch(**overrides):
+    value = {
+        "op": "slur",
+        "mode": "add",
+        "staff": 1,
+        "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+        "end": {"measure": 2, "beat": 0, "pitch": "D5"},
+        "status": "accepted",
+        "accepted_by": "reviewer",
+        "page": 1,
+        "crop": "crops/slur.png",
+        "evidence": "a printed phrase arc joins the B4 and D5 anchors",
+    }
+    value.update(overrides)
+    return {"patches": [value]}
+
+
+def slur_doc() -> Document:
+    doc = make_doc(
+        note_xml("C4")
+        + note_xml("D4")
+        + note_xml("E4")
+        + note_xml("B4")
+        + note_xml("D5", chord=True)
+    )
+    doc.part.append(
+        ElementTree.fromstring(
+            '<measure number="2">'
+            + note_xml("B4", duration=80, note_type="whole")
+            + note_xml("D5", duration=80, note_type="whole", chord=True)
+            + "</measure>"
+        )
+    )
+    return doc
+
+
 class NotationPatchesTest(unittest.TestCase):
     def test_ottava_becomes_musicxml_octave_shift(self):
         doc = Document.load(TINY)
@@ -330,6 +419,365 @@ class NotationPatchesTest(unittest.TestCase):
         doc = Document.load(TINY)
         payload = patch(status="proposed")
         self.assertTrue(validate_patches(payload, doc, require_acceptance=True))
+
+    def test_tie_remove_is_exact_and_preserves_other_chord_ties(self):
+        doc = tied_chord_doc()
+        payload = tie_patch()
+        trace = []
+        self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, payload, trace=trace), 4)
+        self.assertEqual(verify_patches(doc, payload), [])
+
+        b_notes = [note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"]
+        d_notes = [note for note in doc.root.iter("note") if note.findtext("pitch/step") == "D"]
+        self.assertEqual(len(b_notes), 2)
+        self.assertEqual([tie for note in b_notes for tie in note.findall("tie")], [])
+        self.assertEqual([tied for note in b_notes for tied in note.findall("notations/tied")], [])
+        self.assertEqual([child.tag for child in b_notes[0].find("notations")], ["slur"])
+        self.assertEqual([child.tag for child in b_notes[1].find("notations")], ["fermata"])
+        self.assertEqual(
+            [tie.get("type") for note in d_notes for tie in note.findall("tie")],
+            ["start", "stop"],
+        )
+        self.assertEqual(
+            [tied.get("type") for note in d_notes for tied in note.findall("notations/tied")],
+            ["start", "stop"],
+        )
+        self.assertEqual(
+            trace,
+            [
+                {
+                    "op": "tie",
+                    "action": "remove-span",
+                    "part": "P1",
+                    "staff": "1",
+                    "pitch": "B4",
+                    "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                    "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+                }
+            ],
+        )
+
+    def test_tie_add_replace_remove_roundtrip_is_exact_and_idempotent(self):
+        doc = tied_chord_doc()
+        self.assertEqual(apply_patches(doc, tie_patch()), 4)
+        add = tie_patch(mode=None)
+        self.assertEqual(validate_patches(add, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, add), 4)
+        self.assertEqual(verify_patches(doc, add), [])
+        before = doc.state_hash()
+        self.assertEqual(apply_patches(doc, add), 0)
+        self.assertEqual(doc.state_hash(), before)
+
+        replace_trace = []
+        self.assertEqual(apply_patches(doc, tie_patch(mode="replace"), trace=replace_trace), 8)
+        self.assertEqual(len(replace_trace), 1)
+        self.assertEqual(verify_patches(doc, tie_patch(mode="replace")), [])
+        self.assertEqual(apply_patches(doc, tie_patch()), 4)
+        self.assertEqual(verify_patches(doc, tie_patch()), [])
+        self.assertEqual(apply_patches(doc, add), 4)
+        self.assertEqual(verify_patches(doc, add), [])
+
+    def test_tie_add_does_not_complete_a_partial_pair(self):
+        doc = tied_chord_doc()
+        end_note = [
+            note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"
+        ][1]
+        end_note.remove(end_note.find("tie[@type='stop']"))
+        before = doc.state_hash()
+        self.assertEqual(apply_patches(doc, tie_patch(mode="add")), 0)
+        self.assertEqual(doc.state_hash(), before)
+
+    def test_tie_verify_add_detects_a_missing_tie_or_tied(self):
+        doc = tied_chord_doc()
+        apply_patches(doc, tie_patch())
+        add = tie_patch(mode="add")
+        apply_patches(doc, add)
+        b_notes = [note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"]
+        b_notes[0].remove(b_notes[0].find("tie[@type='start']"))
+        b_notes[1].find("notations").remove(b_notes[1].find("notations/tied[@type='stop']"))
+        problems = verify_patches(doc, add)
+        self.assertTrue(any("tie start missing" in problem for problem in problems), problems)
+        self.assertTrue(any("tie stop missing" in problem for problem in problems), problems)
+
+    def test_tie_add_rejects_cross_voice_endpoints(self):
+        doc = slur_doc()
+        end_note = list(doc.measures()[1].iter("note"))[0]
+        end_note.find("voice").text = "2"
+        payload = tie_patch(mode="add")
+        problems = validate_patches(payload, doc, require_acceptance=True)
+        self.assertTrue(any("same voice" in problem for problem in problems), problems)
+        before = doc.state_hash()
+        self.assertEqual(apply_patches(doc, payload), 0)
+        self.assertEqual(doc.state_hash(), before)
+        self.assertTrue(any("same voice" in problem for problem in verify_patches(doc, payload)))
+
+    def test_tie_replace_rejects_cross_voice_but_remove_can_clean_it(self):
+        doc = tied_chord_doc()
+        end_note = [
+            note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"
+        ][1]
+        end_note.find("voice").text = "2"
+        replace = tie_patch(mode="replace")
+        self.assertTrue(any("same voice" in p for p in validate_patches(replace, doc)))
+        before = doc.state_hash()
+        self.assertEqual(apply_patches(doc, replace), 0)
+        self.assertEqual(doc.state_hash(), before)
+        self.assertTrue(any("same voice" in p for p in verify_patches(doc, replace)))
+
+        remove = tie_patch(mode="remove")
+        self.assertEqual(apply_patches(doc, remove), 4)
+        self.assertEqual(verify_patches(doc, remove), [])
+
+    def test_tie_add_keeps_notations_before_lyrics_and_tied_before_slurs(self):
+        doc = slur_doc()
+        notes = [
+            note
+            for note in doc.root.iter("note")
+            if note.findtext("pitch/step") == "B"
+        ]
+        start_notations = ElementTree.SubElement(notes[0], "notations")
+        ElementTree.SubElement(start_notations, "slur", {"type": "start", "number": "3"})
+        for note in notes:
+            lyric = ElementTree.SubElement(note, "lyric")
+            ElementTree.SubElement(lyric, "text").text = "x"
+        self.assertEqual(apply_patches(doc, tie_patch(mode="add")), 4)
+        for note in notes:
+            tags = [child.tag for child in note]
+            self.assertLess(tags.index("notations"), tags.index("lyric"))
+        self.assertEqual(
+            [child.tag for child in notes[0].find("notations")], ["tied", "slur"]
+        )
+
+    def test_tie_validates_mode_acceptance_evidence_part_and_anchors(self):
+        doc = tied_chord_doc()
+        cases = [
+            (tie_patch(mode="duplicate"), "mode must be add/replace/remove"),
+            (tie_patch(staff=None), "staff must be a positive integer"),
+            (tie_patch(part="P9"), "unknown part"),
+            (tie_patch(status="proposed"), "tie patch must be accepted before apply"),
+            (tie_patch(accepted_by=""), "accepted_by must be a non-empty string"),
+            (tie_patch(page=None), "page must be a positive integer"),
+            (tie_patch(crop=None), "bbox or crop is required"),
+            (tie_patch(evidence=""), "evidence is required"),
+            (tie_patch(start=None), "start must be an object"),
+            (
+                tie_patch(start={"measure": 1, "beat": 3}),
+                "start.pitch is required",
+            ),
+            (
+                tie_patch(end={"measure": 2, "beat": 0, "pitch": "C5"}),
+                "start and end pitches must match",
+            ),
+            (
+                tie_patch(
+                    start={"measure": 2, "beat": 0, "pitch": "B4"},
+                    end={"measure": 1, "beat": 3, "pitch": "B4"},
+                ),
+                "end must be strictly after start",
+            ),
+        ]
+        for payload, expected in cases:
+            with self.subTest(expected=expected, payload=payload):
+                problems = validate_patches(payload, doc, require_acceptance=True)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+
+    def test_tie_rejects_missing_and_ambiguous_note_anchors(self):
+        missing = tie_patch(start={"measure": 1, "beat": 2, "pitch": "B4"})
+        problems = validate_patches(missing, tied_chord_doc())
+        self.assertTrue(any("start anchor must match exactly one" in p for p in problems))
+
+        ambiguous_doc = tied_chord_doc()
+        ambiguous_doc.part.find("measure").append(
+            ElementTree.fromstring(note_xml("B4", chord=True))
+        )
+        problems = validate_patches(tie_patch(), ambiguous_doc)
+        self.assertTrue(any("start anchor must match exactly one" in p for p in problems))
+
+    def test_tie_remove_is_atomic_when_one_semantic_endpoint_is_missing(self):
+        doc = tied_chord_doc()
+        end_note = [
+            note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"
+        ][1]
+        end_note.remove(end_note.find("tie[@type='stop']"))
+        before = doc.state_hash()
+        trace = []
+        self.assertEqual(apply_patches(doc, tie_patch(), trace=trace), 0)
+        self.assertEqual(doc.state_hash(), before)
+        self.assertEqual(trace, [])
+
+    def test_tie_verify_detects_residual_tie_and_tied_elements(self):
+        doc = tied_chord_doc()
+        payload = tie_patch()
+        apply_patches(doc, payload)
+        b_notes = [note for note in doc.root.iter("note") if note.findtext("pitch/step") == "B"]
+        ElementTree.SubElement(b_notes[0], "tie", {"type": "start"})
+        ElementTree.SubElement(b_notes[1].find("notations"), "tied", {"type": "stop"})
+        problems = verify_patches(doc, payload)
+        self.assertTrue(any("tie start still present" in problem for problem in problems), problems)
+        self.assertTrue(any("tie stop still present" in problem for problem in problems), problems)
+
+    def test_slur_add_is_exact_cross_pitch_and_idempotent(self):
+        doc = slur_doc()
+        payload = slur_patch(mode=None)
+        self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, payload), 2)
+        self.assertEqual(verify_patches(doc, payload), [])
+        slurs = list(doc.root.iter("slur"))
+        self.assertEqual([slur.get("type") for slur in slurs], ["start", "stop"])
+        self.assertEqual(slurs[0].get("number"), slurs[1].get("number"))
+        before = doc.state_hash()
+        self.assertEqual(apply_patches(doc, payload), 0)
+        self.assertEqual(doc.state_hash(), before)
+
+    def test_slur_add_allocates_a_number_free_in_the_part(self):
+        doc = slur_doc()
+        notes = list(doc.measures()[0].iter("note"))
+        for note, kind in ((notes[0], "start"), (notes[2], "stop")):
+            notations = note.find("notations")
+            if notations is None:
+                notations = ElementTree.SubElement(note, "notations")
+            ElementTree.SubElement(
+                notations, "slur", {"type": kind, "number": "9"}
+            )
+        self.assertEqual(apply_patches(doc, slur_patch()), 2)
+        target_start = notes[3].find("notations/slur[@type='start']")
+        self.assertEqual(target_start.get("number"), "1")
+
+    def test_slur_add_treats_an_unnumbered_slur_as_number_one(self):
+        doc = slur_doc()
+        notes = list(doc.measures()[0].iter("note"))
+        for note, kind in ((notes[0], "start"), (notes[2], "stop")):
+            notations = ElementTree.SubElement(note, "notations")
+            ElementTree.SubElement(notations, "slur", {"type": kind})
+        self.assertEqual(apply_patches(doc, slur_patch()), 2)
+        target_start = notes[3].find("notations/slur[@type='start']")
+        self.assertEqual(target_start.get("number"), "2")
+
+    def test_slur_replace_remove_add_roundtrip_and_trace(self):
+        doc = slur_doc()
+        add = slur_patch()
+        apply_patches(doc, add)
+        replace_trace = []
+        replace = slur_patch(mode="replace")
+        self.assertEqual(apply_patches(doc, replace, trace=replace_trace), 4)
+        self.assertEqual(verify_patches(doc, replace), [])
+        self.assertEqual(replace_trace[0]["op"], "slur")
+        self.assertEqual(replace_trace[0]["start"]["pitch"], "B4")
+        self.assertEqual(replace_trace[0]["end"]["pitch"], "D5")
+
+        remove_trace = []
+        remove = slur_patch(mode="remove")
+        self.assertEqual(apply_patches(doc, remove, trace=remove_trace), 2)
+        self.assertEqual(verify_patches(doc, remove), [])
+        self.assertEqual(list(doc.root.iter("slur")), [])
+        self.assertEqual(len(remove_trace), 1)
+        self.assertEqual(apply_patches(doc, add), 2)
+        self.assertEqual(verify_patches(doc, add), [])
+
+    def test_slur_remove_preserves_a_different_pair(self):
+        doc = slur_doc()
+        other = slur_patch(
+            start={"measure": 1, "beat": 0, "pitch": "C4"},
+            end={"measure": 1, "beat": 2, "pitch": "E4"},
+        )
+        apply_patches(doc, other)
+        apply_patches(doc, slur_patch())
+        self.assertEqual(apply_patches(doc, slur_patch(mode="remove")), 2)
+        remaining = list(doc.root.iter("slur"))
+        self.assertEqual([slur.get("type") for slur in remaining], ["start", "stop"])
+        self.assertEqual(remaining[0].get("number"), remaining[1].get("number"))
+        self.assertEqual(verify_patches(doc, other), [])
+
+    def test_slur_remove_verifier_allows_another_pair_to_share_an_endpoint(self):
+        for shared in ("start", "stop"):
+            with self.subTest(shared=shared):
+                doc = slur_doc()
+                apply_patches(doc, slur_patch())
+                first = list(doc.measures()[0].iter("note"))
+                second = list(doc.measures()[1].iter("note"))
+                if shared == "start":
+                    other_start, other_stop = first[3], second[0]
+                else:
+                    other_start, other_stop = first[0], second[1]
+                for note, kind in ((other_start, "start"), (other_stop, "stop")):
+                    notations = note.find("notations")
+                    if notations is None:
+                        notations = ElementTree.SubElement(note, "notations")
+                    ElementTree.SubElement(
+                        notations, "slur", {"type": kind, "number": "2"}
+                    )
+                remove = slur_patch(mode="remove")
+                self.assertEqual(apply_patches(doc, remove), 2)
+                self.assertEqual(verify_patches(doc, remove), [])
+                self.assertIsNotNone(
+                    other_start.find("notations/slur[@type='start'][@number='2']")
+                )
+                self.assertIsNotNone(
+                    other_stop.find("notations/slur[@type='stop'][@number='2']")
+                )
+
+    def test_slur_validates_acceptance_evidence_order_and_unique_anchors(self):
+        doc = slur_doc()
+        cases = [
+            (slur_patch(mode="duplicate"), "mode must be add/replace/remove"),
+            (slur_patch(status="proposed"), "slur patch must be accepted before apply"),
+            (slur_patch(page=None), "page must be a positive integer"),
+            (slur_patch(crop=None), "bbox or crop is required"),
+            (slur_patch(evidence=""), "evidence is required"),
+            (
+                slur_patch(start={"measure": 2, "beat": 0, "pitch": "B4"}),
+                "end must be strictly after start",
+            ),
+            (
+                slur_patch(start={"measure": 1, "beat": 2, "pitch": "B4"}),
+                "start anchor must match exactly one",
+            ),
+        ]
+        for payload, expected in cases:
+            with self.subTest(expected=expected):
+                problems = validate_patches(payload, doc, require_acceptance=True)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+
+        ambiguous = slur_doc()
+        ambiguous.part.find("measure").append(
+            ElementTree.fromstring(note_xml("B4", chord=True))
+        )
+        problems = validate_patches(slur_patch(), ambiguous)
+        self.assertTrue(any("start anchor must match exactly one" in p for p in problems))
+
+    def test_slur_remove_is_atomic_for_partial_or_ambiguous_pairs(self):
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                doc = slur_doc()
+                apply_patches(doc, slur_patch())
+                start_note = list(doc.measures()[0].iter("note"))[3]
+                stop_note = list(doc.measures()[1].iter("note"))[1]
+                if duplicate:
+                    start_slur = start_note.find("notations/slur[@type='start']")
+                    start_note.find("notations").append(
+                        ElementTree.fromstring(ElementTree.tostring(start_slur))
+                    )
+                else:
+                    stop_note.find("notations").remove(
+                        stop_note.find("notations/slur[@type='stop']")
+                    )
+                before = doc.state_hash()
+                trace = []
+                self.assertEqual(
+                    apply_patches(doc, slur_patch(mode="remove"), trace=trace), 0
+                )
+                self.assertEqual(doc.state_hash(), before)
+                self.assertEqual(trace, [])
+                self.assertTrue(verify_patches(doc, slur_patch(mode="remove")))
+
+    def test_slur_verify_detects_missing_and_residual_pairs(self):
+        doc = slur_doc()
+        add = slur_patch()
+        apply_patches(doc, add)
+        self.assertTrue(verify_patches(doc, slur_patch(mode="remove")))
+        apply_patches(doc, slur_patch(mode="remove"))
+        self.assertTrue(verify_patches(doc, add))
 
     def assert_tuplet_rejected(self, doc: Document, payload: dict):
         before = doc.state_hash()

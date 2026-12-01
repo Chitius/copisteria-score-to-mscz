@@ -118,6 +118,17 @@ notes (they live in `analysis`, not `verifier`, so they cannot be accepted away)
 `forced_truncation` object (when that tree ran) carries `pipeline_failures` and
 `source_verifier_count` for the forced tree. A page rasterisation failure is a `blockers` entry
 (`rendered pages failed: …`), not a finding, so it forces `ready: false`.
+
+`inferred_ties` is a non-blocking audit of chord-member ties guessed by `restore_page_ties` from a
+different pitch's explicit tie pair. It contains `count`, affected `measures`, the exact
+`operations` (part, staff, pitch and both note anchors), and accepted `retractions` whose complete
+part/staff/pitch/anchor key matches one of those operations. Unrelated tie removals remain in the
+run's general patch analysis. The same
+object is copied to `delivery.json`; the forced tree keeps its own copy. An inference is not a
+verifier error and does not change `ready`, but it tells the reviewer exactly which stop note may
+have lost its re-attack. After visual confirmation, an accepted `tie` patch with `mode: "remove"`
+can retract that exact pair; the original inference remains visible beside the retraction.
+
 `timing-report.json` compares the length findings between the mechanical baseline and the reviewed
 output. The length group is the shared `LENGTH_CODES` set — `measure-length`, `mscx-measure-length`,
 `tuplet-length` and `mscx-tuplet-length` — not only the two measure codes, and a forced-truncation

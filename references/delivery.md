@@ -124,6 +124,9 @@ may be `[]`). That run exits 0 only when every code in `source_verifier` ∪ `ve
   the specific defect.
 - `analysis` notes such as `measure-length` are diagnostics, even if they do not fail the run.
 - `trace` is the audit trail for a regression; keep it with the delivery.
+- `inferred_ties` lists chord-member ties inferred by `restore_page_ties`, their affected measures,
+  and accepted retractions matched to those operations. These are review prompts, not verifier failures; check the source before
+  accepting the sustain. A confirmed wrong pair can be removed with an accepted `tie` patch.
 
 ## Reporting known defects
 

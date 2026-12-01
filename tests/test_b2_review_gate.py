@@ -475,6 +475,76 @@ class TruncateReportContractTest(unittest.TestCase):
         self.assertNotIn("source_verifier", payload)
 
 
+INFERRED_TIE = (
+    "INFERRED-TIE part=P1 staff=1 pitch=B4 start=m1b3 end=m2b0 source=G#5; "
+    "inferred chord-member tie: the stop note sustains without re-attack"
+)
+TIE_RETRACTION = "retracted tie part=P1 staff=1 pitch=B4 m1b3-m2b0"
+
+
+class InferredTieAuditTest(_ReviewHarness):
+    def test_inferred_tie_and_retraction_reach_delivery_without_blocking(self):
+        payload = {
+            "verifier": [],
+            "trace": [{"pass": "restore_page_ties", "notes": [INFERRED_TIE]}],
+            "analysis": [
+                {"phase": "patches", "pass": "notation_patches", "notes": [TIE_RETRACTION]}
+            ],
+        }
+        code, report, delivery, _outdir, _calls = self._run_review(
+            reviewed_payload=payload,
+            forced_payload=payload,
+        )
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertTrue(report["ready"])
+        self.assertEqual(report["blockers"], [])
+        expected = {
+            "count": 1,
+            "measures": [1, 2],
+            "operations": [INFERRED_TIE],
+            "retractions": [TIE_RETRACTION],
+        }
+        self.assertEqual(report["inferred_ties"], expected)
+        self.assertEqual(delivery["inferred_ties"], expected)
+        self.assertEqual(report["forced_truncation"]["inferred_ties"], expected)
+        self.assertTrue(any("1 chord-member tie(s)" in item for item in report["findings"]))
+
+    def test_unrelated_tie_retraction_is_not_an_inferred_tie_retraction(self):
+        payload = {
+            "verifier": [],
+            "trace": [],
+            "analysis": [
+                {"phase": "patches", "pass": "notation_patches", "notes": [TIE_RETRACTION]}
+            ],
+        }
+        code, report, delivery, _outdir, _calls = self._run_review(reviewed_payload=payload)
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertEqual(report["inferred_ties"]["count"], 0)
+        self.assertEqual(report["inferred_ties"]["retractions"], [])
+        self.assertEqual(delivery["inferred_ties"]["retractions"], [])
+
+    def test_retraction_matching_uses_the_note_anchor_tolerance(self):
+        inference = INFERRED_TIE.replace(
+            "start=m1b3 end=m2b0", "start=m1b0.3333 end=m2b0.5"
+        )
+        retraction = (
+            "retracted tie part=P1 staff=1 pitch=B4 m1b0.33333-m2b0.5000"
+        )
+        payload = {
+            "verifier": [],
+            "trace": [{"pass": "restore_page_ties", "notes": [inference]}],
+            "analysis": [
+                {"phase": "patches", "pass": "notation_patches", "notes": [retraction]}
+            ],
+        }
+        code, report, _delivery, _outdir, _calls = self._run_review(reviewed_payload=payload)
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertEqual(report["inferred_ties"]["retractions"], [retraction])
+
+
 # ---------------------------------------------------------------------------
 # 2b. review forced_clean: source length findings are the reason the copy
 #     exists, any other residual finding (either layer) blocks promotion

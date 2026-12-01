@@ -34,6 +34,7 @@ from scorepipe.corrections import (  # noqa: E402
 from scorepipe.notation_patches import (  # noqa: E402
     SUPPORTED_PATCH_OPS,
     apply_patches,
+    describe_retracted_spans,
     load_patches,
     score_map,
     validate_patch_bboxes,
@@ -44,23 +45,10 @@ from scorepipe.notation_patches import (  # noqa: E402
 harden_stdout()
 
 
-def _patch_point(anchor: dict) -> str:
-    return f"m{anchor.get('measure')}b{float(anchor.get('beat') or 0):g}"
-
-
 def _print_retracted_spans(trace: list[dict]) -> None:
-    """Print every existing ottava/glissando span a ``replace``/``remove`` patch deleted.
-
-    Kept in the same shape as ``scorepipe.cli``'s report note: ``retracted ottava staff=1
-    number=1 m1b0-m2b0``.
-    """
-    for entry in trace:
-        start = _patch_point(entry.get("start") or {})
-        end = _patch_point(entry["end"]) if entry.get("end") else "?"
-        print(
-            f"retracted {entry.get('op')} staff={entry.get('staff')} "
-            f"number={entry.get('number')} {start}-{end}"
-        )
+    """Print every span retracted by a patch."""
+    for note in describe_retracted_spans(trace):
+        print(note)
 
 
 def make_map(doc: Document) -> dict:

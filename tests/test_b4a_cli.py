@@ -168,6 +168,66 @@ class RetractedSpanReportTest(_TempWorkMixin, unittest.TestCase):
         self.assertIn(RETRACTED_LINE, buffer.getvalue().splitlines())
         self.assertTrue(output.is_file())
 
+    def test_tie_retraction_has_anchors_without_a_spanner_number(self):
+        notes = cli._describe_retracted_spans(
+            [
+                {
+                    "op": "tie",
+                    "part": "P1",
+                    "staff": "1",
+                    "pitch": "B4",
+                    "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                    "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+                }
+            ]
+        )
+        self.assertEqual(notes, ["retracted tie part=P1 staff=1 pitch=B4 m1b3-m2b0"])
+
+    def test_slur_retraction_has_its_number_and_part(self):
+        notes = cli._describe_retracted_spans(
+            [
+                {
+                    "op": "slur",
+                    "part": "P1",
+                    "staff": "1",
+                    "number": "3",
+                    "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+                    "end": {"measure": 2, "beat": 0, "pitch": "D5"},
+                }
+            ]
+        )
+        self.assertEqual(notes, ["retracted slur part=P1 staff=1 number=3 m1b3-m2b0"])
+
+    def test_standalone_apply_uses_the_same_tie_and_slur_format(self):
+        trace = [
+            {
+                "op": "tie",
+                "part": "P1",
+                "staff": "1",
+                "pitch": "B4",
+                "start": {"measure": 1, "beat": 3},
+                "end": {"measure": 2, "beat": 0},
+            },
+            {
+                "op": "slur",
+                "part": "P1",
+                "staff": "1",
+                "number": "3",
+                "start": {"measure": 1, "beat": 3},
+                "end": {"measure": 2, "beat": 0},
+            },
+        ]
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            patches_script._print_retracted_spans(trace)
+        self.assertEqual(
+            buffer.getvalue().splitlines(),
+            [
+                "retracted tie part=P1 staff=1 pitch=B4 m1b3-m2b0",
+                "retracted slur part=P1 staff=1 number=3 m1b3-m2b0",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

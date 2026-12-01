@@ -22,6 +22,7 @@ from ..loader import page_coverage_errors
 from .helpers import (
     ReviewHooks,
     _format_accepted_finding,
+    _inferred_tie_summary,
     _parts,
     _partition_violations,
     _pipeline_verification_failures,
@@ -418,6 +419,14 @@ def run_reviewed_pipeline(
     report["pipeline_exit"] = reviewed_exit
     report["reviewed_pipeline_exit"] = reviewed_exit
     report["reviewed_verifier_codes"] = _verifier_codes(report_json)
+    inferred_ties = _inferred_tie_summary(report_json)
+    report["inferred_ties"] = inferred_ties
+    if inferred_ties["count"]:
+        report["findings"].append(
+            f"{inferred_ties['count']} chord-member tie(s) were inferred from another pitched tie; "
+            "check the source and any accepted retractions: "
+            + ", ".join(f"m{measure}" for measure in inferred_ties["measures"])
+        )
     report["artifacts"].update({"musicxml": str(musicxml), "report": str(report_json)})
     if mscz:
         report["artifacts"]["mscz"] = str(mscz)
@@ -637,6 +646,7 @@ def run_forced_truncation(
         "verifier_count": forced_verifier_count,
         "source_verifier_count": len(forced_source_violations),
         "pipeline_failures": forced_failures,
+        "inferred_ties": _inferred_tie_summary(forced_report),
         "accepted_findings": [
             _format_accepted_finding(violation, stage="forced", reason=accept_reason)
             for violation in forced_accepted

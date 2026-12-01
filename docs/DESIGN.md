@@ -139,6 +139,14 @@ dropping notes. Its obligation is honesty instead — every removed or shortened
 with its pitches and spanner risk in the `notes` of its `PassResult`, a protected tail is deferred
 to canonicalization (`DEFERRED`) rather than cut, and anything it cannot repair is `UNRESOLVED`.
 
+`RestorePageTies` has a different, non-destructive risk: after pairing an explicitly written tie, it
+infers ties for other same-duration chord members. That repairs common OMR omissions but can also
+join notes that were separate voices in the source. Every such inference is therefore written as an
+`INFERRED-TIE` note in its `PassResult`; review promotes these notes to the non-blocking
+`inferred_ties` report. A reviewer can retract one exact pair with an accepted, evidence-backed
+`tie`/`remove` patch after the structural fixpoint. The original inference and its retraction both
+remain in the audit trail.
+
 ## Producers
 
 `scorepipe.producers` defines the `Producer` protocol and four implementations: `JsonProducer`

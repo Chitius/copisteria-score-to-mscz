@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import Counter
 from dataclasses import dataclass
@@ -154,6 +155,87 @@ def _truncation_notes(report_path: Path) -> list[str]:
         if entry.get("pass") == "truncate_overfull_mscx"
         for note in entry.get("notes") or []
     ]
+
+
+def _tie_audit_key(text: str) -> tuple | None:
+    patterns = (
+        r"^INFERRED-TIE part=(\S+) staff=(\S+) pitch=(\S+) "
+        r"start=m(\d+)b(\S+) end=m(\d+)b(\S+)",
+        r"^retracted tie part=(\S+) staff=(\S+) pitch=(\S+) "
+        r"m(\d+)b(\S+)-m(\d+)b(\S+)$",
+    )
+    for pattern in patterns:
+        match = re.match(pattern, text)
+        if match:
+            part, staff, pitch, start_measure, start_beat, end_measure, end_beat = match.groups()
+            try:
+                return (
+                    part,
+                    staff,
+                    pitch,
+                    int(start_measure),
+                    float(start_beat),
+                    int(end_measure),
+                    float(end_beat),
+                )
+            except ValueError:
+                return None
+    return None
+
+
+def _same_tie_audit_key(left: tuple | None, right: tuple | None) -> bool:
+    if left is None or right is None:
+        return False
+    return (
+        left[:4] == right[:4]
+        and left[5] == right[5]
+        and abs(left[4] - right[4]) <= 1e-3
+        and abs(left[6] - right[6]) <= 1e-3
+    )
+
+
+def _inferred_tie_summary(report_path: Path) -> dict:
+    """Audit chord-member ties guessed by page restoration and any accepted retractions."""
+    if not report_path.is_file():
+        return {"count": 0, "measures": [], "operations": [], "retractions": []}
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    operations = [
+        note
+        for entry in data.get("trace") or []
+        if entry.get("pass") == "restore_page_ties"
+        for note in entry.get("notes") or []
+        if note.startswith("INFERRED-TIE")
+    ]
+    retractions = [
+        note
+        for entry in data.get("analysis") or []
+        if entry.get("pass") == "notation_patches"
+        for note in entry.get("notes") or []
+        if note.startswith("retracted tie ")
+    ]
+    inferred_keys = [
+        key for operation in operations if (key := _tie_audit_key(operation)) is not None
+    ]
+    retractions = [
+        note
+        for note in retractions
+        if any(
+            _same_tie_audit_key(key, _tie_audit_key(note)) for key in inferred_keys
+        )
+    ]
+    measures = sorted(
+        {
+            int(match.group(1))
+            for operation in operations
+            for match in re.finditer(r"\bm(\d+)b", operation)
+        }
+    )
+    return {
+        "count": len(operations),
+        "measures": measures,
+        "operations": operations,
+        "retractions": retractions,
+    }
 
 
 def _truncation_performed(operations: list[str]) -> bool:

@@ -24,6 +24,8 @@
           {"$ref": "#/$defs/glissando-patch"},
           {"$ref": "#/$defs/arpeggio-patch"},
           {"$ref": "#/$defs/parentheses-patch"},
+          {"$ref": "#/$defs/tie-patch"},
+          {"$ref": "#/$defs/slur-patch"},
           {"$ref": "#/$defs/tuplet-patch"}
         ]
       }
@@ -367,6 +369,42 @@
             "voice": {"type": "string", "minLength": 1},
             "pitch": {"type": "string", "minLength": 2},
             "target": {"enum": ["notehead", "accidental", "both"]}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
+    "tie-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "staff", "start", "end"],
+          "properties": {
+            "op": {"const": "tie"},
+            "part": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["add", "replace", "remove"]},
+            "staff": {"type": "integer", "minimum": 1},
+            "start": {"$ref": "#/$defs/note-anchor"},
+            "end": {"$ref": "#/$defs/note-anchor"}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
+    "slur-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "staff", "start", "end"],
+          "properties": {
+            "op": {"const": "slur"},
+            "part": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["add", "replace", "remove"]},
+            "staff": {"type": "integer", "minimum": 1},
+            "start": {"$ref": "#/$defs/note-anchor"},
+            "end": {"$ref": "#/$defs/note-anchor"}
           }
         },
         {"$ref": "#/$defs/acceptance"}

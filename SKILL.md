@@ -122,7 +122,7 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 标准视觉校谱方法论（**宏观→微观：先 `excerpt` + `grid`，再 `crop` / `ink-bbox` / `columns`**）与 `page_probe.py` 子命令速查表见 [`references/agent-review.md`](references/agent-review.md)：不要手写一次性脚本翻整份 `score.musicxml` 或眼估 `bbox`，保留原谱 credit 印刷前缀并按左右侧标注 `justify`；若使用像素坐标必须显式写 `"bbox_space": "image-px"`。`merge --pages N` 检查页覆盖并写出 `facts-corrections.json` 与 `facts-report.json`（含 `bbox_warnings`）。
 音高/八度/时值 `corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 
-`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）和 `parentheses`（括号音符/变音记号）使用音符锚点 patch，不用像素范围直接改谱：
+`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie` 和 `slur`（均为精确双端 add/replace/remove）使用音符锚点 patch，不用像素范围直接改谱：
 
 ```bash
 python scripts/notation_patches.py map --input out/score/score.musicxml -o review/score-map.json
@@ -176,6 +176,10 @@ Agent 是 producer，不是最终改谱者：
 3. 音高/节奏疑点放入 `corrections`，8va/tuplet 等放入 `patches`，初始均为 `status: proposed`。
 4. 不在提案阶段直接编辑乐谱，也不自行接受提案；validate/merge、reviewer 接受、apply、重新渲染，
    这个顺序不可省略。
+
+`review-report.json` 的 `inferred_ties` 会列出 `restore_page_ties` 从其它音高推测到和弦成员上的
+延音线。agent 必须对照原谱检查这些位置；视觉确认属于独立声部后，可用带证据且经 reviewer 接受的
+`tie` + `mode: remove` patch 精确撤销。该提示不阻断交付，原推测与 retraction 都必须保留在报告中。
 
 完整协议见 [`references/agent-review.md`](references/agent-review.md)。
 

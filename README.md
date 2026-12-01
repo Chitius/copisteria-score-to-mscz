@@ -145,7 +145,7 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 ## facts、patch 与 AI 助手
 
 - **facts**：注入标题、作曲、速度、排练号以及多声部乐器元数据（`parts`：声部名、简称、乐器预设或 GM 音色）等明确事实；每项都应带页码和证据。准备与校验流程见 [`references/facts.md`](references/facts.md)。
-- **notation patch**：用音符锚点补入证据充分的 `ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、`tuplet`、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（颤音/波音/回音/单音震音）、`glissando`、`arpeggio`（含跨谱表琶音）与 `parentheses`（括号音符/变音记号）修正（支持按 `part` 定位），也支持对人工接受的音高/八度/时值 `corrections` 做受控应用；范围不确定时保留为未决，不自动扩张。见 [`references/notation-patches.md`](references/notation-patches.md)。
+- **notation patch**：用音符锚点补入证据充分的 `ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、`tuplet`、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（颤音/波音/回音/单音震音）、`glissando`、`arpeggio`（含跨谱表琶音）与 `parentheses`（括号音符/变音记号）修正（支持按 `part` 定位），也支持对人工确认的 `tie` 延音线和 `slur` 圆滑线做精确添加、替换与删除，以及对人工接受的音高/八度/时值 `corrections` 做受控应用；范围不确定时保留为未决，不自动扩张。见 [`references/notation-patches.md`](references/notation-patches.md)。
 - **AI 助手**：本仓库同时提供 [`SKILL.md`](SKILL.md)，约束助手完成环境检查、逐页 OMR、证据收集、复核和交付。助手可以提出修正，但不能自行把提案当作已接受结果。
 
 ## 适用范围与限制

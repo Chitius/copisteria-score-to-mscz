@@ -249,6 +249,7 @@ def run_review(
             "sheets": report.get("sheets"),
             "mechanical": mechanical,
             "forced_truncation": forced,
+            "inferred_ties": report.get("inferred_ties") or {},
             "accepted_verifier_specs": report.get("accepted_verifier_specs") or [],
             "accepted_findings": report.get("accepted_findings") or [],
             "blockers": report.get("blockers") or [],
@@ -259,6 +260,11 @@ def run_review(
     for item in accepted_findings:
         suffix = f" ({item['reason']})" if item.get("reason") else ""
         print(f"accepted finding [{item['stage']}]: m{item['measure']} {item['code']}{suffix}")
+    inferred_ties = report.get("inferred_ties") or {}
+    for operation in inferred_ties.get("operations") or []:
+        print(f"inferred tie: {operation}")
+    for retraction in inferred_ties.get("retractions") or []:
+        print(f"inferred tie retraction: {retraction}")
     if report["ready"]:
         print("delivery (open these):")
         for label, key in (

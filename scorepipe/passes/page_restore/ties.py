@@ -54,6 +54,7 @@ class RestorePageTies(PageRestoreMixin):
                     )
         pairing = pair_endpoints(endpoints)
         restored = 0
+        notes: list[str] = []
         tie_to_slur = ctx.options.get("tie_to_slur") or set()
         for start_endpoint, stop_endpoint in pairing.pairs:
             part_id, staff, start_measure, start_onset, start_duration, start_pitch = (
@@ -92,9 +93,29 @@ class RestorePageTies(PageRestoreMixin):
                 added_stop = _add_tie(member_stop, "stop")
                 if added_start or added_stop:
                     applied += 1
+                    if member != start_pitch:
+                        notes.append(
+                            f"INFERRED-TIE part={part_id} staff={staff} "
+                            f"pitch={_pitch_label(member_start)} "
+                            f"start=m{start_measure}b{start_onset:g} "
+                            f"end=m{stop_measure}b{stop_onset:g} "
+                            f"source={_pitch_label(start_note)}; inferred chord-member tie: "
+                            "the stop note sustains without re-attack"
+                        )
             if applied:
                 restored += applied
-        return PassResult(changed=restored)
+        return PassResult(changed=restored, notes=notes)
+
+
+def _pitch_label(note) -> str:
+    step = note.findtext("pitch/step") or ""
+    octave = note.findtext("pitch/octave") or ""
+    try:
+        alter = int(float(note.findtext("pitch/alter") or 0))
+    except ValueError:
+        alter = 0
+    accidental = "#" * alter if alter > 0 else "b" * -alter
+    return f"{step}{accidental}{octave}"
 
 
 def _has_tie(note, kind: str) -> bool:

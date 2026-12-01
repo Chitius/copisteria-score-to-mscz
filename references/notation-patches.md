@@ -144,8 +144,50 @@ patches are rejected. The compiler removes forward gaps inside the evidenced con
 rests, backup, other voices, missing/extra anchors, nested or boundary-crossing old tuplets, overlapping
 patches, non-integer ticks and any mismatch with `note_count` or `span_beats`.
 
-Tuplet patches apply before the structural fixpoint; ottava patches retain their post-pipeline timing.
-Re-run both MusicXML and MSCX verifiers and inspect the rendered bracket after every application.
+Tuplet patches apply before the structural fixpoint; ottava, tie and slur patches retain their
+post-pipeline timing. Re-run both MusicXML and MSCX verifiers and inspect the rendered result after
+every application.
+
+## Tie and slur note-pair patches
+
+`tie` and `slur` both support `mode: "add" | "replace" | "remove"` (default `add`) with exact
+`start`/`end` note anchors. Both anchors must uniquely identify a pitched note and the end must be
+strictly after the start. A tie add/replace requires the same pitch and voice at both ends; a slur
+may connect different pitches. Tie removal also accepts a cross-voice pair so an incorrect existing
+tie can be cleaned up. Adds are idempotent, and a slur receives a number that does not collide in
+its part, treating an unnumbered slur as number 1.
+
+`remove` affects only the exact pair. `replace` retracts and rewrites the same kind at the same
+anchors; it does not range-delete other spans. Convert between tie and slur with an explicit remove
+plus add, never an implicit cross-type replacement. Partial or ambiguous pairs are left unchanged,
+and verification checks the final pair rather than trusting the edit count.
+
+For example, `restore_page_ties` may infer a tie for a chord member from another pitch's explicitly
+recognised pair. Each such guess appears as an `INFERRED-TIE` operation in `report.json` and in the
+reviewed `inferred_ties` report. If the source shows that the note belongs to a separate voice,
+retract only that pair:
+
+```json
+{
+  "op": "tie",
+  "mode": "remove",
+  "part": "P1",
+  "staff": 1,
+  "start": {"measure": 1, "beat": 3, "pitch": "B4"},
+  "end": {"measure": 2, "beat": 0, "pitch": "B4"},
+  "status": "accepted",
+  "accepted_by": "reviewer-name",
+  "page": 1,
+  "crop": "crops/m1-m2.png",
+  "evidence": "B4 is a separate voice; only G#5 has a printed tie"
+}
+```
+
+The compiler removes the corresponding start/stop `<tie>` and `<notations><tied>` elements without
+touching another chord member's tie. Tie and slur patches run **after** the structural fixpoint, so
+page restoration and tie/slur reconciliation cannot immediately rewrite them. The report retains
+both an original inference and any later retraction. Proposed patches, missing evidence, missing
+anchors and ambiguous matches are never applied.
 
 ## Workflow
 
@@ -220,4 +262,4 @@ Pixel coordinates are evidence only; the applied range comes from musical anchor
 
 ## Scope
 
-The supported patch operations are `ottava` (including single-chord same-beat), `clef`, constrained same-voice `tuplet`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, and `parentheses`. Controlled pitch/octave/duration `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`. Cross-voice or missing-note rhythm repair still requires dedicated compilers and render regressions.
+The supported patch operations are `ottava` (including single-chord same-beat), `clef`, constrained same-voice `tuplet`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, `parentheses`, and exact-pair `tie`/`slur` add, replace and remove. Controlled pitch/octave/duration `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`. Cross-voice or missing-note rhythm repair still requires dedicated compilers and render regressions.

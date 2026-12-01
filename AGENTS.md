@@ -23,6 +23,7 @@
 2. **语义权威边界**：
    - `score.musicxml` 永远保持未截断的语义主文件；`truncate_overfull_mscx`（forced-truncation）仅作用于 `.mscx` 显示层，且必须诚实记录所有删除/缩短操作。
    - 机械 pass 不得凭猜测改音高；外部视觉信息只能通过带证据的 `facts` / 受限 `patches` 注入。
+   - `restore_page_ties` 给未显式配对的和弦成员推测补线时，必须用 `INFERRED-TIE` note 记录双端锚点并进入 `review-report.json` / `delivery.json` 的 `inferred_ties`。该提示不阻断交付；视觉确认后只能通过 accepted-only 的 `tie` + `mode: remove` patch 在 structural 后精确撤销，原推测与 retraction 均保留。`tie` / `slur` patch 均支持精确双端 add/replace/remove，必须统一在 structural 后应用，避免恢复与 reconciliation pass 重写。
 3. **对照图与 OMR 边界**：
    - `review-sheets.pdf`（`scorepipe/proof_sheet/`）左列默认渲染**最终交付乐谱**（优先 `score.mscz`，无 `.mscz` 时退回修复后的 `score.musicxml`），通过注入扫描页边界分页符（`<LayoutBreak><subtype>page</subtype></LayoutBreak>` / `<print new-page="yes"/>`）一次渲染整谱；原始逐页 OMR XML 仅在显式 `--raw-pages` 时用于调试。
    - OMR 调用由内建 `scorepipe/copisteria.py` 直接执行上游 `python -m copisteria.pipeline` 完成，**不要重新引入外部 `copisteria-to-musicxml` 包装脚本或 `music21` 依赖**。
