@@ -574,6 +574,54 @@ class MergeStaffVoicesTest(unittest.TestCase):
         self.assertEqual(v1_steps, ["C", "F", "G", "B"])
         self.assertEqual(v2_steps, ["B", "C", "C", "B", "B"])
 
+    def test_grace_note_after_chord_does_not_split_chord(self):
+        from scorepipe.core.invariants import chord_semantics
+
+        body = (
+            note("C", 4, 8, voice="1")
+            + '<note><grace/><pitch><step>B</step><octave>4</octave></pitch><voice>1</voice><type>16th</type></note>'
+            + note("D", 4, 8, voice="1")
+            + "<backup><duration>16</duration></backup>"
+            + note("E", 4, 8, voice="2")
+            + note("F", 4, 8, voice="2")
+        )
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        self.assertEqual(chord_semantics(doc, Context()), [])
+        notes = doc.measures()[0].findall("note")
+        tags = [
+            "grace" if n.find("grace") is not None else ("chord" if n.find("chord") is not None else "note")
+            for n in notes
+        ]
+        self.assertEqual(tags, ["note", "chord", "grace", "note", "chord"])
+
+    def test_mid_measure_clef_on_other_staff_keeps_its_onset(self):
+        from scorepipe.core.measure_edit import onset_of
+
+        def snote(step: str, octave: int, duration: int, *, staff: str, voice: str) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><staff>{staff}</staff></note>"
+            )
+
+        body = (
+            snote("C", 5, 16, staff="1", voice="1")
+            + "<backup><duration>16</duration></backup>"
+            + snote("E", 5, 16, staff="1", voice="2")
+            + "<backup><duration>16</duration></backup>"
+            + snote("F", 2, 8, staff="2", voice="5")
+            + '<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+            + snote("C", 4, 8, staff="2", voice="5")
+        )
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        first = doc.measures()[0]
+        positions = onset_of(first, 4.0)
+        clef_attr = next(el for el in first.findall("attributes") if el.find("clef") is not None)
+        self.assertAlmostEqual(positions[id(clef_attr)], 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

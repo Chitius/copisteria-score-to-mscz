@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
-from ..core.measure_edit import insert_at_onset, onset_of
+from ..core.measure_edit import attributes_staff, insert_at_onset, insert_grace_at_onset, onset_of
 from ..core.musescore_ticks import TICKS_PER_WHOLE, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -100,16 +100,20 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
         by_staff.setdefault(event.staff, []).append(event)
 
     contents: list[list[ElementTree.Element]] = []
+    by_staff_blocks: dict[str, list[list[ElementTree.Element]]] = {}
     block_of: dict[int, list[ElementTree.Element]] = {}
     for staff in sorted(by_staff):
-        contents.extend(
-            _staff_blocks(by_staff[staff], staff, limit, divisions, block_of)
-        )
+        staff_blocks = _staff_blocks(by_staff[staff], staff, limit, divisions, block_of)
+        by_staff_blocks[staff] = staff_blocks
+        contents.extend(staff_blocks)
     _attach_graces(graces, by_staff, block_of, divisions)
 
     for onset, attributes in sorted(deferred, key=lambda item: item[0]):
-        if contents:
-            insert_at_onset(contents[0], attributes, onset, divisions)
+        target_staff = attributes_staff(attributes)
+        staff_blocks = by_staff_blocks.get(target_staff) if target_staff else None
+        target = staff_blocks[0] if staff_blocks else (contents[0] if contents else None)
+        if target is not None:
+            insert_at_onset(target, attributes, onset, divisions)
         else:
             leading.append(attributes)
 
@@ -256,18 +260,6 @@ def _rest(
     return element
 
 
-def _element_beats(element: ElementTree.Element, divisions: float) -> float:
-    """How far one child advances the cursor (chord members and non-notes do not)."""
-    if element.tag not in ("note", "forward"):
-        return 0.0
-    if element.tag == "note" and element.find("chord") is not None:
-        return 0.0
-    text = (element.findtext("duration") or "").strip()
-    if not text.isdigit():
-        return 0.0
-    return int(text) / divisions
-
-
 def _block_ticks(block: list[ElementTree.Element]) -> int:
     total = 0
     for element in block:
@@ -345,31 +337,7 @@ def _grace_host(events, voice: str, onset: float):
 
 def _insert_graces(block, items, divisions: float) -> None:
     for element, onset in items:
-        starts: list[float] = []
-        cursor = 0.0
-        for item in block:
-            starts.append(cursor)
-            cursor += _element_beats(item, divisions)
-        index = next(
-            (
-                position
-                for position, start in enumerate(starts)
-                if start >= onset - 1e-6
-                and block[position].tag == "note"
-                and block[position].find("grace") is None
-            ),
-            None,
-        )
-        if index is None:
-            index = next(
-                (
-                    position
-                    for position, start in enumerate(starts)
-                    if start >= onset - 1e-6
-                ),
-                len(block),
-            )
-        block.insert(index, element)
+        insert_grace_at_onset(block, element, onset, divisions)
 
 
 REBUILD_VOICE_LAYERS = RebuildVoiceLayers()

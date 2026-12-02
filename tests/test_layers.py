@@ -165,6 +165,88 @@ class VoiceLayersTest(unittest.TestCase):
         self.assertEqual(by_dyn["p"][0], 4)
         self.assertEqual(by_dyn["p"][1].findtext("offset"), "4")
 
+    def test_grace_notes_do_not_split_preceding_chord(self):
+        from scorepipe.core.invariants import chord_semantics
+        from scorepipe.passes.xml_layers import REBUILD_VOICE_LAYERS
+
+        grace = (
+            '<note><grace/><pitch><step>{step}</step><octave>{oct}</octave></pitch>'
+            "<voice>1</voice><type>16th</type><staff>1</staff></note>"
+        )
+        body = (
+            "<forward><duration>12</duration></forward>"
+            + note("E", 5, 2)
+            + "<backup><duration>2</duration></backup>"
+            + note("F", 5, 2)
+            + grace.format(step="C", oct=6)
+            + grace.format(step="E", oct=6)
+            + note("C", 6, 2)
+        )
+        doc = build(measure(1, body))
+        result = REBUILD_VOICE_LAYERS.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        self.assertEqual(chord_semantics(doc, Context()), [])
+        notes = doc.measures()[0].findall("note")
+        tags = [
+            "grace" if n.find("grace") is not None else ("chord" if n.find("chord") is not None else "note")
+            for n in notes
+        ]
+        self.assertEqual(tags, ["note", "chord", "grace", "grace", "note"])
+
+    def test_mid_measure_clef_on_second_staff_stays_at_its_onset(self):
+        from scorepipe.core.measure_edit import onset_of
+        from scorepipe.passes.xml_layers import REBUILD_VOICE_LAYERS
+
+        def snote(step: str, octave: int, duration: int, *, staff: str, voice: str) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><staff>{staff}</staff></note>"
+            )
+
+        body = (
+            snote("C", 5, 8, staff="1", voice="1")
+            + "<forward><duration>6</duration></forward>"
+            + snote("E", 5, 2, staff="1", voice="1")
+            + "<backup><duration>16</duration></backup>"
+            + snote("F", 2, 10, staff="2", voice="5")
+            + '<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+            + "<forward><duration>2</duration></forward>"
+            + snote("C", 4, 2, staff="2", voice="5")
+            + "<backup><duration>2</duration></backup>"
+            + snote("E", 4, 2, staff="2", voice="5")
+            + snote("G", 4, 2, staff="2", voice="5")
+            + '<attributes><clef number="2"><sign>F</sign><line>4</line></clef></attributes>'
+        )
+        doc = build(measure(1, body))
+        result = REBUILD_VOICE_LAYERS.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        first = doc.measures()[0]
+        positions = onset_of(first, 4.0)
+        clefs = [
+            (child.findtext("clef/sign"), round(positions[id(child)], 4))
+            for child in first.findall("attributes")
+            if child.find("clef") is not None
+        ]
+        self.assertEqual(clefs, [("G", 2.5), ("F", 4.0)])
+
+    def test_mid_measure_clef_splits_spanning_forward(self):
+        from scorepipe.core.measure_edit import insert_at_onset, onset_of
+
+        block = [
+            ElementTree.fromstring(note("C", 4, 8)),
+            ElementTree.fromstring("<forward><duration>4</duration></forward>"),
+            ElementTree.fromstring(note("D", 4, 4)),
+        ]
+        clef = ElementTree.fromstring(
+            '<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+        )
+        insert_at_onset(block, clef, 2.5, 4.0)
+        wrapper = ElementTree.Element("measure")
+        wrapper.extend(block)
+        positions = onset_of(wrapper, 4.0)
+        self.assertAlmostEqual(positions[id(clef)], 2.5)
+        self.assertAlmostEqual(positions[id(block[-1])], 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

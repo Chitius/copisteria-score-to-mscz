@@ -155,6 +155,28 @@ def fragmented():
     )
 
 
+def fragmented_with_grace_and_staff2_clef():
+    grace = (
+        '<note><grace/><pitch><step>B</step><octave>5</octave></pitch>'
+        "<voice>1</voice><type>16th</type><staff>1</staff></note>"
+    )
+    body = (
+        note("C", duration=8, staff=1, voice="1")
+        + "<forward><duration>4</duration></forward>"
+        + note("E", duration=2, staff=1, voice="1")
+        + "<backup><duration>2</duration></backup>"
+        + note("F", duration=2, staff=1, voice="1")
+        + grace
+        + note("G", duration=2, staff=1, voice="1")
+        + "<backup><duration>16</duration></backup>"
+        + note("F", octave=2, duration=8, staff=2, voice="5")
+        + '<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+        + "<forward><duration>4</duration></forward>"
+        + note("C", octave=4, duration=4, staff=2, voice="5")
+    )
+    return build(measure(1, body))
+
+
 def two_voices():
     return build(
         measure(1, note("C") + "<backup><duration>16</duration></backup>" + note("E", duration=16, voice="2"))
@@ -473,7 +495,7 @@ FACTORIES = {
     "normalize_grace_notes": grace_notes,
     "mark_pickup": pickup,
     "pad_empty_staves": empty_staff,
-    "rebuild_voice_layers": fragmented,
+    "rebuild_voice_layers": [fragmented, fragmented_with_grace_and_staff2_clef],
     "strip_orphan_tuplet_modifiers": orphan_tuplet_modifier,
     "merge_staff_voices": [
         two_voices,

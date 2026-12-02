@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
-from ..core.measure_edit import insert_at_onset, onset_of
+from ..core.measure_edit import attributes_staff, insert_at_onset, insert_grace_at_onset, onset_of
 from ..core.musescore_ticks import TICKS_PER_WHOLE, duration_parts, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.pitch import pitch_parts
@@ -394,7 +394,14 @@ def _replace_staff(
     for onset, attributes in sorted(deferred, key=lambda item: item[0]):
         # A clef or key change inside the bar applies from its own beat on; in the header it would
         # also apply to the notes before that beat.
-        insert_at_onset(blocks[0], attributes, onset, divisions)
+        target_staff = attributes_staff(attributes)
+        target = blocks[0]
+        if target_staff is not None and target_staff != staff:
+            target = next(
+                (block for block in other_blocks if target_staff in _block_staffs(block)),
+                blocks[0],
+            )
+        insert_at_onset(target, attributes, onset, divisions)
 
     for child in children:
         measure.remove(child)
@@ -549,6 +556,7 @@ def _attach_graces(graces, blocks: list[list], divisions: float) -> None:
                 if any(
                     candidate.tag == "note"
                     and candidate.find("grace") is None
+                    and candidate.find("chord") is None
                     and abs(start - onset) < 1e-6
                     for candidate, start in onsets[id(block)]
                 )
@@ -559,23 +567,7 @@ def _attach_graces(graces, blocks: list[list], divisions: float) -> None:
 
 
 def _insert_grace(block: list, element: ElementTree.Element, onset: float, divisions: float) -> None:
-    positions = [start for _candidate, start in _block_onsets(block, divisions)]
-    index = next(
-        (
-            position
-            for position, start in enumerate(positions)
-            if start >= onset - 1e-6
-            and block[position].tag == "note"
-            and block[position].find("grace") is None
-        ),
-        None,
-    )
-    if index is None:
-        index = next(
-            (position for position, start in enumerate(positions) if start >= onset - 1e-6),
-            len(block),
-        )
-    block.insert(index, element)
+    insert_grace_at_onset(block, element, onset, divisions)
 
 
 def _pitch(note_element) -> tuple[str, str, str] | None:
