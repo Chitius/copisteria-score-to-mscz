@@ -13,6 +13,10 @@ Subcommands:
   vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) and solid pedal lines a
             vector PDF anchors on a text-layer glyph or word, as proposed evidence with PDF-point
             boxes and the side of the staff each line sits on.
+  directions    List every <direction> of a MusicXML score with the tick it plays at.
+  events    Print one measure's element stream: cursor position, notes, directions, backups.
+  spanners  List the spanners of an .mscz with the measures and beats they cover.
+  tuplets   Count the tuplet ratios an .mscz contains, overall and per measure.
 """
 
 from __future__ import annotations
@@ -39,6 +43,15 @@ from scorepipe.bbox_probe import (  # noqa: E402
     stack_crops,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.core.document import Document  # noqa: E402
+from scorepipe.core.mscz import MsczArchive  # noqa: E402
+from scorepipe.notation_probe import (  # noqa: E402
+    list_directions,
+    list_spanners,
+    measure_events,
+    parse_measure_spec,
+    tuplet_ratios,
+)
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
 from scorepipe.vector_spans import probe_pdf  # noqa: E402
 
@@ -392,6 +405,105 @@ def _cmd_vector_spans(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_directions(args: argparse.Namespace) -> int:
+    doc = Document.load(args.musicxml)
+    rows = list_directions(doc, measures=parse_measure_spec(args.measure), kind=args.kind)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print("no directions")
+        return 0
+    for row in rows:
+        detail = row["kind"]
+        for key in ("type", "number", "size"):
+            if row[key]:
+                detail += f" {key}={row[key]}"
+        if row["text"]:
+            detail += f" text={row['text']!r}"
+        print(
+            f"m{row['measure']:>4} staff {row['staff']:<2} onset {row['onset']:>7.2f} "
+            f"offset {row['offset']:>4}  {detail}"
+        )
+    return 0
+
+
+def _cmd_events(args: argparse.Namespace) -> int:
+    doc = Document.load(args.musicxml)
+    try:
+        events = measure_events(doc, args.measure)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(events, ensure_ascii=False, indent=2))
+        return 0
+    for event in events:
+        at = f"{event['at']:>6.2f}"
+        if event["kind"] in ("note", "rest"):
+            line = (
+                f"{at}  {event['kind']:<4} voice {event['voice']} staff {event['staff']} "
+                f"beats {event['beats']:g}"
+            )
+            if event["pitch"]:
+                line += f" {event['pitch']}"
+            if event["chord"]:
+                line += "  (chord member)"
+        elif event["kind"] == "direction":
+            shift = f" {event['shift']}" if event["shift"] else ""
+            number = f" number={event['number']}" if event["number"] else ""
+            line = (
+                f"{at}  direction {event['type']}{shift}{number} staff {event['staff']} "
+                f"offset {event['offset']}"
+            )
+        else:
+            line = f"{at}  {event['kind']} {event.get('beats', 0):g}"
+        print(line)
+    return 0
+
+
+def _cmd_spanners(args: argparse.Namespace) -> int:
+    doc = MsczArchive.open(args.mscz).document
+    rows = list_spanners(doc, measures=parse_measure_spec(args.measure))
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print("no spanners")
+        return 0
+    for row in rows:
+        end = (
+            f"m{row['end_measure']}@{row['end']:g}"
+            if row["end_measure"] is not None and row["end"] is not None
+            else "unresolved"
+        )
+        subtype = row["subtype"]
+        if subtype:
+            # A numeric subtype is an enum (a hairpin direction); a word is the printed symbol.
+            subtype = f" subtype={subtype}" if subtype.isdigit() else f" {subtype}"
+        else:
+            subtype = ""
+        warning = "  [ends before it starts]" if row["backwards"] else ""
+        print(
+            f"{row['kind']}{subtype} staff {row['staff']}: "
+            f"m{row['start_measure']}@{row['start']:g} -> {end} "
+            f"(measures={row['measures']} fractions={row['fractions']}){warning}"
+        )
+    return 0
+
+
+def _cmd_tuplets(args: argparse.Namespace) -> int:
+    doc = MsczArchive.open(args.mscz).document
+    data = tuplet_ratios(doc)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{data['total']} tuplet(s) in {len(data['measures'])} measure(s)")
+    for ratio, count in data["ratios"].items():
+        print(f"  {ratio:<18} {count}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -495,6 +607,30 @@ def main(argv: list[str] | None = None) -> int:
     p_vec.add_argument("--json", action="store_true", help="print the report as JSON")
     p_vec.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_vec.set_defaults(func=_cmd_vector_spans)
+
+    p_dir = sub.add_parser("directions", help="list every <direction> of a MusicXML score with the tick it plays at")
+    p_dir.add_argument("--musicxml", required=True, help="MusicXML score (merged or a page file)")
+    p_dir.add_argument("--measure", help="keep one measure or a range, e.g. 9 or 9-12")
+    p_dir.add_argument("--kind", help="direction-type to keep, e.g. octave-shift, pedal, words, dynamics")
+    p_dir.add_argument("--json", action="store_true", help="print the rows as JSON")
+    p_dir.set_defaults(func=_cmd_directions)
+
+    p_ev = sub.add_parser("events", help="print one measure's element stream: cursor, notes, directions")
+    p_ev.add_argument("--musicxml", required=True, help="MusicXML score (merged or a page file)")
+    p_ev.add_argument("--measure", type=int, required=True, help="1-based measure number")
+    p_ev.add_argument("--json", action="store_true", help="print the rows as JSON")
+    p_ev.set_defaults(func=_cmd_events)
+
+    p_sp = sub.add_parser("spanners", help="list the spanners of an .mscz and the measures/beats they cover")
+    p_sp.add_argument("--mscz", required=True, help="MuseScore archive (.mscz)")
+    p_sp.add_argument("--measure", help="keep spanners starting in one measure or a range, e.g. 9 or 9-12")
+    p_sp.add_argument("--json", action="store_true", help="print the rows as JSON")
+    p_sp.set_defaults(func=_cmd_spanners)
+
+    p_tup = sub.add_parser("tuplets", help="count the tuplet ratios an .mscz contains")
+    p_tup.add_argument("--mscz", required=True, help="MuseScore archive (.mscz)")
+    p_tup.add_argument("--json", action="store_true", help="print the counts as JSON")
+    p_tup.set_defaults(func=_cmd_tuplets)
 
     args = parser.parse_args(argv)
     try:

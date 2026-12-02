@@ -1,0 +1,298 @@
+"""Read-only views of a finished score: directions, element streams, spanners, tuplets.
+
+The page tools answer "what does the scan look like"; these answer "what does the file say".  A
+review needs both, because neither is enough on its own: a direction's printed offset is what the
+importer may drop, an element's cursor position is what the importer keeps, and a spanner's length
+is stored as a measure count plus a fraction rather than as a tick.
+
+Every function reads a parsed document and returns plain dictionaries, so a caller can print a
+table or hand the same rows to JSON.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from fractions import Fraction
+
+from .core.directions import direction_onsets
+from .core.document import Document
+from .core.mscx import MsxcDocument
+from .core.mscx_invariants import iter_measures_with_meter
+from .core.musescore_ticks import TICKS_PER_WHOLE, element_written, fraction_ticks
+
+#: Elements that describe the measure rather than play in it: they carry no cursor position.
+_STRUCTURAL_TAGS = frozenset({"attributes", "print", "sound", "barline"})
+
+
+def parse_measure_spec(spec: str | None) -> set[int] | None:
+    """``"3"`` or ``"3-7"`` to a set of measure numbers; ``None`` for every measure."""
+    if not spec:
+        return None
+    text = str(spec).strip()
+    if "-" in text:
+        left, right = text.split("-", 1)
+        return set(range(int(left), int(right) + 1))
+    return {int(text)}
+
+
+def list_directions(
+    doc: Document, measures: set[int] | None = None, kind: str | None = None
+) -> list[dict]:
+    """Every ``<direction>`` with the tick it plays at, its staff and its pairing number.
+
+    ``onset`` is the cursor plus the direction's own ``<offset>``, in beats: that is where the
+    mark belongs musically, which is not always where the element sits in the stream.
+    """
+    rows: list[dict] = []
+    for part_id, part, number, measure in doc.iter_part_measures():
+        if measures is not None and number not in measures:
+            continue
+        divisions = doc.effective_divisions(measure, part) or 1
+        onsets = direction_onsets(measure)
+        for direction in measure.findall("direction"):
+            element = _first_direction_type(direction)
+            if element is None or (kind is not None and element.tag != kind):
+                continue
+            rows.append(
+                {
+                    "part": part_id,
+                    "measure": number,
+                    "staff": direction.findtext("staff") or "1",
+                    "voice": direction.findtext("voice"),
+                    "placement": direction.get("placement"),
+                    "kind": element.tag,
+                    "type": element.get("type"),
+                    "number": element.get("number"),
+                    "size": element.get("size"),
+                    "text": (element.text or "").strip() or None,
+                    "offset": _int(direction.findtext("offset")),
+                    "onset": onsets.get(id(direction), 0) / divisions,
+                }
+            )
+    rows.sort(key=lambda row: (row["part"], row["measure"], row["onset"]))
+    return rows
+
+
+def measure_events(doc: Document, number: int) -> list[dict]:
+    """One measure of the element stream, in document order, with the cursor each element sits at.
+
+    The stream is what the importer reads: ``backup``/``forward`` move the cursor, chord members
+    share a position with their head, and a direction plays at the cursor it is written at.  Two
+    voices of the same staff therefore appear as two runs of ``at`` values.
+    """
+    for _part_id, part, current, measure in doc.iter_part_measures():
+        if current != number:
+            continue
+        divisions = doc.effective_divisions(measure, part) or 1
+        cursor = 0
+        events: list[dict] = []
+        for child in measure:
+            if child.tag in ("backup", "forward"):
+                beats = _duration(child) / divisions
+                events.append({"kind": child.tag, "at": cursor / divisions, "beats": beats})
+                cursor += -_duration(child) if child.tag == "backup" else _duration(child)
+                continue
+            if child.tag == "direction":
+                element = _first_direction_type(child)
+                events.append(
+                    {
+                        "kind": "direction",
+                        "at": cursor / divisions,
+                        "type": element.tag if element is not None else None,
+                        "shift": element.get("type") if element is not None else None,
+                        "number": element.get("number") if element is not None else None,
+                        "staff": child.findtext("staff") or "1",
+                        "offset": _int(child.findtext("offset")),
+                    }
+                )
+                continue
+            if child.tag != "note":
+                if child.tag in _STRUCTURAL_TAGS:
+                    continue
+                events.append({"kind": child.tag, "at": cursor / divisions})
+                continue
+            duration = _duration(child)
+            is_chord = child.find("chord") is not None
+            at = cursor - duration if is_chord else cursor
+            events.append(
+                {
+                    "kind": "rest" if child.find("rest") is not None else "note",
+                    "at": at / divisions,
+                    "beats": duration / divisions,
+                    "pitch": _pitch(child),
+                    "staff": child.findtext("staff") or "1",
+                    "voice": child.findtext("voice") or "1",
+                    "chord": is_chord,
+                }
+            )
+            if not is_chord:
+                cursor += duration
+        return events
+    raise ValueError(f"measure {number} is not in this score")
+
+
+def list_spanners(doc: MsxcDocument, measures: set[int] | None = None) -> list[dict]:
+    """Every spanner of an ``.mscx`` with the span it covers, in measures and beats.
+
+    MuseScore stores a spanner end as ``<measures>`` plus a ``<fractions>`` remainder relative to
+    where the spanner starts, so the two numbers only mean something together: a negative
+    remainder pulls the end back inside the starting measure.
+    """
+    lengths = _measure_lengths(doc)
+    offsets = _measure_offsets(lengths)
+    rows: list[dict] = []
+    for staff, index, measure, meter in iter_measures_with_meter(doc):
+        if measures is not None and index not in measures:
+            continue
+        staff_id = _staff_id(staff)
+        start_of_measure = offsets.get((staff_id, index), 0)
+        for voice in doc.voices(measure):
+            tick = 0
+            for child in voice:
+                if child.tag == "Spanner":
+                    location = child.find("next/location")
+                    if location is not None:
+                        rows.append(
+                            _spanner_row(
+                                child,
+                                location,
+                                staff_id,
+                                index,
+                                tick,
+                                start_of_measure,
+                                lengths,
+                                offsets,
+                            )
+                        )
+                    continue
+                if child.tag in ("Chord", "Rest"):
+                    written = element_written(child, meter)
+                    if written is not None:
+                        tick += fraction_ticks(written)
+    return rows
+
+
+def tuplet_ratios(doc: MsxcDocument) -> dict:
+    """How many tuplets of each ratio the score contains, and where they are."""
+    ratios: Counter[str] = Counter()
+    per_measure: dict[int, Counter[str]] = {}
+    for _staff, index, measure in doc.iter_measures():
+        for tuplet in measure.iter("Tuplet"):
+            actual = tuplet.findtext("actualNotes") or "?"
+            normal = tuplet.findtext("normalNotes") or "?"
+            base = tuplet.findtext("baseNote") or "?"
+            key = f"{actual}:{normal} ({base})"
+            ratios[key] += 1
+            per_measure.setdefault(index, Counter())[key] += 1
+    return {
+        "total": sum(ratios.values()),
+        "ratios": dict(ratios.most_common()),
+        "measures": {index: dict(counts) for index, counts in sorted(per_measure.items())},
+    }
+
+
+def _spanner_row(child, location, staff, index, tick, measure_start, lengths, offsets) -> dict:
+    measures = _int(location.findtext("measures"))
+    fractions = Fraction(location.findtext("fractions") or "0")
+    delta = fraction_ticks(fractions)
+    for step in range(measures):
+        delta += lengths.get((staff, index + step), 0)
+    end_measure, end_tick = _position(
+        offsets, lengths, staff, measure_start + tick + delta
+    )
+    start_beat = tick / TICKS_PER_WHOLE * 4
+    end_beat = end_tick / TICKS_PER_WHOLE * 4 if end_measure is not None else None
+    backwards = (
+        end_measure is not None
+        and end_beat is not None
+        and (end_measure, end_beat) < (index, start_beat)
+    )
+    return {
+        "staff": staff,
+        "kind": child.get("type"),
+        "subtype": _spanner_subtype(child),
+        "start_measure": index,
+        "start": start_beat,
+        "end_measure": end_measure,
+        "end": end_beat,
+        "measures": measures,
+        "fractions": f"{fractions.numerator}/{fractions.denominator}",
+        "backwards": backwards,
+    }
+
+
+def _spanner_subtype(child) -> str | None:
+    for node in child:
+        if node.tag in ("next", "prev"):
+            continue
+        for text in node.iter("subtype"):
+            return (text.text or "").strip() or None
+        return node.tag
+    return None
+
+
+def _measure_lengths(doc: MsxcDocument) -> dict[tuple[int, int], int]:
+    lengths: dict[tuple[int, int], int] = {}
+    for staff, index, measure, meter in iter_measures_with_meter(doc):
+        declared = measure.get("len")
+        length = Fraction(declared) if declared else meter
+        lengths[(_staff_id(staff), index)] = fraction_ticks(length)
+    return lengths
+
+
+def _measure_offsets(lengths: dict[tuple[int, int], int]) -> dict[tuple[int, int], int]:
+    offsets: dict[tuple[int, int], int] = {}
+    running: dict[int, int] = {}
+    for staff, index in sorted(lengths):
+        offsets[(staff, index)] = running.get(staff, 0)
+        running[staff] = running.get(staff, 0) + lengths[(staff, index)]
+    return offsets
+
+
+def _position(offsets, lengths, staff: int, absolute: int):
+    for (member, index), start in sorted(offsets.items()):
+        if member != staff:
+            continue
+        if start <= absolute < start + lengths.get((staff, index), 0):
+            return index, absolute - start
+    return None, 0
+
+
+def _staff_id(staff) -> int:
+    text = staff.get("id") or ""
+    return int(text) if str(text).isdigit() else 0
+
+
+def _first_direction_type(direction):
+    node = direction.find("direction-type")
+    if node is None:
+        return None
+    return next(iter(node), None)
+
+
+def _pitch(note) -> str | None:
+    if note.find("rest") is not None:
+        return None
+    step = note.findtext("pitch/step")
+    octave = note.findtext("pitch/octave")
+    if step is None or octave is None:
+        return None
+    alter = _int(note.findtext("pitch/alter"))
+    accidental = {1: "#", 2: "##", -1: "b", -2: "bb"}.get(alter, "")
+    return f"{step}{accidental}{octave}"
+
+
+def _duration(element) -> int:
+    text = element.findtext("duration")
+    if text is None or not text.strip().isdigit():
+        return 0
+    return int(text)
+
+
+def _int(text) -> int:
+    if text is None:
+        return 0
+    try:
+        return int(str(text).strip())
+    except ValueError:
+        return 0

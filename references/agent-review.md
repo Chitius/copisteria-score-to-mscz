@@ -62,6 +62,10 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... [-o overlay.png] [--bbox ...] [--zoom 2] [--start-measure M]` |
 | Top-over-bottom source vs render diff | `stack` | `--src-image ... --src-bbox ... --dst-image ... --dst-bbox ... -o stack.png` |
 | Dashed 8va/15ma brackets and `cresc.`/`rit.` lines, plus solid `Ped.` pedal lines, in a **vector** PDF | `vector-spans` | `--pdf score.pdf --page N [--json]` |
+| Every direction of a score, with the tick it plays at | `directions` | `--musicxml ... [--measure A-B] [--kind octave-shift] [--json]` |
+| One measure's element stream: cursor, notes, directions, backups | `events` | `--musicxml ... --measure N [--json]` |
+| Spanner start and end, in measures and beats | `spanners` | `--mscz score.mscz [--measure A-B] [--json]` |
+| Tuplet ratios the score contains | `tuplets` | `--mscz score.mscz [--json]` |
 
 `vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
 reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is
