@@ -121,6 +121,12 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
             # A proposed slot/gap cannot be represented cleanly (e.g. a non-binary rest or a
             # tuplet note whose duration would change); leave the source voices intact.
             continue
+        input_voices = len({event.voice for event in staff_events})
+        output_voices = 1 + len(extras)
+        if output_voices > input_voices:
+            continue
+        if output_voices == input_voices and _is_clean_staff(staff_events, limit):
+            continue
         _replace_staff(doc, measure, staff, sequence, extras, divisions)
         rebuilt = True
     return rebuilt
@@ -205,27 +211,57 @@ def _notated_duration(note_element) -> float | None:
     return base
 
 
+def _is_clean_staff(staff_events: list, limit: float) -> bool:
+    """True when every voice on the staff already tiles ``[0, limit]`` without gaps or overlaps."""
+    by_voice: dict[str, list] = {}
+    for event in staff_events:
+        if event.chord:
+            continue
+        by_voice.setdefault(event.voice, []).append(event)
+    if not by_voice:
+        return False
+    for voice_events in by_voice.values():
+        ordered = sorted(voice_events, key=lambda event: event.onset)
+        cursor = 0.0
+        for event in ordered:
+            if abs(event.onset - cursor) > 1e-6:
+                return False
+            cursor = event.end
+        if abs(cursor - limit) > 1e-6:
+            return False
+    return True
+
+
 def _protected_blocks(events: list, limit: float, divisions: float, staff: str) -> list[list]:
-    """One block per original voice, keeping each protected note at its own onset and duration."""
+    """Pack protected notes into non-overlapping voice blocks, keeping original voices intact when possible."""
     if not events:
         return []
     by_voice: dict[str, list] = {}
     for event in events:
         by_voice.setdefault(event.voice, []).append(event)
+
+    layers: list[list[tuple[float, float, list]]] = []
+    for voice in sorted(by_voice, key=lambda value: (-len(by_voice[value]), value)):
+        spans = _voice_spans(by_voice[voice])
+        if _spans_disjoint(spans):
+            target = next((layer for layer in layers if _layer_fits(layer, spans)), None)
+            if target is not None:
+                target.extend(spans)
+            else:
+                layers.append(list(spans))
+            continue
+        for span in spans:
+            target = next((layer for layer in layers if _layer_fits(layer, [span])), None)
+            if target is not None:
+                target.append(span)
+            else:
+                layers.append([span])
+
     blocks: list[list] = []
-    for position, voice in enumerate(
-        sorted(by_voice, key=lambda value: (-len(by_voice[value]), value)), start=2
-    ):
-        layer = sorted(by_voice[voice], key=lambda event: event.onset)
+    for position, layer in enumerate(layers, start=2):
         block: list[ElementTree.Element] = []
         cursor = 0.0
-        index = 0
-        while index < len(layer):
-            onset = layer[index].onset
-            group = []
-            while index < len(layer) and abs(layer[index].onset - onset) < 1e-6:
-                group.append(layer[index])
-                index += 1
+        for onset, _end, group in sorted(layer, key=lambda item: item[0]):
             if onset > cursor + 1e-6:
                 forward = ElementTree.Element("forward")
                 ElementTree.SubElement(forward, "duration").text = str(
@@ -253,6 +289,39 @@ def _protected_blocks(events: list, limit: float, divisions: float, staff: str) 
             block.extend(_rests(limit - cursor, divisions, staff, voice=str(position)))
         blocks.append(block)
     return blocks
+
+
+def _voice_spans(voice_events: list) -> list[tuple[float, float, list]]:
+    ordered = sorted(voice_events, key=lambda event: event.onset)
+    spans: list[tuple[float, float, list]] = []
+    index = 0
+    while index < len(ordered):
+        onset = ordered[index].onset
+        group = []
+        while index < len(ordered) and abs(ordered[index].onset - onset) < 1e-6:
+            group.append(ordered[index])
+            index += 1
+        end = onset + max(event.duration for event in group)
+        spans.append((onset, end, group))
+    return spans
+
+
+def _spans_disjoint(spans: list[tuple[float, float, list]]) -> bool:
+    for first, second in zip(spans, spans[1:]):
+        if second[0] < first[1] - 1e-6:
+            return False
+    return True
+
+
+def _layer_fits(
+    layer: list[tuple[float, float, list]],
+    spans: list[tuple[float, float, list]],
+) -> bool:
+    return all(
+        not (start < other_end - 1e-6 and end > other_start + 1e-6)
+        for start, end, _group in spans
+        for other_start, other_end, _other_group in layer
+    )
 
 
 def _replace_staff(

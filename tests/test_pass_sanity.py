@@ -174,6 +174,27 @@ def two_voices_with_mid_bar_clef():
     return build(measure(1, body) + measure(2, note("G")))
 
 
+def two_voices_disjoint_protected():
+    """Three voices with disjoint protected quarters that pack into two voices."""
+    v1 = "".join(note("D", octave=3, duration=2, voice="1", note_type="eighth") for _ in range(8))
+    v2 = (
+        note("C", octave=4, duration=4, voice="2", note_type="quarter")
+        + "<forward><duration>6</duration></forward>"
+        + note("E", octave=3, duration=2, voice="2", note_type="eighth")
+    )
+    v3 = "<forward><duration>10</duration></forward>" + note(
+        "A", octave=3, duration=4, voice="3", note_type="quarter"
+    )
+    body = (
+        v1
+        + "<backup><duration>16</duration></backup>"
+        + v2
+        + "<backup><duration>12</duration></backup>"
+        + v3
+    )
+    return build(measure(1, body) + measure(2, note("G")))
+
+
 def redundant_voices():
     return build(
         measure(1, note("C") + "<backup><duration>16</duration></backup>" + note("C", duration=16, voice="2"))
@@ -454,7 +475,11 @@ FACTORIES = {
     "pad_empty_staves": empty_staff,
     "rebuild_voice_layers": fragmented,
     "strip_orphan_tuplet_modifiers": orphan_tuplet_modifier,
-    "merge_staff_voices": [two_voices, two_voices_with_mid_bar_clef],
+    "merge_staff_voices": [
+        two_voices,
+        two_voices_with_mid_bar_clef,
+        two_voices_disjoint_protected,
+    ],
     "drop_redundant_voices": redundant_voices,
     "drop_junk_voices": junk_voices,
     "rebase_measures": overflow,

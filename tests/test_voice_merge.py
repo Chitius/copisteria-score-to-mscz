@@ -401,7 +401,7 @@ class MergeStaffVoicesTest(unittest.TestCase):
 
     def test_sustained_note_over_tuplet_is_protected_and_tuplet_rest_kept(self):
         # divisions=12, 4/4:
-        # voice 1: C5(4, 3:2, start) + rest(4, 3:2) + E5(4, 3:2, stop) + half+quarter rest(36)
+        # voice 1 (short — ends at beat 2): C5(4, 3:2, start) + rest(4, 3:2) + E5(4, 3:2, stop) + rest(12)
         # voice 2: sustained C3 whole note(48)
         v1 = (
             '<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration>'
@@ -414,7 +414,7 @@ class MergeStaffVoicesTest(unittest.TestCase):
             '<voice>1</voice><type>eighth</type>'
             '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
             '<notations><tuplet type="stop"/></notations></note>'
-            '<note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/></note>'
+            '<note><rest/><duration>12</duration><voice>1</voice><type>quarter</type></note>'
         )
         v2 = (
             '<note><pitch><step>C</step><octave>3</octave></pitch>'
@@ -424,7 +424,7 @@ class MergeStaffVoicesTest(unittest.TestCase):
             '<measure number="1"><attributes><divisions>12</divisions>'
             "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
             + v1
-            + "<backup><duration>48</duration></backup>"
+            + "<backup><duration>24</duration></backup>"
             + v2
             + "</measure>"
         )
@@ -435,6 +435,144 @@ class MergeStaffVoicesTest(unittest.TestCase):
         rests = [e for e in doc.events(doc.measures()[0], 12.0) if e.rest]
         self.assertEqual(len(rests), 2)
         self.assertIsNotNone(rests[0].element.find("time-modification"))
+
+    def test_disjoint_protected_notes_pack_into_one_voice(self):
+        def typed(step: str, octave: int, duration: int, note_type: str, voice: str) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><type>{note_type}</type></note>"
+            )
+
+        v1 = (
+            "<forward><duration>2</duration></forward>"
+            + "".join(
+                typed(step, 5 if step != "B" else 4, 1, "16th", "1")
+                for step in ("E", "B", "C", "E", "B", "C", "E", "B", "C", "E", "B", "C")
+            )
+            + typed("E", 5, 2, "eighth", "1")
+        )
+        v2 = (
+            "<forward><duration>2</duration></forward>"
+            + typed("G", 5, 2, "eighth", "2")
+            + "<forward><duration>1</duration></forward>"
+            + '<note><pitch><step>A</step><octave>5</octave></pitch>'
+            '<duration>3</duration><voice>2</voice><type>eighth</type><dot/></note>'
+            + '<note><pitch><step>B</step><octave>5</octave></pitch>'
+            '<duration>3</duration><voice>2</voice><type>eighth</type><dot/></note>'
+            + "<forward><duration>1</duration></forward>"
+            + typed("A", 5, 2, "eighth", "2")
+            + "<forward><duration>1</duration></forward>"
+            + typed("B", 4, 1, "16th", "2")
+        )
+        body = v1 + "<backup><duration>16</duration></backup>" + v2
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        events = doc.events(doc.measures()[0])
+        self.assertEqual({event.voice for event in events}, {"1", "2"})
+        voice2_notes = [event for event in events if event.voice == "2" and not event.rest]
+        self.assertEqual(
+            [(event.element.findtext("pitch/step"), event.onset, event.duration) for event in voice2_notes],
+            [("G", 0.5, 0.5), ("A", 1.25, 0.75), ("B", 2.0, 0.75), ("A", 3.0, 0.5), ("E", 3.5, 0.5)],
+        )
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
+    def test_three_voices_with_disjoint_protected_quarters_shrink_to_two(self):
+        def typed(step: str, octave: int, duration: int, note_type: str, voice: str) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><type>{note_type}</type></note>"
+            )
+
+        v1 = "".join(typed("D", 2, 2, "eighth", "1") for _ in range(8))
+        v2 = (
+            typed("C", 4, 4, "quarter", "2")
+            + "<forward><duration>6</duration></forward>"
+            + typed("E", 3, 2, "eighth", "2")
+        )
+        v3 = (
+            "<forward><duration>10</duration></forward>"
+            + typed("A", 3, 4, "quarter", "3")
+        )
+        body = (
+            v1
+            + "<backup><duration>16</duration></backup>"
+            + v2
+            + "<backup><duration>12</duration></backup>"
+            + v3
+        )
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        events = doc.events(doc.measures()[0])
+        self.assertEqual({event.voice for event in events}, {"1", "2"})
+        voice2_notes = [event for event in events if event.voice == "2" and not event.rest]
+        self.assertEqual(
+            [(event.element.findtext("pitch/step"), event.onset, event.duration) for event in voice2_notes],
+            [("C", 0.0, 1.0), ("A", 2.5, 1.0)],
+        )
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
+    def test_interleaved_syncopated_polyphony_never_grows_voice_count(self):
+        def typed(step: str, octave: int, duration: int, note_type: str, voice: str) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><type>{note_type}</type></note>"
+            )
+
+        v1 = (
+            '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>'
+            + typed("F", 5, 4, "quarter", "1")
+            + '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>'
+            + typed("G", 5, 4, "quarter", "1")
+        )
+        v2 = (
+            typed("E", 4, 2, "eighth", "2")
+            + typed("A", 4, 4, "quarter", "2")
+            + typed("A", 4, 2, "eighth", "2")
+            + typed("E", 4, 2, "eighth", "2")
+            + typed("A", 4, 4, "quarter", "2")
+            + typed("A", 4, 2, "eighth", "2")
+        )
+        body = v1 + "<backup><duration>16</duration></backup>" + v2
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 0)
+        events = doc.events(doc.measures()[0])
+        self.assertEqual({event.voice for event in events}, {"1", "2"})
+        v2_notes = [e for e in events if e.voice == "2" and not e.rest]
+        self.assertEqual([e.duration for e in v2_notes], [0.5, 1.0, 0.5, 0.5, 1.0, 0.5])
+
+    def test_clean_two_voice_counterpoint_is_not_crossed(self):
+        def typed(step: str, octave: int, duration: int, note_type: str, voice: str, *, dot: bool = False) -> str:
+            dot_xml = "<dot/>" if dot else ""
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{duration}</duration><voice>{voice}</voice><type>{note_type}</type>{dot_xml}</note>"
+            )
+
+        v1 = (
+            typed("C", 6, 4, "quarter", "1")
+            + typed("F", 5, 8, "half", "1")
+            + typed("G", 5, 3, "eighth", "1", dot=True)
+            + typed("B", 5, 1, "16th", "1")
+        )
+        v2 = (
+            typed("B", 4, 1, "16th", "2")
+            + typed("C", 5, 3, "eighth", "2", dot=True)
+            + typed("C", 5, 4, "quarter", "2")
+            + typed("B", 4, 4, "quarter", "2")
+            + typed("B", 4, 4, "quarter", "2")
+        )
+        body = v1 + "<backup><duration>16</duration></backup>" + v2
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 0)
+        events = doc.events(doc.measures()[0])
+        v1_steps = [e.element.findtext("pitch/step") for e in events if e.voice == "1" and not e.rest]
+        v2_steps = [e.element.findtext("pitch/step") for e in events if e.voice == "2" and not e.rest]
+        self.assertEqual(v1_steps, ["C", "F", "G", "B"])
+        self.assertEqual(v2_steps, ["B", "C", "C", "B", "B"])
 
 
 if __name__ == "__main__":
