@@ -247,6 +247,108 @@ class OmrHooksTest(unittest.TestCase):
 
         self.assertEqual(tok[notes[5].i]["pos"]["v"], -4)
 
+    def test_active_bar_beats_infers_continuation_page_meter(self):
+        bars = [
+            _make_sym(i, "measure", "measure", [i * 120, 60, (i + 1) * 120, 124], staff=0, bar=i)
+            for i in range(4)
+        ]
+        notes = [
+            _make_sym(10 + i, "note_eighth", "note", [i * 120 + 80, 80, i * 120 + 92, 92], staff=0, bar=i)
+            for i in range(4)
+        ]
+        tok = {i: {"time": {"v": None, "p": 1.0}} for i in range(4)}
+        for i in range(4):
+            tok[10 + i] = {
+                "cls": {"v": "note_eighth", "p": 0.99},
+                "grace": {"v": "none", "p": 1.0},
+                "tup": {"v": "none", "p": 1.0},
+                "dots": {"v": 0, "p": 1.0},
+                "onset": 1.0,
+            }
+        layout = SimpleNamespace(
+            syms=[*bars, *notes],
+            staves=[SimpleNamespace(bars=[0, 1, 2, 3], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertAlmostEqual(geometry.active_bar_beats(rd, 0, 2), 1.5)
+
+    def test_fast_runs_skips_tuplet_passages(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
+        beam_box = (100, 150, 320, 174)
+        beam = _make_sym(1, "beam", "beam", list(beam_box), staff=0, bar=0)
+        note_boxes = [(110 + idx * 32, 96, 122 + idx * 32, 108) for idx in range(7)]
+        notes = [
+            _make_sym(10 + idx, "note_32nd", "note", list(box), staff=0, bar=0)
+            for idx, box in enumerate(note_boxes)
+        ]
+        gray = _draw_beam_and_stems(520, 240, beam_box, n_bars=3, note_boxes=note_boxes)
+        tok = {0: {"time": {"v": "3/4", "p": 0.99}}}
+        for idx, n in enumerate(notes):
+            tok[n.i] = {
+                "cls": {"v": "note_32nd", "p": 0.9},
+                "grace": {"v": "none", "p": 1.0},
+                "tup": {"v": "other", "p": 0.95},
+                "dots": {"v": 0, "p": 1.0},
+                "voice": {"v": 1, "p": 0.99},
+                "onset": 1.0 + idx * 0.04,
+            }
+        layout = SimpleNamespace(
+            syms=[bar0, beam, *notes],
+            staves=[SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(fast_runs.normalize_fast_beamed_runs(rd, gray), 0)
+        self.assertEqual(tok[10]["tup"]["v"], "other")
+        self.assertEqual(tok[10]["cls"]["v"], "note_32nd")
+
+    def test_fast_runs_preserves_second_chords_and_parallel_two_hand_beams(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
+        bar1 = _make_sym(1, "measure", "measure", [0, 220, 500, 284], staff=1, bar=0)
+        beam_box = (100, 160, 320, 184)
+        beam = _make_sym(2, "beam", "beam", list(beam_box), staff=0, bar=0)
+        # Four 32nd-note beats with simultaneous bass notes at matching x-columns + a staggered 2nd chord.
+        note_boxes = []
+        notes = []
+        tok = {
+            0: {"time": {"v": "3/8", "p": 0.99}},
+            1: {"time": {"v": "3/8", "p": 0.99}},
+        }
+        sym_id = 10
+        for idx in range(4):
+            x = 120 + idx * 50
+            # Treble dyad staggered by 0.9 * sp (second interval) at same onset.
+            b_a = (x, 96, x + 12, 108)
+            b_b = (x + 14, 88, x + 26, 100)
+            b_lh = (x + 2, 244, x + 14, 256)
+            for box, st, ch in ((b_a, 0, 0.0), (b_b, 0, 0.98), (b_lh, 1, 0.0)):
+                note_boxes.append(box)
+                notes.append(_make_sym(sym_id, "note_32nd", "note", list(box), staff=st, bar=0))
+                tok[sym_id] = {
+                    "cls": {"v": "note_32nd", "p": 0.95},
+                    "grace": {"v": "none", "p": 1.0},
+                    "tup": {"v": "none", "p": 1.0},
+                    "dots": {"v": 0, "p": 1.0},
+                    "voice": {"v": 1, "p": 0.99},
+                    "onset": 1.0 + idx * 0.125,
+                    "chord": ch,
+                }
+                sym_id += 1
+        gray = _draw_beam_and_stems(520, 320, beam_box, n_bars=3, note_boxes=note_boxes)
+        layout = SimpleNamespace(
+            syms=[bar0, bar1, beam, *notes],
+            staves=[
+                SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0),
+                SimpleNamespace(bars=[1], y0=220.0, y1=284.0, sp=16.0),
+            ],
+            systems=[SimpleNamespace(staves=[0, 1])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(fast_runs.normalize_fast_beamed_runs(rd, gray), 0)
+        self.assertEqual(tok[11]["chord"], 0.98)
+        self.assertEqual(tok[10]["cls"]["v"], "note_32nd")
+
     def test_fix_inside_staff_positions_snaps_outliers(self):
         bar0 = _make_sym(0, "measure", "measure", [0, 100, 400, 164], staff=0, bar=0)
         # Middle line y=132, sp=16 (half-space=8). cy=124 -> implied = +1.

@@ -83,6 +83,16 @@ def normalize_fast_beamed_runs(
             continue
         sys_staves = set(lay.systems[bsys].staves)
         bx0, _, bx1, _ = b.box
+        other_staff_beams: dict[int, list[tuple[float, float]]] = {}
+        for ob in lay.syms:
+            if (
+                ob.cls == "beam"
+                and ob.i != b.i
+                and ob.staff in sys_staves
+                and ob.staff != b.staff
+                and ob.bar == b.bar
+            ):
+                other_staff_beams.setdefault(ob.staff, []).append((ob.box[0], ob.box[2]))
         attached = [
             s
             for s in lay.syms
@@ -92,18 +102,72 @@ def normalize_fast_beamed_runs(
             and s.bar == b.bar
             and s.i in rd.tok
             and bx0 - 0.8 * sp <= s.cx <= bx1 + 0.8 * sp
+            and not (
+                s.staff != b.staff
+                and any(
+                    obx0 - 0.5 * sp <= s.cx <= obx1 + 0.5 * sp
+                    for obx0, obx1 in other_staff_beams.get(s.staff, ())
+                )
+            )
             and has_stem_to_beam(gray, s.box, b.box, sp)
         ]
         if len(attached) < 5:
             continue
+        # Reject parallel two-hand passages where another staff plays simultaneously at the same x-columns.
+        own_xs = [s.cx for s in attached if s.staff == b.staff]
+        other_xs = [s.cx for s in attached if s.staff != b.staff]
+        if own_xs and other_xs:
+            simul_pairs = sum(
+                1 for ox in other_xs if any(abs(ox - x) < 0.85 * sp for x in own_xs)
+            )
+            if simul_pairs >= 2:
+                continue
         attached.sort(key=lambda s: s.cx)
         clusters: list[list[Any]] = []
         for s in attached:
-            if clusters and abs(s.cx - clusters[-1][-1].cx) < 0.55 * sp:
-                clusters[-1].append(s)
-            else:
-                clusters.append([s])
+            if clusters:
+                prev = clusters[-1][-1]
+                dx = abs(s.cx - prev.cx)
+                same_chord = False
+                if dx < 0.55 * sp:
+                    same_chord = True
+                elif dx < 1.35 * sp and s.staff == prev.staff:
+                    on_a = rd.tok[prev.i].get("onset")
+                    on_b = rd.tok[s.i].get("onset")
+                    if (
+                        on_a is not None
+                        and on_b is not None
+                        and abs(float(on_a) - float(on_b)) < 1e-4
+                        and (
+                            float(rd.tok[prev.i].get("chord") or 0.0) >= 0.5
+                            or float(rd.tok[s.i].get("chord") or 0.0) >= 0.5
+                        )
+                    ):
+                        same_chord = True
+                if same_chord:
+                    clusters[-1].append(s)
+                    continue
+            clusters.append([s])
         if len(clusters) < 5:
+            continue
+
+        # Do not collapse tuplet passages (e.g. 6/7/13-note fioriture) into binary 32nd/64th runs.
+        tup_notes = sum(
+            1
+            for s in attached
+            if ((rd.tok[s.i].get("tup") or {}).get("v") or "none") != "none"
+        )
+        if tup_notes >= 2 and tup_notes * 3 >= len(attached):
+            continue
+        beam_cy = 0.5 * (b.box[1] + b.box[3])
+        if any(
+            s.cls.startswith("tuplet_")
+            and s.staff in sys_staves
+            and s.bar == b.bar
+            and bx0 - 0.5 * sp <= s.cx <= bx1 + 0.5 * sp
+            and abs(s.cy - beam_cy) <= 3.5 * sp
+            for s in lay.syms
+        ):
             continue
 
         staves_hit = sorted({s.staff for s in attached})

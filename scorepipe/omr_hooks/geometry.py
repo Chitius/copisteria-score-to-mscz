@@ -26,31 +26,99 @@ def parse_meter_beats(meter: Any, default: float = 4.0) -> float:
     return default
 
 
+_METER_DURATION_BEATS: dict[str, float] = {
+    "note_whole": 4.0,
+    "note_half": 2.0,
+    "note_quarter": 1.0,
+    "note_eighth": 0.5,
+    "note_16th": 0.25,
+    "note_32nd": 0.125,
+    "note_64th": 0.0625,
+    "rest_half": 2.0,
+    "rest_quarter": 1.0,
+    "rest_eighth": 0.5,
+    "rest_16th": 0.25,
+    "rest_32nd": 0.125,
+    "rest_64th": 0.0625,
+}
+
+
+def _infer_page_bar_beats(rd: Any, default: float = 4.0) -> float:
+    """Infer measure length in quarter-note beats from bar onset spans on continuation pages."""
+    lay = getattr(rd, "layout", None)
+    tok = getattr(rd, "tok", None)
+    if lay is None or tok is None:
+        return default
+    bar_ends: dict[tuple[int, int], float] = {}
+    for s in getattr(lay, "syms", ()):
+        if s.staff < 0 or s.bar < 0 or s.i not in tok:
+            continue
+        rec = tok[s.i]
+        if not isinstance(rec, dict):
+            continue
+        if ((rec.get("grace") or {}).get("v") or "none") != "none":
+            continue
+        if ((rec.get("tup") or {}).get("v") or "none") != "none":
+            continue
+        on = rec.get("onset")
+        if on is None:
+            continue
+        cls_val = (rec.get("cls") or {}).get("v") or s.cls
+        base = _METER_DURATION_BEATS.get(cls_val)
+        if base is None:
+            continue
+        try:
+            dots = int((rec.get("dots") or {}).get("v") or 0)
+        except (TypeError, ValueError):
+            dots = 0
+        dur = base * (1.0 + sum(0.5**i for i in range(1, max(0, dots) + 1)))
+        end = float(on) + dur
+        key = (s.staff, s.bar)
+        if end > bar_ends.get(key, 0.0):
+            bar_ends[key] = end
+    counts: dict[float, int] = {}
+    for end in bar_ends.values():
+        q = round(end * 2.0) / 2.0
+        if 1.0 <= q <= 6.0:
+            counts[q] = counts.get(q, 0) + 1
+    if sum(counts.values()) < 3:
+        return default
+    return max(counts.items(), key=lambda kv: (kv[1], -abs(kv[0] - default)))[0]
+
+
 def active_bar_beats(rd: Any, staff: int, bar: int, default: float = 4.0) -> float:
     """Resolve the active measure length in quarter-note beats at ``(staff, bar)``."""
     lay = getattr(rd, "layout", None)
     tok = getattr(rd, "tok", None)
     if lay is None or tok is None:
         return default
-    active = default
+    active: float | None = None
     staves = lay.staves
     for sy in getattr(lay, "systems", ()):
         sy_staves = list(getattr(sy, "staves", ()))
         if not sy_staves:
             continue
         in_target_system = staff in sy_staves
-        probe_staff = staff if in_target_system else sy_staves[0]
-        bars = staves[probe_staff].bars
-        limit = bar + 1 if in_target_system else len(bars)
-        for j in range(min(limit, len(bars))):
-            rec = tok.get(bars[j])
-            if isinstance(rec, dict):
-                t_val = (rec.get("time") or {}).get("v")
-                if t_val is not None:
-                    active = parse_meter_beats(t_val, active)
+        probe_staves = [staff] + [st for st in sy_staves if st != staff] if in_target_system else sy_staves
+        max_bars = max((len(staves[st].bars) for st in probe_staves), default=0)
+        limit = min(bar + 1, max_bars) if in_target_system else max_bars
+        for j in range(limit):
+            for st in probe_staves:
+                bars = staves[st].bars
+                if j >= len(bars):
+                    continue
+                rec = tok.get(bars[j])
+                if isinstance(rec, dict):
+                    t_val = (rec.get("time") or {}).get("v")
+                    if t_val is not None:
+                        active = parse_meter_beats(t_val, active if active is not None else default)
+                        break
         if in_target_system:
             break
-    return active
+    if active is not None:
+        return active
+    return _infer_page_bar_beats(rd, default=default)
+
 
 
 def staff_band(syms: list[Any], staff: Any, x: float) -> tuple[int, float, float, float]:
