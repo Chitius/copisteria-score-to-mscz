@@ -31,6 +31,8 @@ from .xml_basic import (
     STRUCTURAL_PASSES,
     DedupeTies,
     DropRedundantTimeSignatures,
+    NORMALIZE_METERS,
+    NormalizeUnprintedMeters,
     UnhideRests,
 )
 from .xml_beams import RESTORE_BEAMS, RestoreBeams
@@ -69,6 +71,7 @@ from .xml_voices import NORMALIZE_VOICES_PASS, NormalizeVoiceNumbers
 STRUCTURAL_PASSES = (
     STRUCTURAL_PASSES
     + [
+        NORMALIZE_METERS,
         DROP_REDUNDANT_CLEFS,
         DROP_REDUNDANT_KEYS,
         DROP_DUPLICATE_NOTES,
@@ -118,6 +121,7 @@ __all__ = [
     "MeasureLengthReport",
     "DedupeTies",
     "DropRedundantTimeSignatures",
+    "NormalizeUnprintedMeters",
     "UnhideRests",
     "SanitizeSlurs",
     "FillShortMeasures",

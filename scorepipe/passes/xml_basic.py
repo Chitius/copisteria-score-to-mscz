@@ -1,4 +1,4 @@
-"""Mechanical MusicXML passes: the first three, used to prove the runner."""
+"""Mechanical MusicXML passes: ties, time signatures, hidden rests and part-name placeholders."""
 
 from __future__ import annotations
 
@@ -126,6 +126,77 @@ class HideGenericSinglePartName:
             return PassResult(changed=0)
         part_name.set("print-object", "no")
         return PassResult(changed=1)
+
+
+class NormalizeUnprintedMeters:
+    """An unprinted time signature has to earn its place: it must change the bar, or it goes.
+
+    MuseScore draws an invisible time signature grey in the editor, and at a system break it
+    repeats it as a grey courtesy signature at the end of the previous system, where it lands on
+    that system's notes.  So a signature the page does not print cannot simply be carried along:
+    one that leaves the bar its length only changes how the bar is grouped, which the reader cannot
+    see and which the meter already in force expresses, so the element goes and the bar keeps its
+    meter.  One that opens a bar of another length has to stay visible -- a reader who cannot see
+    the change counts a bar that is not there.
+    """
+
+    spec = PassSpec(
+        name="normalize_unprinted_meters",
+        phase=Phase.STRUCTURAL,
+        kind=Kind.MECHANICAL,
+        owns=("unprinted-meter-visibility",),
+        description=(
+            "drop an unprinted meter change that leaves the bar its length; show one that changes it"
+        ),
+        measure="unprinted time signatures",
+    )
+
+    def run(self, doc: Document, ctx: Context) -> PassResult:
+        changed = 0
+        for _part_id, part in doc.iter_parts():
+            current: float | None = None
+            for measure in doc.part_measures(part):
+                attributes = measure.find("attributes")
+                time = attributes.find("time") if attributes is not None else None
+                if time is None:
+                    continue
+                quarter_beats = _quarter_beats(time)
+                if quarter_beats is None:
+                    continue
+                if time.get("print-object") == "no" and current is not None:
+                    if abs(quarter_beats - current) < 1e-6:
+                        attributes.remove(time)
+                        if len(attributes) == 0:
+                            measure.remove(attributes)
+                        changed += 1
+                        continue
+                    time.attrib.pop("print-object", None)
+                    changed += 1
+                current = quarter_beats
+        return PassResult(changed=changed)
+
+
+NORMALIZE_METERS = NormalizeUnprintedMeters()
+
+
+def _quarter_beats(time: ElementTree.Element) -> float | None:
+    """A time signature's bar length in quarter notes, or ``None`` when it cannot be read.
+
+    Additive signatures (``<beats>3+2</beats>``) count all of their parts, and a signature that
+    changes beat type part way through counts each pair on its own.
+    """
+    beats = time.findall("beats")
+    beat_types = time.findall("beat-type")
+    if not beats or len(beats) != len(beat_types):
+        return None
+    total = 0.0
+    for count, beat_type in zip(beats, beat_types):
+        try:
+            parts = (count.text or "").split("+")
+            total += sum(float(part) for part in parts) * 4.0 / float(beat_type.text)
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+    return total
 
 
 STRUCTURAL_PASSES = [

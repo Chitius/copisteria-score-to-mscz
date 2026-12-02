@@ -112,6 +112,24 @@ def redundant_time():
     return build(measure(1, note("C")) + measure(2, note("D")))
 
 
+def unprinted_meter():
+    """3/4 printed, an unprinted 6/8 of the same length, then an unprinted 4/4 that changes it."""
+
+    def bar(number, beats, beat_type, *, quarters, printed):
+        mark = "" if printed else ' print-object="no"'
+        return (
+            f'<measure number="{number}"><attributes><divisions>4</divisions>'
+            f"<time{mark}><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>"
+            f"</attributes>{note('C', duration=4) * quarters}</measure>"
+        )
+
+    return build(
+        bar(1, 3, 4, quarters=3, printed=True)
+        + bar(2, 6, 8, quarters=3, printed=False)
+        + bar(3, 4, 4, quarters=4, printed=False)
+    )
+
+
 def hidden_rest():
     return build(
         measure(
@@ -483,6 +501,7 @@ FACTORIES = {
     "restore_beams": beam_run,
     "merge_adjacent_slurs": adjacent_slurs,
     "drop_redundant_time_signatures": redundant_time,
+    "normalize_unprinted_meters": unprinted_meter,
     "unhide_rests": hidden_rest,
     "drop_redundant_clefs": redundant_clef_key,
     "drop_redundant_key_signatures": redundant_clef_key,
@@ -540,6 +559,7 @@ CONTRACTS = {
     "restore_beams": PassContract("restore_beams"),
     "merge_adjacent_slurs": PassContract("merge_adjacent_slurs"),
     "drop_redundant_time_signatures": PassContract("drop_redundant_time_signatures"),
+    "normalize_unprinted_meters": PassContract("normalize_unprinted_meters"),
     "unhide_rests": PassContract("unhide_rests"),
     "drop_redundant_clefs": PassContract("drop_redundant_clefs"),
     "drop_redundant_key_signatures": PassContract("drop_redundant_key_signatures"),
