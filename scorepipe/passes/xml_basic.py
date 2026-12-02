@@ -131,13 +131,11 @@ class HideGenericSinglePartName:
 class NormalizeUnprintedMeters:
     """An unprinted time signature has to earn its place: it must change the bar, or it goes.
 
-    MuseScore draws an invisible time signature grey in the editor, and at a system break it
-    repeats it as a grey courtesy signature at the end of the previous system, where it lands on
-    that system's notes.  So a signature the page does not print cannot simply be carried along:
-    one that leaves the bar its length only changes how the bar is grouped, which the reader cannot
-    see and which the meter already in force expresses, so the element goes and the bar keeps its
-    meter.  One that opens a bar of another length has to stay visible -- a reader who cannot see
-    the change counts a bar that is not there.
+    An invisible signature still occupies layout, and MuseScore marks it grey. One whose bar length
+    matches the meter in force changes only how the bar is grouped, which the reader cannot see and
+    which the meter already expresses, so the element is removed and the meter keeps applying. One
+    that opens a bar of another length stays visible: a bar whose length the reader cannot see is a
+    bar they will count wrong.
     """
 
     spec = PassSpec(

@@ -92,7 +92,7 @@ def merge_pages(paths: list[str | Path]) -> MergedPages:
         elif part_ids != expected_part_ids:
             # Part ids are staff positions, not identities: once a page carries fewer of them there
             # is nothing left to align on, and padding one here would put another part's music on
-            # the wrong staff.  Say what happened instead of only which lists differ.
+            # the wrong staff.  The message names the cause, not only the two lists.
             raise ValueError(
                 f"{path}: page parts {part_ids} do not match first page parts {expected_part_ids} "
                 f"({len(part_ids)} of {len(expected_part_ids)} staves); a staff with no detected "

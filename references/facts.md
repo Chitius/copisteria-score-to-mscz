@@ -67,13 +67,12 @@ edits to the score; an inject pass applies them mechanically.
 ```
 
 `meters` is the printed meter map: one entry per time signature the page prints, in measure order.
-An entry states the meter that applies from that measure on, and it replaces whatever the OMR read
-there — a glyph read as 3/4 when the page prints 4/4 cannot be corrected from the bar contents.
-Once a map exists, every meter the page does **not** print is dropped: an unprinted signature is
-drawn grey in MuseScore, repeated as a grey courtesy signature at the end of the previous system,
-and it hides from the reader a bar that is not the length of the meter in force. A transcript that
-carries no map keeps the mechanical rule (drop an unprinted change that leaves the bar its length,
-show one that changes it).
+An entry states the meter that applies from that measure on, and it replaces the transcribed one —
+a printed signature cannot be verified from the bar contents, so it is stated rather than inferred.
+Once a map exists, every meter the page does **not** print is dropped: an invisible signature takes
+layout space and leaves the reader counting a bar that is not the length of the meter in force. A
+transcript that carries no map keeps the mechanical rule (drop an unprinted change that leaves the
+bar its length, show one that changes it).
 
 `measure` is 1-based; `beat` is 0-based in quarter-note beats within the measure. `placement` is
 `above` or `below`. Tempo-notation text such as `q = 72` is injected once with a `<sound tempo>`,

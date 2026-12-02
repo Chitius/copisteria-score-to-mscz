@@ -299,11 +299,10 @@ def _insert(measure: ElementTree.Element, direction: ElementTree.Element) -> Non
 class ApplyMetersFacts:
     """Write the printed meter map from facts and drop the unprinted changes it supersedes.
 
-    A time signature the page prints is evidence, not a machine reading: the OMR can read a
-    four-four glyph as three-four, and it invents a meter on every continuation page to make the
-    bar lengths add up.  Once a reviewer states the map, it replaces every meter in the
-    transcription, and any signature the page does not print goes -- an unprinted one draws a grey
-    ghost in MuseScore and hides from the reader a bar that is not the length of the meter in force.
+    The printed meter is evidence: a transcription can misread a signature or infer one on a
+    continuation page.  A map from facts replaces every meter in the transcription; signatures the
+    page does not print are then removed, because an invisible signature takes layout space and
+    leaves the reader counting a bar that is not the length of the meter in force.
     """
 
     spec = PassSpec(

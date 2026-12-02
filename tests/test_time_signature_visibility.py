@@ -1,4 +1,4 @@
-"""Behaviour tests for the unprinted-meter normalisation."""
+"""Behaviour tests for time signatures: unprinted meters and the printed meter map."""
 
 from __future__ import annotations
 
