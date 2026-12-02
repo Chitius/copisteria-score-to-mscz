@@ -89,7 +89,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 
 ### 2. 逐页 OMR 与机械修复
 
-`convert.py` 通过内建 `scorepipe.copisteria` 适配器提取灰度页图并直接调用上游 `python -m copisteria.pipeline`（支持 `--detector 28m|2m`、`--device`、`--range`、`--truncate-overfull`），再把**逐页目录**交给 scorepipe。页契约见 [`references/omr.md`](references/omr.md)。流水线按 structural（含复拍子/切分连梁分组 `BeamGrouper` 与保留连音组的声部合并）→ inject → display 运行到不动点，然后执行只读 verifier。
+`convert.py` 通过内建 `scorepipe.copisteria` 适配器提取灰度页图，默认经由 `scorepipe/omr_hooks/runner.py` 在进程内挂载非侵入式运行时 Hook 后调用上游 `copisteria.pipeline`（支持 `--detector 28m|2m`、`--device`、`--range`、`--no-omr-hooks`、`--truncate-overfull`），再把**逐页目录**交给 scorepipe。页契约见 [`references/omr.md`](references/omr.md)。流水线按 structural（含复拍子/切分连梁分组 `BeamGrouper` 与保留连音组的声部合并）→ inject → display 运行到不动点，然后执行只读 verifier。
 
 检查 `report.json`：所有阶段必须 `stable=true`，交付件的 `verifier` 必须为空；无法解释的
 `measure-length`、hidden-rest 或导入差异都要追查。存在 ground truth 时再运行对应 comparator。

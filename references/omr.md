@@ -40,7 +40,11 @@ It runs:
 
 1. the built-in `scorepipe.copisteria` adapter, which extracts greyscale page PNGs into `work/pages/`
    (`pdfimages` for single embedded scans, otherwise `pdftoppm` at 300 dpi, applying PDF `/Rotate`)
-   and invokes upstream `python -m copisteria.pipeline` into `work/copisteria/`;
+   and runs upstream `copisteria.pipeline.main` into `work/copisteria/` via
+   `scorepipe/omr_hooks/runner.py` (installing non-invasive in-process hooks for inside-staff
+   assignment/position guards, 3+ bar rapid beamed runs, beamed triplets, and two-note tremolos
+   without modifying the upstream checkout; pass `--no-omr-hooks` or set `SCOREPIPE_NO_OMR_HOOKS=1`
+   to invoke `python -m copisteria.pipeline` directly);
 2. `scorepipe` on `work/copisteria`;
 3. MuseScore conversion and PDF render, if available.
 

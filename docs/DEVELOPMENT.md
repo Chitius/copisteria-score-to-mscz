@@ -83,8 +83,10 @@ Keep the page directory. It is the audit trail for page-level ties/slurs and for
    upstream copisteria environment/checkout/weights, MuseScore and poppler. See
    [`references/environment.md`](../references/environment.md).
 2. **OMR** — `scripts/convert.py` uses the built-in `scorepipe.copisteria` adapter to extract page
-   PNGs into `work/pages/` and invoke `python -m copisteria.pipeline` into `work/copisteria/`. Feed
-   scorepipe that per-page directory. See [`references/omr.md`](../references/omr.md).
+   PNGs into `work/pages/` and run upstream `copisteria.pipeline` into `work/copisteria/` via
+   `scorepipe/omr_hooks/runner.py` (non-invasive runtime hooks; pass `--no-omr-hooks` or set
+   `SCOREPIPE_NO_OMR_HOOKS=1` to run upstream directly). Feed scorepipe that per-page directory.
+   See [`references/omr.md`](../references/omr.md).
 3. **Repair** — scorepipe runs structural → inject → display fixed points and read-only
    verifiers. A non-empty verifier is a blocker, not a cosmetic warning.
 4. **Facts** — apply explicit title/composer/marks facts. The text layer is a producer, not

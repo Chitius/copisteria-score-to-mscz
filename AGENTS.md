@@ -7,7 +7,7 @@
 
 ## 项目概览与文档入口
 
-- 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、上游 `copisteria` 适配）。
+- 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、上游 `copisteria` 适配与非侵入式运行时 Hook `scorepipe/omr_hooks/`）。
 - 运维脚本：`scripts/`（`preflight.py`、`convert.py`、`review.py`、`review_sheet.py`、`review_confidence.py`、`agent_facts.py`、`notation_patches.py`、`page_probe.py`）。
 - 架构与规范：[`docs/DESIGN.md`](docs/DESIGN.md)、[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)、[`references/`](references/)。
 - 本地后续大项规划：本地文件 `TODO.md`（已写入 `.gitignore` 忽略，**不要提交**；干净克隆中没有此文件，故不提供链接）。
@@ -26,7 +26,7 @@
    - `restore_page_ties` 给未显式配对的和弦成员推测补线时，必须用 `INFERRED-TIE` note 记录双端锚点并进入 `review-report.json` / `delivery.json` 的 `inferred_ties`。该提示不阻断交付；视觉确认后只能通过 accepted-only 的 `tie` + `mode: remove` patch 在 structural 后精确撤销，原推测与 retraction 均保留。`tie` / `slur` patch 均支持精确双端 add/replace/remove，必须统一在 structural 后应用，避免恢复与 reconciliation pass 重写。
 3. **对照图与 OMR 边界**：
    - `review-sheets.pdf`（`scorepipe/proof_sheet/`）左列默认渲染**最终交付乐谱**（优先 `score.mscz`，无 `.mscz` 时退回修复后的 `score.musicxml`），通过注入扫描页边界分页符（`<LayoutBreak><subtype>page</subtype></LayoutBreak>` / `<print new-page="yes"/>`）一次渲染整谱；原始逐页 OMR XML 仅在显式 `--raw-pages` 时用于调试。
-   - OMR 调用由内建 `scorepipe/copisteria.py` 直接执行上游 `python -m copisteria.pipeline` 完成，**不要重新引入外部 `copisteria-to-musicxml` 包装脚本或 `music21` 依赖**。
+   - OMR 调用由内建 `scorepipe/copisteria.py` 默认通过 `scorepipe/omr_hooks/runner.py` 在进程内挂载非侵入式运行时 Hook 后执行上游 `copisteria.pipeline.main`（不改动上游 `copisteria` 源码，可用 `--no-omr-hooks` 或 `SCOREPIPE_NO_OMR_HOOKS=1` 直跑原生 `python -m copisteria.pipeline`），**不要重新引入外部 `copisteria-to-musicxml` 包装脚本或 `music21` 依赖**。
 4. **多 `<part>` 合并**（已实现，仍属实验性）：
    - `loader.merge_pages` 要求每页的 part id 序列与首页一致，不一致必须报错；**绝不能静默丢弃第 2 个 part**，也不能用空小节补造。
    - 多 part 修复/截断、架子鼓 GM 映射与 `facts.parts` 注入都属实验性能力，改动时同步跑 `tests/test_multipart.py`。
