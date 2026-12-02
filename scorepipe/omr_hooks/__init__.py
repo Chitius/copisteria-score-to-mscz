@@ -10,7 +10,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .assign import fix_inside_staff_assignments, fix_inside_staff_positions
+from .assign import (
+    fix_inside_staff_assignments,
+    fix_inside_staff_positions,
+    fix_ottava_staff_assignments,
+    ottava_side,
+)
 from .fast_runs import (
     BEAMED_NOTE_CLASSES,
     NOTE_QUARTER_BEATS,
@@ -71,6 +76,7 @@ def install_hooks() -> dict[str, bool]:
         def _hooked_assign(syms, staves, only=None):
             orig_assign(syms, staves, only=only)
             fix_inside_staff_assignments(syms, staves, front._band, only=only)
+            fix_ottava_staff_assignments(syms, staves, front._band, only=only)
 
         front._assign = _hooked_assign
         installed["assign"] = True
@@ -167,6 +173,7 @@ __all__ = [
     "count_beam_bars",
     "fix_inside_staff_assignments",
     "fix_inside_staff_positions",
+    "fix_ottava_staff_assignments",
     "has_adjacent_dot",
     "has_stem_to_beam",
     "install_hooks",
@@ -175,6 +182,7 @@ __all__ = [
     "normalize_beamed_triplets",
     "normalize_fast_beamed_runs",
     "normalize_two_note_tremolos",
+    "ottava_side",
     "parse_meter_beats",
     "pick_run_duration",
     "split_duration_to_rests",

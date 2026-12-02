@@ -163,6 +163,40 @@ class OmrHooksTest(unittest.TestCase):
         self.assertNotIn("staff_position", hijacked.attr_p)
         self.assertEqual(normal.staff, 1)
 
+    def test_fix_ottava_staff_assignments_follows_the_printed_side(self):
+        upper = _make_sym(0, "measure", "measure", [0, 100, 400, 164], staff=0, bar=0)
+        lower = _make_sym(1, "measure", "measure", [0, 260, 400, 324], staff=1, bar=0)
+        staves = [
+            SimpleNamespace(bars=[0], y0=100.0, y1=164.0, sp=16.0),
+            SimpleNamespace(bars=[1], y0=260.0, y1=324.0, sp=16.0),
+        ]
+        # 8va printed in the gap between the systems: below the upper staff, above the lower one.
+        misplaced_8va = _make_sym(2, "octave_8a", "octave", [120, 200, 300, 215], staff=0, bar=0)
+        # 8vb printed in the same gap, belonging to the staff above it.
+        misplaced_8vb = _make_sym(3, "octave_8b", "octave", [320, 200, 380, 215], staff=1, bar=0)
+        # Already above its own staff, and the generic class the writer resolves itself.
+        placed = _make_sym(4, "octave_8a", "octave", [40, 70, 120, 82], staff=0, bar=0)
+        generic = _make_sym(5, "octave_8", "octave", [160, 200, 240, 215], staff=0, bar=0)
+        syms = [upper, lower, misplaced_8va, misplaced_8vb, placed, generic]
+
+        fixed = assign.fix_ottava_staff_assignments(syms, staves, geometry.staff_band)
+
+        self.assertEqual(fixed, 2)
+        self.assertEqual((misplaced_8va.staff, misplaced_8va.bar), (1, 0))
+        self.assertEqual((misplaced_8vb.staff, misplaced_8vb.bar), (0, 0))
+        self.assertEqual((placed.staff, placed.bar), (0, 0))
+        self.assertEqual((generic.staff, generic.bar), (0, 0))
+
+    def test_fix_ottava_staff_assignments_needs_a_staff_beyond_the_bracket(self):
+        only = _make_sym(0, "measure", "measure", [0, 100, 400, 164], staff=0, bar=0)
+        staves = [SimpleNamespace(bars=[0], y0=100.0, y1=164.0, sp=16.0)]
+        bottom = _make_sym(1, "octave_8a", "octave", [120, 200, 300, 215], staff=0, bar=0)
+
+        fixed = assign.fix_ottava_staff_assignments([only, bottom], staves, geometry.staff_band)
+
+        self.assertEqual(fixed, 0)
+        self.assertEqual((bottom.staff, bottom.bar), (0, 0))
+
     def test_normalize_fast_beamed_runs_fixes_cross_staff_run(self):
         bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
         bar1 = _make_sym(1, "measure", "measure", [0, 220, 500, 284], staff=1, bar=0)
