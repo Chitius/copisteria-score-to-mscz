@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
+from .directions import direction_onsets
 from .document import Document
 from .line_words import has_line_word
 from .musescore_ticks import duration_parts
@@ -487,30 +488,23 @@ def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
 
 
 def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
-    """Detect conflicting or unpaired octave-shift/pedal spanners."""
+    """Detect conflicting or unpaired octave-shift/pedal spanners.
+
+    Directions are read in musical order within a measure, not document order: a measure
+    rewrite may leave a stop at the bar head with an ``<offset>`` while its start still sits
+    at its note, and reading the stop first would report a span that is in fact paired.
+    """
     out: list[Violation] = []
     for part_id, part in doc.iter_parts():
         active: dict[tuple[str, str, str], int] = {}
         for number, measure in enumerate(doc.part_measures(part), start=1):
             divisions = doc.effective_divisions(measure, part)
-            cursor = 0
+            onsets = direction_onsets(measure)
             starts_at: dict[tuple[str, float], set[str]] = {}
-            for item in measure:
-                if item.tag in ("backup", "forward"):
-                    text = item.findtext("duration")
-                    val = int(text) if text is not None and text.strip().lstrip("-").isdigit() else 0
-                    cursor += -val if item.tag == "backup" else val
-                    continue
-                if item.tag == "note":
-                    text = item.findtext("duration")
-                    if text is not None and text.strip().isdigit() and item.find("chord") is None:
-                        cursor += int(text)
-                    continue
-                if item.tag != "direction":
-                    continue
-                offset_text = item.findtext("offset")
-                offset = int(offset_text) if offset_text and offset_text.strip().lstrip("-").isdigit() else 0
-                onset = (cursor + offset) / divisions
+            for item in sorted(
+                measure.findall("direction"), key=lambda direction: onsets.get(id(direction), 0)
+            ):
+                onset = onsets.get(id(item), 0) / divisions if divisions else 0.0
                 staff = item.findtext("staff") or "1"
                 for kind_tag, start_types in (
                     ("octave-shift", ("up", "down")),
@@ -568,6 +562,76 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
                         _prefix(doc, part_id, f"staff {staff}: unclosed {kind_tag} start"),
                     )
                 )
+    return out
+
+
+def degenerate_octave_shifts(doc: Document, ctx: Context) -> list[Violation]:
+    """An octave-shift whose stop sits on the onset of its own start spans no music.
+
+    MusicXML pairs a bracket by ``(staff, number)`` and never says the stop has to come later
+    than the start, so a span collapses silently whenever the notes between them are lost: a
+    reader that attaches a bracket printed in the gap between two systems to the staff above
+    finds one note under it (or none) and writes start and stop on that single onset.  The
+    importer then draws a bare numeral with no bracket, which reaches a delivery looking like
+    an ordinary ottava.
+
+    Where the bracket is printed cannot be checked here: a MusicXML direction carries only
+    ``placement``, not the vertical geometry that would show it is on the wrong staff.  This
+    check reports the span that disappeared, which is the trace such a misassignment leaves.
+
+    Stray and overlapping starts belong to :func:`direction_conflicts` and are not repeated.
+    """
+    out: list[Violation] = []
+    for part_id, part in doc.iter_parts():
+        open_spans: dict[tuple[str, str], tuple[int, float]] = {}
+        for number, measure in enumerate(doc.part_measures(part), start=1):
+            divisions = doc.effective_divisions(measure, part) or 1
+            cursor = 0
+            for item in measure:
+                if item.tag in ("backup", "forward"):
+                    text = item.findtext("duration")
+                    step = int(text) if text is not None and text.strip().lstrip("-").isdigit() else 0
+                    cursor += -step if item.tag == "backup" else step
+                    continue
+                if item.tag == "note":
+                    text = item.findtext("duration")
+                    if text is not None and text.strip().isdigit() and item.find("chord") is None:
+                        cursor += int(text)
+                    continue
+                if item.tag != "direction":
+                    continue
+                shift = item.find("direction-type/octave-shift")
+                if shift is None:
+                    continue
+                offset_text = item.findtext("offset")
+                offset = (
+                    int(offset_text)
+                    if offset_text is not None and offset_text.strip().lstrip("-").isdigit()
+                    else 0
+                )
+                onset = (cursor + offset) / divisions
+                staff = item.findtext("staff") or "1"
+                key = (staff, shift.get("number") or "1")
+                if shift.get("type") in ("up", "down"):
+                    open_spans.setdefault(key, (number, onset))
+                elif shift.get("type") == "stop":
+                    started = open_spans.pop(key, None)
+                    if started is None:
+                        continue
+                    start_number, start_onset = started
+                    if start_number == number and abs(start_onset - onset) < 1e-9:
+                        out.append(
+                            Violation(
+                                "degenerate-octave-shift",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff}: octave-shift start and stop at beat {onset:g}",
+                                ),
+                            )
+                        )
+        # An unclosed span is reported by ``direction_conflicts`` when the part ends.
     return out
 
 
@@ -667,6 +731,7 @@ VERIFIERS = (
     part_measure_alignment,
     tuplet_structure,
     direction_conflicts,
+    degenerate_octave_shifts,
     tempo_words_as_text,
     unsupported_octave_shifts,
 )

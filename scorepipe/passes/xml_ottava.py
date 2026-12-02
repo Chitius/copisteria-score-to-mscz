@@ -12,10 +12,16 @@ touched.  Pairs that already carry a number are left alone, so the pass is
 idempotent and never renumbers a span that the OMR or a patch already numbered.
 A stray stop (no matching start on the same staff) gets an unused number instead
 of borrowing an open one, so a pair this pass numbers never collides with another.
+
+Directions are paired in *musical* order within a measure, not document order: a
+measure rewrite may leave a stop at the bar head with an ``<offset>`` while its
+start still sits at its note, and reading the stop first would pair it with
+nothing and leave the start open.
 """
 
 from __future__ import annotations
 
+from ..core.directions import direction_onsets
 from ..core.document import Document
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -68,9 +74,15 @@ class NumberOctaveShifts:
             # A staff can carry a 15ma inside an 8va, so the open spans stack.
             open_by_staff: dict[str, list[str]] = {}
             for measure in measures:
+                onsets = direction_onsets(measure)
+                shifts = []
                 for direction in measure.findall("direction"):
                     shift = _shift_of(direction)
-                    if shift is None or shift.get("number"):
+                    if shift is not None:
+                        shifts.append((onsets.get(id(direction), 0), direction, shift))
+                shifts.sort(key=lambda item: item[0])
+                for _onset, direction, shift in shifts:
+                    if shift.get("number"):
                         continue
                     staff = _staff_of(direction)
                     stack = open_by_staff.setdefault(staff, [])

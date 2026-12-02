@@ -124,6 +124,19 @@ def test_stray_stop_does_not_steal_an_open_span():
     assert got[1] not in (got[0], got[2]), "the stray stop keeps a number of its own"
 
 
+def test_stop_written_before_its_start_pairs_by_musical_position():
+    """A measure rewrite may leave the stop at the bar head with an offset."""
+    doc = build(
+        '<direction placement="above"><direction-type><octave-shift type="stop" size="8"/>'
+        "</direction-type><offset>12</offset><staff>1</staff></direction>"
+        + shift("down", 1, offset=4)
+        + "".join(note(1) for _ in range(4))
+    )
+    NumberOctaveShifts().run(doc, Context())
+    got = numbers(doc)
+    assert len(got) == 2 and got[0] == got[1], "stop and start pair up by onset, not document order"
+
+
 def test_pipeline_pairs_every_span_end_to_end():
     from scorepipe.core.pipeline import run_pipeline
     from scorepipe.passes import STRUCTURAL_PASSES

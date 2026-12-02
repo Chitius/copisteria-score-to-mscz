@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 from scorepipe.core.document import Document
 from scorepipe.core.invariants import (
     chord_semantics,
+    degenerate_octave_shifts,
     direction_conflicts,
     measure_lengths,
     part_measure_alignment,
@@ -141,6 +142,22 @@ class ChordSemanticsTest(unittest.TestCase):
         )
         self.assertEqual(tuplet_structure(Document(clean), Context()), [])
 
+    def test_direction_conflicts_reads_a_stop_written_at_the_bar_head(self):
+        """A relocated stop keeps its offset; its start is still the same span."""
+        root = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<direction><direction-type><octave-shift type="stop" size="8" number="1"/>'
+            "</direction-type><offset>8</offset><staff>1</staff></direction>"
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration>"
+            "<voice>1</voice><staff>1</staff></note>"
+            '<direction><direction-type><octave-shift type="up" size="8" number="1"/>'
+            "</direction-type><staff>1</staff></direction>"
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(direction_conflicts(Document(root), Context()), [])
+
     def test_direction_conflicts_flags_octave_and_pedal_collision_or_unpaired(self):
         root = ElementTree.fromstring(
             '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
@@ -155,6 +172,36 @@ class ChordSemanticsTest(unittest.TestCase):
         details = [v.detail for v in direction_conflicts(Document(root), Context())]
         self.assertTrue(any("octave-shift and pedal start at the same onset" in d for d in details))
         self.assertTrue(any("unclosed octave-shift start" in d for d in details))
+
+    def test_degenerate_octave_shifts_flags_collapsed_span(self):
+        header = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name>'
+            '</score-part></part-list><part id="P1"><measure number="1">'
+            "<attributes><divisions>4</divisions>"
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        )
+        start = (
+            '<direction><direction-type><octave-shift type="up" size="8" number="1"/>'
+            "</direction-type><staff>2</staff></direction>"
+        )
+        stop = (
+            '<direction><direction-type><octave-shift type="stop" size="8" number="1"/>'
+            "</direction-type><staff>2</staff></direction>"
+        )
+        note = (
+            "<note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration>"
+            "<voice>1</voice><staff>2</staff></note>"
+        )
+        footer = "</measure></part></score-partwise>"
+
+        collapsed = ElementTree.fromstring(header + start + stop + note + footer)
+        violations = degenerate_octave_shifts(Document(collapsed), Context())
+        self.assertEqual([v.code for v in violations], ["degenerate-octave-shift"])
+        self.assertEqual(violations[0].measure, 1)
+        self.assertIn("start and stop at beat 0", violations[0].detail)
+
+        spanning = ElementTree.fromstring(header + start + note + stop + footer)
+        self.assertEqual(degenerate_octave_shifts(Document(spanning), Context()), [])
 
 
 if __name__ == "__main__":

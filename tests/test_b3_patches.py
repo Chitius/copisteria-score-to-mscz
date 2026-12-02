@@ -175,7 +175,9 @@ class DirectionPlacementTest(unittest.TestCase):
         payload = {
             "patches": [
                 promote(wedge(start=(1, 3), end=(1, 3))),
-                promote(ottava(start=(1, 3), end=(1, 3))),
+                # A zero-length octave bracket is a defect (``degenerate-octave-shift``), so the
+                # span runs from the second half note to a beat past the last one.
+                promote(ottava(start=(1, 2), end=(1, 3))),
             ]
         }
         self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
@@ -184,7 +186,16 @@ class DirectionPlacementTest(unittest.TestCase):
         self.assertEqual(elements[-1].tag, "barline")
         self.assertEqual(
             [element.tag for element in elements],
-            ["attributes", "note", "note", "direction", "direction", "direction", "direction", "barline"],
+            [
+                "attributes",
+                "note",
+                "direction",
+                "note",
+                "direction",
+                "direction",
+                "direction",
+                "barline",
+            ],
         )
         self.assertEqual(verifier_codes(doc), [])
 

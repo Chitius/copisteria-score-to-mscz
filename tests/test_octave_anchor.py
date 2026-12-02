@@ -69,12 +69,86 @@ def test_offset_directions_move_to_the_note_at_their_onset():
     assert body[5].find("direction-type/octave-shift").get("type") == "stop"
 
 
-def test_direction_without_an_onset_at_its_target_is_left_alone():
+def test_start_inside_a_note_keeps_its_offset():
+    """The importer applies a start's offset itself, so there is nothing to relocate."""
     doc = build(shift("down", 2) + note("C", 5) + note("D", 5) + note("E", 5) + note("F", 5))
     before = ElementTree.tostring(doc.root)
     result = AnchorOctaveShifts().run(doc, Context())
     assert result.changed == 0
     assert ElementTree.tostring(doc.root) == before
+
+
+def test_stop_inside_a_note_snaps_forward_to_the_next_note_head():
+    """A stop is the first tick outside the octave: the note there must stay unshifted."""
+    doc = build(
+        shift("stop", 2) + note("C", 5) + note("D", 5) + note("E", 5) + note("F", 5)
+    )
+    result = AnchorOctaveShifts().run(doc, Context())
+    body = measure_body(doc)
+    assert result.changed == 1
+    assert [child.tag for child in body] == [
+        "attributes",
+        "note",
+        "direction",
+        "note",
+        "note",
+        "note",
+    ], [child.tag for child in body]
+    assert body[2].find("offset") is None, "the offset is dropped once the element is placed"
+
+
+def test_stop_takes_the_nearer_rest_boundary_instead_of_running_past_its_tick():
+    """A rest before the printed tick never drops a note, and keeps the span from overshooting."""
+    rest = "<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>"
+    doc = build(
+        shift("stop", 6)
+        + note("C", 5, duration=2)
+        + note("D", 5, duration=2)
+        + rest
+        + note("E", 5, duration=8)
+    )
+    result = AnchorOctaveShifts().run(doc, Context())
+    body = measure_body(doc)
+    assert result.changed == 1
+    assert [child.tag for child in body] == [
+        "attributes",
+        "note",
+        "note",
+        "direction",
+        "note",
+        "note",
+    ], [child.tag for child in body]
+    assert body[4].find("rest") is not None, "the stop ends on the rest, not on the later note"
+    assert body[3].find("offset") is None
+
+
+def test_offset_direction_lands_on_a_rest_at_its_onset():
+    """A stop between notes has no note head to anchor; the rest at that tick does."""
+    rest = "<note><rest/><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff></note>"
+    doc = build(
+        shift("stop", 2)
+        + note("C", 5, duration=2)
+        + rest
+        + note("D", 5, duration=2)
+        + note("E", 5, duration=2)
+        + note("F", 5, duration=2)
+        + note("G", 5, duration=2)
+    )
+    result = AnchorOctaveShifts().run(doc, Context())
+    body = measure_body(doc)
+    assert result.changed == 1
+    assert [child.tag for child in body] == [
+        "attributes",
+        "note",
+        "direction",
+        "note",
+        "note",
+        "note",
+        "note",
+        "note",
+    ], [child.tag for child in body]
+    assert body[2].find("offset") is None, "the offset is dropped once the element is placed"
+    assert body[3].find("rest") is not None, "the direction sits before the rest at its tick"
 
 
 def test_anchoring_is_idempotent():
