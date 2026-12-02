@@ -516,6 +516,63 @@ class PageRestoreTest(unittest.TestCase):
                 [4.0],
             )
 
+    def test_inferred_tie_reconciliation_converges_without_oscillation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "page1.musicxml"
+            # Two bars where F#2 is explicitly tied across a beat while F#3 is split into
+            # mismatched voices after rebuild; RestorePageTies must not infer cross-voice ties
+            # or re-add tie endpoints already converted to slurs by ReconcileTieSlurs.
+            page.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+                '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+                '<part id="P1">'
+                '<measure number="1"><attributes><divisions>4</divisions>'
+                "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+                '<note><pitch><step>F</step><alter>1</alter><octave>2</octave></pitch>'
+                '<duration>4</duration><tie type="start"/><voice>1</voice>'
+                '<notations><tied type="start"/></notations></note>'
+                '<note><chord/><pitch><step>F</step><alter>1</alter><octave>3</octave></pitch>'
+                "<duration>4</duration><voice>1</voice></note>"
+                '<note><pitch><step>F</step><alter>1</alter><octave>2</octave></pitch>'
+                '<duration>4</duration><tie type="stop"/><voice>1</voice>'
+                '<notations><tied type="stop"/></notations></note>'
+                '<note><pitch><step>A</step><octave>3</octave></pitch>'
+                "<duration>8</duration><voice>1</voice></note>"
+                "<backup><duration>16</duration></backup>"
+                '<note><rest/><duration>4</duration><voice>2</voice></note>'
+                '<note><pitch><step>F</step><alter>1</alter><octave>3</octave></pitch>'
+                "<duration>4</duration><voice>2</voice></note>"
+                '<note><rest/><duration>8</duration><voice>2</voice></note>'
+                "</measure>"
+                '<measure number="2"><attributes><divisions>4</divisions></attributes>'
+                '<note><pitch><step>F</step><alter>1</alter><octave>2</octave></pitch>'
+                '<duration>4</duration><tie type="start"/><voice>1</voice>'
+                '<notations><tied type="start"/></notations></note>'
+                '<note><pitch><step>F</step><alter>1</alter><octave>2</octave></pitch>'
+                '<duration>4</duration><tie type="stop"/><voice>1</voice>'
+                '<notations><tied type="stop"/></notations></note>'
+                '<note><chord/><pitch><step>F</step><alter>1</alter><octave>3</octave></pitch>'
+                "<duration>4</duration><voice>1</voice></note>"
+                '<note><rest/><duration>8</duration><voice>1</voice></note>'
+                "<backup><duration>16</duration></backup>"
+                '<note><pitch><step>F</step><alter>1</alter><octave>3</octave></pitch>'
+                "<duration>4</duration><voice>2</voice></note>"
+                '<note><rest/><duration>12</duration><voice>2</voice></note>'
+                "</measure>"
+                "</part></score-partwise>",
+                encoding="utf-8",
+            )
+            merged = merge_pages([page])
+            report = run_pipeline(
+                merged.document,
+                Context(pages=merged),
+                structural=STRUCTURAL_PASSES,
+                verifiers=[],
+            )
+            structural_phase = next(p for p in report.phases if p.phase == "structural")
+            self.assertTrue(structural_phase.stable)
+            self.assertLessEqual(structural_phase.rounds, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

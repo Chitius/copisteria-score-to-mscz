@@ -56,6 +56,7 @@ class RestorePageTies(PageRestoreMixin):
         restored = 0
         notes: list[str] = []
         tie_to_slur = ctx.options.get("tie_to_slur") or set()
+        tie_to_slur_ends = ctx.options.get("tie_to_slur_ends") or set()
         for start_endpoint, stop_endpoint in pairing.pairs:
             part_id, staff, start_measure, start_onset, start_duration, start_pitch = (
                 start_endpoint.payload
@@ -65,7 +66,11 @@ class RestorePageTies(PageRestoreMixin):
             )
             start_key = (part_id, start_measure, staff, round(start_onset, 4), start_pitch)
             stop_key = (part_id, stop_measure, staff, round(stop_onset, 4), stop_pitch)
-            if start_key in tie_to_slur and stop_key in tie_to_slur:
+            if (
+                (start_key in tie_to_slur and stop_key in tie_to_slur)
+                or (start_key, "start") in tie_to_slur_ends
+                or (stop_key, "stop") in tie_to_slur_ends
+            ):
                 # this tie was deliberately converted to a slur by reconcile_tie_slurs
                 continue
             start_note = index.get((part_id, start_measure, staff, start_onset, start_pitch))
@@ -85,9 +90,22 @@ class RestorePageTies(PageRestoreMixin):
             common = start_members & stop_members or {start_pitch}
             applied = 0
             for member in sorted(common):
+                member_start_key = (part_id, start_measure, staff, round(start_onset, 4), member)
+                member_stop_key = (part_id, stop_measure, staff, round(stop_onset, 4), member)
+                if (
+                    (member_start_key in tie_to_slur and member_stop_key in tie_to_slur)
+                    or (member_start_key, "start") in tie_to_slur_ends
+                    or (member_stop_key, "stop") in tie_to_slur_ends
+                ):
+                    continue
                 member_start = index.get((part_id, start_measure, staff, start_onset, member))
                 member_stop = index.get((part_id, stop_measure, staff, stop_onset, member))
                 if member_start is None or member_stop is None:
+                    continue
+                if member != start_pitch and (
+                    (member_start.findtext("voice") or "1")
+                    != (member_stop.findtext("voice") or "1")
+                ):
                     continue
                 added_start = _add_tie(member_start, "start")
                 added_stop = _add_tie(member_stop, "stop")

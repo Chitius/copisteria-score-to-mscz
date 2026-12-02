@@ -205,6 +205,7 @@ def _ties_with_other_pitches_to_slurs(
 ) -> int:
     events, ties, _slurs = _collect(doc, part)
     marker = ctx.options.setdefault("tie_to_slur", set())
+    marker_ends = ctx.options.setdefault("tie_to_slur_ends", set())
     changed = 0
     for start, stop in pair_endpoints(ties).pairs:
         start_event = start.payload[1]
@@ -238,8 +239,12 @@ def _ties_with_other_pitches_to_slurs(
         _remove_tie(stop_event.element, "stop")
         _add_slur(start_event.element, "start", number)
         _add_slur(stop_event.element, "stop", number)
-        marker.add(_marker_key(part_id, start, start_event, pitch))
-        marker.add(_marker_key(part_id, stop, stop_event, pitch))
+        start_key = _marker_key(part_id, start, start_event, pitch)
+        stop_key = _marker_key(part_id, stop, stop_event, pitch)
+        marker.add(start_key)
+        marker.add(stop_key)
+        marker_ends.add((start_key, "start"))
+        marker_ends.add((stop_key, "stop"))
         changed += 1
     return changed
 
