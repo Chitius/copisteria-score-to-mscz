@@ -63,7 +63,7 @@ A full delivery also keeps the `mechanical/` baseline and, when needed, an edita
 
 ```text
 PDF
-  → per-page recognition by copisteria
+  → per-page recognition by copisteria + scorepipe runtime hooks (staff/position guards, rapid runs, triplets, two-note tremolos)
   → per-page MusicXML + symbol confidence
   → scorepipe merge, voice/duration/tie repair
   → facts and restricted patches (optional, traceable)
@@ -72,7 +72,7 @@ PDF
   → read-only validation + review-sheets.pdf
 ```
 
-Keeping the "per-page" layer matters: cross-page ties, slurs, and other continuous marks need page-boundary context to be recovered. The repair stage runs repeatedly until stable, and an independent validator checks the result; a successful exit code does not mean you can skip the rendered review.
+The runtime hooks (`scorepipe/omr_hooks/`) attach non-invasively in process without modifying the upstream `copisteria` checkout, and can be disabled with `--no-omr-hooks` to compare against raw upstream output. Keeping the "per-page" layer also matters: cross-page ties, slurs, and other continuous marks need page-boundary context to be recovered. The repair stage runs repeatedly until stable, and an independent validator checks the result; a successful exit code does not mean you can skip the rendered review.
 
 ## Quick start
 
