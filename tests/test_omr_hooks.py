@@ -605,6 +605,11 @@ class OmrHooksTest(unittest.TestCase):
         fake_front._assign = orig_assign
         fake_front._band = geometry.staff_band
 
+        def orig_ink(page, gray, syms):
+            return []
+
+        fake_front._ink_staves_from = orig_ink
+
         fake_revise = types.ModuleType("copisteria.revise")
 
         def orig_read_revised(*args, **kwargs):
@@ -638,7 +643,13 @@ class OmrHooksTest(unittest.TestCase):
             "copisteria.write": fake_write,
             "copisteria.pipeline": fake_pipeline,
         }
-        expected = {"assign": True, "fast_runs": True, "tremolos": True, "triplets": True}
+        expected = {
+            "assign": True,
+            "fast_runs": True,
+            "tremolos": True,
+            "triplets": True,
+            "staves": True,
+        }
         with (
             patch.dict(sys.modules, fake_modules),
             patch.object(omr_hooks, "_HOOKS_INSTALLED", False),
@@ -646,12 +657,15 @@ class OmrHooksTest(unittest.TestCase):
             status = omr_hooks.install_hooks()
             self.assertEqual(status, expected)
             self.assertIsNot(fake_front._assign, orig_assign)
+            self.assertIsNot(fake_front._ink_staves_from, orig_ink)
             self.assertIs(fake_revise.read_revised, fake_pipeline.read_revised)
             self.assertIsNot(fake_write.write, orig_write)
 
             wrapped_assign = fake_front._assign
+            wrapped_ink = fake_front._ink_staves_from
             self.assertEqual(omr_hooks.install_hooks(), expected)
             self.assertIs(fake_front._assign, wrapped_assign)
+            self.assertIs(fake_front._ink_staves_from, wrapped_ink)
 
             fake_front._assign([], [])
             rd = fake_pipeline.read_revised()

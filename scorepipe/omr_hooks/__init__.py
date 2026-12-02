@@ -42,6 +42,7 @@ from .triplets import (
     apply_incomplete_triplet_xml,
     normalize_beamed_triplets,
 )
+from . import staves
 
 RUNNER_SCRIPT = Path(__file__).resolve().with_name("runner.py")
 
@@ -52,11 +53,17 @@ def install_hooks() -> dict[str, bool]:
     """Patch upstream ``copisteria`` entry points in place; safe to call repeatedly."""
     global _HOOKS_INSTALLED
     if _HOOKS_INSTALLED:
-        return {"assign": True, "fast_runs": True, "tremolos": True, "triplets": True}
+        return {"assign": True, "fast_runs": True, "tremolos": True, "triplets": True, "staves": True}
 
     from copisteria import front, pipeline, revise, write
 
-    installed = {"assign": False, "fast_runs": False, "tremolos": False, "triplets": False}
+    installed = {
+        "assign": False,
+        "fast_runs": False,
+        "tremolos": False,
+        "triplets": False,
+        "staves": False,
+    }
 
     if hasattr(front, "_assign") and hasattr(front, "_band"):
         orig_assign = front._assign
@@ -72,6 +79,10 @@ def install_hooks() -> dict[str, bool]:
             "warning: copisteria.front._assign/_band not found; skipping assign hook",
             file=sys.stderr,
         )
+
+    # A staff that prints no symbol on the page is still part of the system; keep it, or the page
+    # loses a part and every staff below it moves up one place.
+    installed["staves"] = staves.install(front)
 
     if hasattr(revise, "read_revised") and hasattr(pipeline, "read_revised"):
         orig_read_revised = revise.read_revised
@@ -169,4 +180,5 @@ __all__ = [
     "split_duration_to_rests",
     "split_untyped_rests_xml",
     "staff_band",
+    "staves",
 ]
