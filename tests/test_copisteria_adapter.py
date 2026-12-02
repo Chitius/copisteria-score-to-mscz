@@ -217,11 +217,20 @@ class CopisteriaAdapterTest(unittest.TestCase):
             self.assertTrue(extract.call_args.kwargs["force"])
             self.assertEqual(raw_dir, (work / "copisteria").resolve())
             self.assertEqual(recorded["cwd"], str(repo.resolve()))
-            self.assertEqual(cmd[:3], ["omr-py", "-m", "copisteria.pipeline"])
+            self.assertEqual(cmd[:2], ["omr-py", str(copisteria.HOOKS_SCRIPT)])
             self.assertIn("--detector", cmd)
             self.assertEqual(cmd[cmd.index("--detector") + 1], "2m")
             self.assertIn("--device", cmd)
             self.assertEqual(cmd[cmd.index("--device") + 1], "cuda")
+
+            direct = copisteria.build_copisteria_command(
+                "omr-py",
+                [work / "pages" / "score_p01.png"],
+                work / "copisteria",
+                detector="2m",
+                hooks=False,
+            )
+            self.assertEqual(direct[:3], ["omr-py", "-m", "copisteria.pipeline"])
 
     def test_convert_uses_builtin_adapter_without_external_converter(self):
         with tempfile.TemporaryDirectory() as tmp:

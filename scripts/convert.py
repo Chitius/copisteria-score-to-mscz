@@ -151,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", help="copisteria torch device (e.g. cpu, cuda)")
     parser.add_argument("--range", dest="page_range", help="PDF page range to transcribe (e.g. 1-4)")
     parser.add_argument(
+        "--no-omr-hooks",
+        action="store_true",
+        help="run upstream copisteria.pipeline directly without scorepipe runtime hooks",
+    )
+    parser.add_argument(
         "--converter",
         help="optional legacy external converter script (deprecated; built-in copisteria adapter is used by default)",
     )
@@ -264,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
             device=args.device,
             page_range=args.page_range,
             force=args.force,
+            hooks=not args.no_omr_hooks,
         )
 
     expected_pages = _pdf_pages(pdf)

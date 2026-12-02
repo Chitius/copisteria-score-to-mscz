@@ -354,6 +354,9 @@ def check_copisteria_import(interpreter: str) -> None:
         )
 
 
+HOOKS_SCRIPT = Path(__file__).resolve().with_name("omr_hooks") / "runner.py"
+
+
 def build_copisteria_command(
     omr_python: str,
     page_paths: list[Path],
@@ -361,11 +364,12 @@ def build_copisteria_command(
     *,
     detector: str = "28m",
     device: str | None = None,
+    hooks: bool = True,
 ) -> list[str]:
+    entry = [str(HOOKS_SCRIPT)] if hooks else ["-m", "copisteria.pipeline"]
     command = [
         omr_python,
-        "-m",
-        "copisteria.pipeline",
+        *entry,
         *[str(path) for path in page_paths],
         "--detector",
         detector,
@@ -388,6 +392,7 @@ def run_copisteria(
     page_range: str | None = None,
     dpi: int = RENDER_DPI,
     force: bool = False,
+    hooks: bool = True,
 ) -> tuple[Path, list[str]]:
     """Extract PDF pages and run upstream ``copisteria.pipeline`` into ``<work_dir>/copisteria``."""
     repo_path = Path(repo).resolve()
@@ -402,7 +407,7 @@ def run_copisteria(
 
     page_paths = extract_pdf_pages(pdf, pages_dir, page_range=page_range, dpi=dpi, force=force)
     command = build_copisteria_command(
-        omr_python, page_paths, raw_dir, detector=detector, device=device
+        omr_python, page_paths, raw_dir, detector=detector, device=device, hooks=hooks
     )
     print("+ " + " ".join(command))
     completed = run_tool(
