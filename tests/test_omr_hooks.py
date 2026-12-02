@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 
 from scorepipe import omr_hooks
-from scorepipe.omr_hooks import assign, fast_runs, geometry, runner
+from scorepipe.omr_hooks import assign, fast_runs, geometry, runner, tremolos, triplets
 
 
 def _make_sym(
@@ -247,6 +247,252 @@ class OmrHooksTest(unittest.TestCase):
 
         self.assertEqual(tok[notes[5].i]["pos"]["v"], -4)
 
+    def test_fix_inside_staff_positions_snaps_outliers(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 100, 400, 164], staff=0, bar=0)
+        # Middle line y=132, sp=16 (half-space=8). cy=124 -> implied = +1.
+        outlier = _make_sym(1, "note_eighth", "note", [100, 118, 114, 130], staff=0, bar=0)
+        normal = _make_sym(2, "note_eighth", "note", [140, 126, 154, 138], staff=0, bar=0)
+        layout = SimpleNamespace(
+            syms=[bar0, outlier, normal],
+            staves=[SimpleNamespace(bars=[0], y0=100.0, y1=164.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        tok = {
+            1: {"pos": {"v": -24, "p": 0.65}},
+            2: {"pos": {"v": 0, "p": 0.99}},
+        }
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(assign.fix_inside_staff_positions(rd), 1)
+        self.assertEqual(tok[1]["pos"]["v"], 1)
+        self.assertEqual(tok[2]["pos"]["v"], 0)
+
+    def test_active_clef_tracks_mid_bar_changes_and_offsets(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 100, 200, 164], staff=0, bar=0)
+        bar1 = _make_sym(1, "measure", "measure", [200, 100, 400, 164], staff=0, bar=1)
+        mid_clef = _make_sym(2, "clef_G2", "clef", [120, 100, 140, 164], staff=0, bar=0)
+        layout = SimpleNamespace(
+            syms=[bar0, bar1, mid_clef],
+            staves=[SimpleNamespace(bars=[0, 1], y0=100.0, y1=164.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        tok = {0: {"clef": {"v": "F4"}}, 1: {"clef": {"v": None}}}
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(geometry.active_clef(rd, 0, 0, 80.0), "F4")
+        self.assertEqual(geometry.active_clef(rd, 0, 0, 160.0), "G2")
+        self.assertEqual(geometry.active_clef(rd, 0, 1, 250.0), "G2")
+        self.assertEqual(geometry.clef_step_offset("G2", "G2"), 0)
+        self.assertEqual(geometry.clef_step_offset("F4", "G2"), -12)
+
+    def test_normalize_beamed_triplets_fixes_cross_staff_and_incomplete_triplet(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
+        bar1 = _make_sym(1, "measure", "measure", [0, 220, 500, 284], staff=1, bar=0)
+        # Cross-staff 2+1 triplet on beat 3 (x=300..400), both staves in G2.
+        beam_box = (300, 150, 400, 158)
+        beam = _make_sym(2, "beam", "beam", list(beam_box), staff=0, bar=0)
+        tnum = _make_sym(3, "tupletNum", "tupletNum", [345, 162, 355, 178], staff=0, bar=0)
+        n0 = _make_sym(10, "note_eighth", "note", [304, 224, 318, 238], staff=1, bar=0)
+        n1 = _make_sym(11, "note_eighth", "note", [344, 96, 358, 110], staff=0, bar=0)
+        n2 = _make_sym(12, "note_eighth", "note", [384, 88, 398, 102], staff=0, bar=0)
+
+        # Incomplete 2-note triplet on staff 1 beat 0 (x=40..130).
+        beam2_box = (40, 200, 130, 208)
+        beam2 = _make_sym(4, "beam", "beam", list(beam2_box), staff=1, bar=0)
+        tnum2 = _make_sym(5, "tupletNum", "tupletNum", [80, 180, 90, 196], staff=1, bar=0)
+        m0 = _make_sym(20, "note_eighth", "note", [44, 240, 58, 254], staff=1, bar=0)
+        m2 = _make_sym(21, "note_eighth", "note", [114, 232, 128, 246], staff=1, bar=0)
+
+        gray = np.full((320, 520), 255, dtype=np.uint8)
+        g1 = _draw_beam_and_stems(
+            520, 320, beam_box, n_bars=1, note_boxes=[tuple(int(v) for v in n.box) for n in (n0, n1, n2)]
+        )
+        g2 = _draw_beam_and_stems(
+            520, 320, beam2_box, n_bars=1, note_boxes=[tuple(int(v) for v in n.box) for n in (m0, m2)]
+        )
+        gray = np.minimum(gray, np.minimum(g1, g2))
+
+        tok = {
+            0: {"time": {"v": "4/4"}, "clef": {"v": "G2"}},
+            1: {"time": {"v": "4/4"}, "clef": {"v": "G2"}},
+            10: {"cls": {"v": "note_eighth"}, "tup": {"v": "none"}, "voice": {"v": 1}, "pos": {"v": 4}, "onset": 3.0},
+            11: {"cls": {"v": "note_eighth"}, "tup": {"v": "3/2"}, "voice": {"v": 1}, "pos": {"v": 7}, "onset": 3.3333},
+            12: {"cls": {"v": "note_eighth"}, "tup": {"v": "3/2"}, "voice": {"v": 2}, "pos": {"v": 8}, "onset": 3.6667},
+            20: {"cls": {"v": "note_eighth"}, "tup": {"v": "none"}, "voice": {"v": 1}, "pos": {"v": -6}, "onset": 0.0},
+            21: {"cls": {"v": "note_eighth"}, "tup": {"v": "3/2"}, "voice": {"v": 1}, "pos": {"v": -3}, "onset": 0.6667},
+        }
+        layout = SimpleNamespace(
+            syms=[bar0, bar1, beam, tnum, beam2, tnum2, n0, n1, n2, m0, m2],
+            staves=[
+                SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0),
+                SimpleNamespace(bars=[1], y0=220.0, y1=284.0, sp=16.0),
+            ],
+            systems=[SimpleNamespace(staves=[0, 1])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+
+        incomplete = triplets.normalize_beamed_triplets(rd, gray)
+        self.assertEqual(len(incomplete), 1)
+        self.assertEqual(incomplete[0], triplets.IncompleteTripletSpec(1, 2, 0.0))
+
+        # Cross-staff triplet migrated n0 onto staff 0 with identical pitch pos=4 and unified voice.
+        self.assertEqual(n0.staff, 0)
+        for s_el, expected_on in ((n0, 3.0), (n1, 3.3333), (n2, 3.6667)):
+            self.assertEqual(tok[s_el.i]["tup"]["v"], "3/2")
+            self.assertEqual(tok[s_el.i]["voice"]["v"], 1)
+            self.assertAlmostEqual(tok[s_el.i]["onset"], expected_on, places=3)
+
+        # Incomplete triplet XML repair replaces the 1/3-beat forward with a triplet eighth rest.
+        sample_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part id="P1"><measure number="1"><attributes><divisions>24</divisions></attributes>'
+            "<note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration>"
+            "<voice>5</voice><type>eighth</type>"
+            "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+            "<staff>2</staff></note>"
+            "<forward><duration>8</duration></forward>"
+            "<note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration>"
+            "<voice>5</voice><type>eighth</type>"
+            "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+            "<staff>2</staff></note>"
+            "</measure></part></score-partwise>"
+        )
+        upgraded = triplets.apply_incomplete_triplet_xml(sample_xml, incomplete)
+        self.assertNotIn("<forward>", upgraded)
+        self.assertIn("<rest />", upgraded)
+        self.assertIn('type="start"', upgraded)
+        self.assertIn('type="stop"', upgraded)
+
+    def test_normalize_two_note_tremolos_and_xml_upgrade(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 400, 124], staff=0, bar=0)
+        beam_box = (120, 100, 260, 126)
+        beam = _make_sym(1, "beam", "beam", list(beam_box), staff=0, bar=0)
+        n1 = _make_sym(10, "note_32nd", "note", [116, 62, 134, 78], staff=0, bar=0)
+        d1 = _make_sym(11, "dots_1", "dots", [140, 66, 148, 74], staff=0, bar=0)
+        n2 = _make_sym(12, "note_half", "note", [254, 42, 272, 58], staff=0, bar=0)
+        d2 = _make_sym(13, "dots_1", "dots", [278, 46, 286, 54], staff=0, bar=0)
+        prev = _make_sym(20, "note_quarter", "note", [40, 62, 56, 78], staff=0, bar=0)
+
+        gray = _draw_beam_and_stems(420, 180, beam_box, n_bars=3, note_boxes=[])
+        # Draw hollow outlines for n1 and n2 (bright white centers).
+        for n in (n1, n2):
+            x0, y0, x1, y1 = (int(v) for v in n.box)
+            gray[y0:y1, x0:x1] = 0
+            gray[y0 + 3 : y1 - 3, x0 + 3 : x1 - 3] = 255
+
+        tok = {
+            0: {"time": {"v": "4/4"}},
+            10: {"cls": {"v": "note_32nd"}, "dots": {"v": 0}, "voice": {"v": 1}, "onset": 1.0},
+            12: {"cls": {"v": "note_half"}, "dots": {"v": 1}, "voice": {"v": 1}, "onset": 1.5},
+            20: {"cls": {"v": "note_quarter"}, "dots": {"v": 0}, "voice": {"v": 1}, "onset": 0.0},
+        }
+        layout = SimpleNamespace(
+            syms=[bar0, beam, n1, d1, n2, d2, prev],
+            staves=[SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+
+        specs = tremolos.normalize_two_note_tremolos(rd, gray)
+        self.assertEqual(len(specs), 1)
+        spec = specs[0]
+        self.assertEqual(
+            spec,
+            tremolos.TremoloSpec(
+                measure_number=1,
+                staff_in_part=1,
+                onset_start=1.0,
+                onset_stop=2.5,
+                half_beats=1.5,
+                printed_type="half",
+                printed_dots=1,
+                bars=3,
+            ),
+        )
+        self.assertEqual(tok[10]["cls"]["v"], "note_quarter")
+        self.assertEqual(tok[10]["dots"]["v"], 1)
+        self.assertEqual(tok[10]["onset"], 1.0)
+        self.assertEqual(tok[12]["onset"], 2.5)
+
+        sample_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part id="P1"><measure number="1"><attributes><divisions>24</divisions></attributes>'
+            "<forward><duration>24</duration></forward>"
+            "<note><pitch><step>C</step><octave>6</octave></pitch><duration>36</duration>"
+            "<voice>1</voice><type>quarter</type><dot/><staff>1</staff></note>"
+            "<note><pitch><step>C</step><octave>7</octave></pitch><duration>36</duration>"
+            "<voice>1</voice><type>quarter</type><dot/><staff>1</staff></note>"
+            "</measure></part></score-partwise>"
+        )
+        upgraded = tremolos.apply_tremolo_xml(sample_xml, specs)
+        self.assertNotIn("<forward>", upgraded)
+        self.assertIn("<rest />", upgraded)
+        self.assertIn("<type>half</type>", upgraded)
+        self.assertIn("<actual-notes>2</actual-notes>", upgraded)
+        self.assertIn('<tremolo type="start">3</tremolo>', upgraded)
+        self.assertIn('<tremolo type="stop">3</tremolo>', upgraded)
+
+    def test_split_untyped_rests_xml_splits_combined_trailing_rest(self):
+        sample_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part id="P1"><measure number="1"><attributes><divisions>48</divisions></attributes>'
+            "<note><rest/><duration>132</duration><voice>5</voice><staff>2</staff></note>"
+            "</measure></part></score-partwise>"
+        )
+        split = fast_runs.split_untyped_rests_xml(sample_xml, {1})
+        self.assertNotIn("<duration>132</duration>", split)
+        self.assertIn("<duration>96</duration>", split)
+        self.assertIn("<type>half</type>", split)
+        self.assertIn("<duration>36</duration>", split)
+        self.assertIn("<type>eighth</type>", split)
+        self.assertIn("<dot />", split)
+
+    def test_adaptive_thresholds_work_on_tinted_scan(self):
+        # Simulated yellowed scan: paper background=195, ink=60.
+        gray = np.full((140, 200), 195, dtype=np.uint8)
+        for b_idx in range(3):
+            y = 30 + b_idx * 8
+            gray[y : y + 4, 20:180] = 60
+        self.assertEqual(geometry.count_beam_bars(gray, [20, 30, 180, 62], sp=16.0), 3)
+
+        # Hollow notehead on tinted paper (outline=60, interior=190).
+        gray[80:96, 50:68] = 60
+        gray[83:93, 53:65] = 190
+        self.assertTrue(geometry.is_hollow_notehead(gray, [50, 80, 68, 96]))
+        # Solid notehead on tinted paper (all 60).
+        gray[80:96, 100:118] = 60
+        self.assertFalse(geometry.is_hollow_notehead(gray, [100, 80, 118, 96]))
+
+    def test_tremolo_picks_free_voice_when_voice_one_is_busy(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 400, 124], staff=0, bar=0)
+        beam_box = (80, 100, 220, 126)
+        beam = _make_sym(1, "beam", "beam", list(beam_box), staff=0, bar=0)
+        n1 = _make_sym(10, "note_half", "note", [76, 80, 94, 96], staff=0, bar=0)
+        n2 = _make_sym(11, "note_half", "note", [214, 88, 232, 104], staff=0, bar=0)
+        # Voice 1 holds a whole note across the entire bar.
+        melody = _make_sym(20, "note_whole", "note", [40, 50, 56, 66], staff=0, bar=0)
+
+        gray = _draw_beam_and_stems(420, 180, beam_box, n_bars=3, note_boxes=[])
+        for n in (n1, n2):
+            x0, y0, x1, y1 = (int(v) for v in n.box)
+            gray[y0:y1, x0:x1] = 0
+            gray[y0 + 3 : y1 - 3, x0 + 3 : x1 - 3] = 255
+
+        tok = {
+            0: {"time": {"v": "4/4"}},
+            10: {"cls": {"v": "note_half"}, "dots": {"v": 0}, "voice": {"v": 2}, "onset": 0.0},
+            11: {"cls": {"v": "note_half"}, "dots": {"v": 0}, "voice": {"v": 2}, "onset": 1.0},
+            20: {"cls": {"v": "note_whole"}, "dots": {"v": 0}, "voice": {"v": 1}, "onset": 0.0},
+        }
+        layout = SimpleNamespace(
+            syms=[bar0, beam, n1, n2, melody],
+            staves=[SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        specs = tremolos.normalize_two_note_tremolos(rd, gray)
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(tok[10]["voice"]["v"], 2)
+        self.assertEqual(tok[11]["voice"]["v"], 2)
+
     def test_install_hooks_is_idempotent_and_patches_modules(self):
         fake_front = types.ModuleType("copisteria.front")
         calls = []
@@ -265,36 +511,50 @@ class OmrHooksTest(unittest.TestCase):
 
         fake_revise.read_revised = orig_read_revised
 
+        fake_write = types.ModuleType("copisteria.write")
+
+        def orig_write(rd, *args, **kwargs):
+            calls.append("orig_write")
+            return "<score-partwise/>"
+
+        fake_write.write = orig_write
+
         fake_pipeline = types.ModuleType("copisteria.pipeline")
         fake_pipeline.read_revised = orig_read_revised
+        fake_pipeline.write = fake_write
 
         fake_pkg = types.ModuleType("copisteria")
         fake_pkg.front = fake_front
         fake_pkg.revise = fake_revise
+        fake_pkg.write = fake_write
         fake_pkg.pipeline = fake_pipeline
 
         fake_modules = {
             "copisteria": fake_pkg,
             "copisteria.front": fake_front,
             "copisteria.revise": fake_revise,
+            "copisteria.write": fake_write,
             "copisteria.pipeline": fake_pipeline,
         }
+        expected = {"assign": True, "fast_runs": True, "tremolos": True, "triplets": True}
         with (
             patch.dict(sys.modules, fake_modules),
             patch.object(omr_hooks, "_HOOKS_INSTALLED", False),
         ):
             status = omr_hooks.install_hooks()
-            self.assertEqual(status, {"assign": True, "fast_runs": True})
+            self.assertEqual(status, expected)
             self.assertIsNot(fake_front._assign, orig_assign)
             self.assertIs(fake_revise.read_revised, fake_pipeline.read_revised)
+            self.assertIsNot(fake_write.write, orig_write)
 
             wrapped_assign = fake_front._assign
-            self.assertEqual(omr_hooks.install_hooks(), {"assign": True, "fast_runs": True})
+            self.assertEqual(omr_hooks.install_hooks(), expected)
             self.assertIs(fake_front._assign, wrapped_assign)
 
             fake_front._assign([], [])
-            fake_pipeline.read_revised()
-            self.assertEqual(calls, ["orig_assign", "orig_read"])
+            rd = fake_pipeline.read_revised()
+            self.assertEqual(fake_write.write(rd), "<score-partwise/>")
+            self.assertEqual(calls, ["orig_assign", "orig_read", "orig_write"])
 
     def test_runner_appends_repo_root_and_honors_disable_env(self):
         fake_pipeline = types.ModuleType("copisteria.pipeline")

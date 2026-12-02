@@ -6,7 +6,13 @@ from typing import Any
 
 import numpy as np
 
-from .geometry import active_bar_beats, count_beam_bars, has_stem_to_beam, staff_band
+from .geometry import (
+    active_bar_beats,
+    count_beam_bars,
+    has_stem_to_beam,
+    measure_number_for,
+    staff_band,
+)
 
 BEAMED_NOTE_CLASSES = frozenset({"note_eighth", "note_16th", "note_32nd", "note_64th"})
 
@@ -49,7 +55,9 @@ def pick_run_duration(
     return None
 
 
-def normalize_fast_beamed_runs(rd: Any, image: Any) -> int:
+def normalize_fast_beamed_runs(
+    rd: Any, image: Any, *, touched_measures: set[int] | None = None
+) -> int:
     """Normalize multi-bar (3+) beamed runs on ``rd`` in place; return count of normalized runs."""
     if image is None or getattr(rd, "layout", None) is None or getattr(rd, "tok", None) is None:
         return 0
@@ -217,5 +225,70 @@ def normalize_fast_beamed_runs(rd: Any, image: Any) -> int:
                 tok.pop("onset_beat_p", None)
                 tok.pop("onset_frac_p", None)
                 tok.pop("tup_p", None)
+        if touched_measures is not None:
+            loc = measure_number_for(lay, b.staff, b.bar)
+            if loc is not None:
+                touched_measures.add(loc[0])
         normalized += 1
     return normalized
+
+
+def split_untyped_rests_xml(xml_text: str, measure_numbers: set[int]) -> str:
+    """Split untyped combined ``<rest>`` elements in ``measure_numbers`` into legal rest values."""
+    if not measure_numbers:
+        return xml_text
+    from xml.etree import ElementTree
+
+    from .tremolos import split_duration_to_rests
+
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return xml_text
+
+    changed = False
+    for part in root.findall("part"):
+        divisions = 1.0
+        for idx, measure in enumerate(part.findall("measure"), start=1):
+            div_text = measure.findtext("attributes/divisions")
+            if div_text:
+                try:
+                    val = float(div_text)
+                    if val > 0:
+                        divisions = val
+                except ValueError:
+                    pass
+            if idx not in measure_numbers:
+                continue
+            for child in list(measure):
+                if child.tag != "note":
+                    continue
+                rest_el = child.find("rest")
+                if rest_el is None or rest_el.get("measure") == "yes":
+                    continue
+                if child.find("type") is not None or child.find("time-modification") is not None:
+                    continue
+                dur_text = child.findtext("duration")
+                if not dur_text or not dur_text.strip().isdigit():
+                    continue
+                voice = child.findtext("voice") or "1"
+                staff = child.findtext("staff") or "1"
+                rests = split_duration_to_rests(
+                    int(dur_text), divisions, voice=voice, staff=staff
+                )
+                if not rests or len(rests) <= 1:
+                    continue
+                pos_idx = list(measure).index(child)
+                measure.remove(child)
+                for offset, piece in enumerate(rests):
+                    measure.insert(pos_idx + offset, piece)
+                changed = True
+
+    if not changed:
+        return xml_text
+    header = ""
+    if xml_text.lstrip().startswith("<?xml"):
+        end_decl = xml_text.find("?>")
+        if end_decl != -1:
+            header = xml_text[: end_decl + 2] + "\n"
+    return header + ElementTree.tostring(root, encoding="unicode")

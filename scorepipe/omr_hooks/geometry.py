@@ -69,6 +69,17 @@ def staff_band(syms: list[Any], staff: Any, x: float) -> tuple[int, float, float
     return best, float(box[1]), float(box[3]), max(1.0, (float(box[3]) - float(box[1])) / 4.0)
 
 
+def _bg_level(gray: np.ndarray, region: np.ndarray | None = None) -> float:
+    """Estimate local/page paper brightness (90th percentile), clamped to a sane floor."""
+    sample = region if (region is not None and region.size >= 64) else gray
+    # Subsample large pages for O(1) percentile cost.
+    if sample.size > 4096:
+        step = max(1, int((sample.size // 4096) ** 0.5))
+        sample = sample[::step, ::step]
+    bg = float(np.percentile(sample, 90))
+    return max(120.0, min(255.0, bg))
+
+
 def count_beam_bars(gray: np.ndarray, box: list[float] | tuple[float, ...], sp: float) -> int:
     """Count horizontal beam bars inside ``box`` from dark vertical cross-sections."""
     if gray.ndim != 2 or sp <= 0:
@@ -80,7 +91,9 @@ def count_beam_bars(gray: np.ndarray, box: list[float] | tuple[float, ...], sp: 
     y1 = min(h_img, int(round(box[3])))
     if x1 - x0 < 6 or y1 - y0 < 4:
         return 0
-    crop = gray[y0:y1, x0:x1] < 160
+    bg = _bg_level(gray)
+    ink_thr = bg * 0.65
+    crop = gray[y0:y1, x0:x1] < ink_thr
     _, w = crop.shape
     min_thick = max(2, int(round(0.22 * sp)))
     n_cols = min(15, max(5, w // 6))
@@ -133,7 +146,10 @@ def has_stem_to_beam(
     px1 = min(w_img, bx_probe + 3)
     if py1 <= py0 or px1 <= px0:
         return False
-    b_col = gray[py0:py1, px0:px1] < 160
+    bg = _bg_level(gray)
+    ink_thr = bg * 0.65
+    stem_thr = bg * 0.72
+    b_col = gray[py0:py1, px0:px1] < ink_thr
     ys = np.where(b_col.any(axis=1))[0]
     if len(ys) == 0:
         return False
@@ -147,7 +163,133 @@ def has_stem_to_beam(
         return True
     if sy1 - sy0 < 3:
         return True
-    strip = gray[max(0, sy0) : min(h_img, sy1), ix0:ix1] < 180
+    strip = gray[max(0, sy0) : min(h_img, sy1), ix0:ix1] < stem_thr
     if strip.size == 0:
         return False
     return float(strip.mean(axis=0).max()) >= 0.72
+
+
+_CLEF_MIDDLE_LINE_DIATONIC: dict[str, int] = {
+    "G2": 4 * 7 + 6,  # B4 on middle line (treble)
+    "F4": 3 * 7 + 1,  # D3 on middle line (bass) -> 12 diatonic steps below G2
+    "C3": 4 * 7 + 0,  # C4 on middle line (alto)
+    "C4": 3 * 7 + 5,  # A3 on middle line (tenor)
+}
+
+
+def _normalize_clef_name(raw: Any) -> str | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if text.startswith("clef_"):
+        text = text[5:]
+    if text in _CLEF_MIDDLE_LINE_DIATONIC:
+        return text
+    if text == "G":
+        return "G2"
+    if text == "F":
+        return "F4"
+    return None
+
+
+def active_clef(rd: Any, staff: int, bar: int, x: float) -> str | None:
+    """Resolve the active clef (e.g. ``'G2'``, ``'F4'``) on ``staff`` at ``(bar, x)``."""
+    lay = getattr(rd, "layout", None)
+    tok = getattr(rd, "tok", None)
+    if lay is None or tok is None or not (0 <= staff < len(lay.staves)):
+        return None
+    # Locate staff position within its system so we inherit across preceding systems too.
+    systems = list(getattr(lay, "systems", ()))
+    target_sys = -1
+    staff_slot = 0
+    for sy_i, sy in enumerate(systems):
+        sy_staves = list(getattr(sy, "staves", ()))
+        if staff in sy_staves:
+            target_sys = sy_i
+            staff_slot = sy_staves.index(staff)
+            break
+    if target_sys < 0:
+        return None
+
+    current: str | None = None
+    for sy_i in range(target_sys + 1):
+        sy_staves = list(getattr(systems[sy_i], "staves", ()))
+        if staff_slot >= len(sy_staves):
+            continue
+        st_idx = sy_staves[staff_slot]
+        st = lay.staves[st_idx]
+        bar_limit = bar + 1 if sy_i == target_sys else len(st.bars)
+        clef_syms = sorted(
+            (s for s in lay.syms if s.staff == st_idx and s.fam == "clef"),
+            key=lambda s: (s.bar, s.cx),
+        )
+        for j in range(min(bar_limit, len(st.bars))):
+            rec = tok.get(st.bars[j])
+            if isinstance(rec, dict):
+                bar_clef = _normalize_clef_name((rec.get("clef") or {}).get("v"))
+                if bar_clef is not None:
+                    current = bar_clef
+            for cs in clef_syms:
+                if cs.bar != j:
+                    continue
+                if sy_i == target_sys and j == bar and cs.cx > x:
+                    continue
+                sym_clef = _normalize_clef_name(cs.cls)
+                if sym_clef is not None:
+                    current = sym_clef
+    return current
+
+
+def clef_step_offset(from_clef: str | None, to_clef: str | None) -> int | None:
+    """Diatonic staff-position delta to keep sounding pitch identical when moving between clefs."""
+    if not from_clef or not to_clef:
+        return None
+    if from_clef not in _CLEF_MIDDLE_LINE_DIATONIC or to_clef not in _CLEF_MIDDLE_LINE_DIATONIC:
+        return None
+    return _CLEF_MIDDLE_LINE_DIATONIC[from_clef] - _CLEF_MIDDLE_LINE_DIATONIC[to_clef]
+
+
+def is_hollow_notehead(gray: np.ndarray, box: list[float] | tuple[float, ...]) -> bool:
+    """True when the interior of ``box`` is bright (open/hollow half or whole notehead)."""
+    if gray.ndim != 2:
+        return False
+    h_img, w_img = gray.shape
+    x0, y0, x1, y1 = (float(v) for v in box)
+    dx = (x1 - x0) * 0.28
+    dy = (y1 - y0) * 0.28
+    ix0 = max(0, int(round(x0 + dx)))
+    iy0 = max(0, int(round(y0 + dy)))
+    ix1 = min(w_img, max(ix0 + 1, int(round(x1 - dx))))
+    iy1 = min(h_img, max(iy0 + 1, int(round(y1 - dy))))
+    core = gray[iy0:iy1, ix0:ix1]
+    if core.size == 0:
+        return False
+    bg = _bg_level(gray)
+    return float(core.mean()) >= bg * 0.36 and float(core.max()) >= bg * 0.78
+
+
+def has_adjacent_dot(syms: list[Any], note: Any, sp: float) -> bool:
+    """True when a detected augmentation dot sits immediately to the right of ``note``."""
+    for s in syms:
+        if (
+            s.fam == "dots"
+            and s.staff == note.staff
+            and s.bar == note.bar
+            and note.cx + 0.3 * sp <= s.cx <= note.cx + 2.4 * sp
+            and abs(s.cy - note.cy) <= 1.2 * sp
+        ):
+            return True
+    return False
+
+
+def measure_number_for(lay: Any, staff: int, bar: int) -> tuple[int, int] | None:
+    """Return 1-based ``(page_measure_number, staff_in_system)`` for ``(staff, bar)``."""
+    running = 0
+    for sy in getattr(lay, "systems", ()):
+        sy_staves = list(getattr(sy, "staves", ()))
+        if not sy_staves:
+            continue
+        if staff in sy_staves:
+            return running + bar + 1, sy_staves.index(staff) + 1
+        running += len(lay.staves[sy_staves[0]].bars)
+    return None

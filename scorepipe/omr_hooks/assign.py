@@ -46,3 +46,36 @@ def fix_inside_staff_assignments(
                 changed += 1
                 break
     return changed
+
+
+def fix_inside_staff_positions(rd: Any, band_fn: Any = None) -> int:
+    """Snap inside-staff note ``pos`` values that deviate by >= 4 half-spaces from geometry."""
+    from .geometry import staff_band
+
+    lay = getattr(rd, "layout", None)
+    tok = getattr(rd, "tok", None)
+    if lay is None or tok is None:
+        return 0
+    resolve_band = band_fn or staff_band
+    changed = 0
+    for s in lay.syms:
+        if getattr(s, "fam", None) != "note" or not (0 <= getattr(s, "staff", -1) < len(lay.staves)):
+            continue
+        rec = tok.get(s.i)
+        if not isinstance(rec, dict):
+            continue
+        pos_rec = rec.get("pos")
+        if not isinstance(pos_rec, dict) or pos_rec.get("v") is None:
+            continue
+        try:
+            pos_val = int(pos_rec["v"])
+        except (TypeError, ValueError):
+            continue
+        _, y0, y1, sp = resolve_band(lay.syms, lay.staves[s.staff], s.cx)
+        if not (y0 - 0.5 * sp <= s.cy <= y1 + 0.5 * sp):
+            continue
+        implied = int(round(((y0 + y1) / 2.0 - s.cy) / (sp / 2.0)))
+        if abs(pos_val - implied) >= 4:
+            rec["pos"] = {**pos_rec, "v": implied, "p": 0.95}
+            changed += 1
+    return changed
