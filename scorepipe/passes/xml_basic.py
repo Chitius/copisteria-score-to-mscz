@@ -152,6 +152,9 @@ class NormalizeUnprintedMeters:
     )
 
     def run(self, doc: Document, ctx: Context) -> PassResult:
+        if (ctx.facts or {}).get("meters"):
+            # The reviewer stated the printed map; the inject pass owns every meter from here.
+            return PassResult(changed=0)
         changed = 0
         for _part_id, part in doc.iter_parts():
             current: float | None = None

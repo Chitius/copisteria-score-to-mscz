@@ -52,9 +52,28 @@ edits to the score; an inject pass applies them mechanically.
       "abbreviation": "D. Set",
       "instrument": "drumset"
     }
+  ],
+  "meters": [
+    {
+      "measure": 1,
+      "beats": 6,
+      "beat_type": 8,
+      "page": 1,
+      "bbox": [182.9, 126.7, 205.0, 146.9],
+      "evidence": "every staff prints 4/4 at m1, but each bar holds three beats"
+    }
   ]
 }
 ```
+
+`meters` is the printed meter map: one entry per time signature the page prints, in measure order.
+An entry states the meter that applies from that measure on, and it replaces whatever the OMR read
+there — a glyph read as 3/4 when the page prints 4/4 cannot be corrected from the bar contents.
+Once a map exists, every meter the page does **not** print is dropped: an unprinted signature is
+drawn grey in MuseScore, repeated as a grey courtesy signature at the end of the previous system,
+and it hides from the reader a bar that is not the length of the meter in force. A transcript that
+carries no map keeps the mechanical rule (drop an unprinted change that leaves the bar its length,
+show one that changes it).
 
 `measure` is 1-based; `beat` is 0-based in quarter-note beats within the measure. `placement` is
 `above` or `below`. Tempo-notation text such as `q = 72` is injected once with a `<sound tempo>`,

@@ -221,6 +221,7 @@ def _run(argv: list[str] | None = None) -> int:
             return 1
         facts = {
             "marks": facts_payload.get("marks") or [],
+            "meters": facts_payload.get("meters") or [],
             "credits": facts_payload.get("credits") or [],
             "parts": facts_payload.get("parts") or [],
         }

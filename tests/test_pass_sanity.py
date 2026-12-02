@@ -130,6 +130,23 @@ def unprinted_meter():
     )
 
 
+def meters_facts():
+    """The transcription reads 4/4 and invents a 5/8; the facts say the page prints 3/4 once."""
+
+    def bar(number, beats, beat_type, *, quarters, printed):
+        mark = "" if printed else ' print-object="no"'
+        return (
+            f'<measure number="{number}"><attributes><divisions>4</divisions>'
+            f"<time{mark}><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>"
+            f"</attributes>{note('C', duration=4) * quarters}</measure>"
+        )
+
+    doc = build(
+        bar(1, 4, 4, quarters=3, printed=True) + bar(2, 5, 8, quarters=3, printed=False)
+    )
+    return Context(facts={"meters": [{"measure": 1, "beats": 3, "beat_type": 4}]}), doc
+
+
 def hidden_rest():
     return build(
         measure(
@@ -502,6 +519,7 @@ FACTORIES = {
     "merge_adjacent_slurs": adjacent_slurs,
     "drop_redundant_time_signatures": redundant_time,
     "normalize_unprinted_meters": unprinted_meter,
+    "apply_meters_facts": meters_facts,
     "unhide_rests": hidden_rest,
     "drop_redundant_clefs": redundant_clef_key,
     "drop_redundant_key_signatures": redundant_clef_key,
@@ -560,6 +578,7 @@ CONTRACTS = {
     "merge_adjacent_slurs": PassContract("merge_adjacent_slurs"),
     "drop_redundant_time_signatures": PassContract("drop_redundant_time_signatures"),
     "normalize_unprinted_meters": PassContract("normalize_unprinted_meters"),
+    "apply_meters_facts": PassContract("apply_meters_facts"),
     "unhide_rests": PassContract("unhide_rests"),
     "drop_redundant_clefs": PassContract("drop_redundant_clefs"),
     "drop_redundant_key_signatures": PassContract("drop_redundant_key_signatures"),

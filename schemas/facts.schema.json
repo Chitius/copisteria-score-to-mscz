@@ -102,6 +102,26 @@
         ]
       }
     },
+    "meters": {
+      "type": "array",
+      "description": "The printed meter map: one entry per time signature the page prints, in measure order. An entry states the meter that applies from that measure on; any unprinted meter change the transcription carries is dropped once a map exists.",
+      "items": {
+        "type": "object",
+        "required": ["measure", "beats", "beat_type"],
+        "additionalProperties": true,
+        "properties": {
+          "measure": {"type": "integer", "minimum": 1},
+          "beats": {"type": "integer", "minimum": 1},
+          "beat_type": {"type": "integer", "minimum": 1},
+          "page": {"type": "integer", "minimum": 1},
+          "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+          "bbox_space": {"type": "string", "enum": ["pdf-points", "image-px"]},
+          "crop": {"type": "string"},
+          "evidence": {"type": "string", "minLength": 1},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
     "parts": {
       "type": "array",
       "items": {

@@ -68,6 +68,16 @@ def validate_fact_targets(facts: dict, doc: Document) -> list[str]:
 
 def validate_facts(facts: dict) -> list[str]:
     problems: list[str] = []
+    for index, meter in enumerate(facts.get("meters") or []):
+        if not isinstance(meter, dict):
+            problems.append(f"meters[{index}]: must be an object")
+            continue
+        if not isinstance(meter.get("measure"), int) or meter["measure"] < 1:
+            problems.append(f"meters[{index}]: measure must be a positive integer")
+        for field in ("beats", "beat_type"):
+            value = meter.get(field)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                problems.append(f"meters[{index}]: {field} must be a positive integer")
     for index, mark in enumerate(facts.get("marks") or []):
         if not isinstance(mark.get("measure"), int) or mark["measure"] < 1:
             problems.append(f"marks[{index}]: measure must be a positive integer")

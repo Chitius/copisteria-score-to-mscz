@@ -1,4 +1,4 @@
-"""Pass registry: the order here is only within a phase; phases are ordered by the runner."""
+﻿"""Pass registry: the order here is only within a phase; phases are ordered by the runner."""
 
 from .analysis import ANALYSIS_PASSES, MeasureLengthReport
 from .mscx_dedupe import DISPLAY_DEDUPE_PASSES, DedupePedalSpanners, DedupeTextObjects
@@ -40,7 +40,7 @@ from .xml_clefs import DROP_REDUNDANT_CLEFS, DROP_REDUNDANT_KEYS, DropRedundantC
 from .xml_duplicates import DROP_DUPLICATE_NOTES, DropDuplicateNotes
 from .xml_credits import INJECT_CREDITS, ApplyCreditsFacts
 from .xml_empty_staves import PAD_EMPTY_STAVES, PadEmptyStaves
-from .xml_facts import ApplyMarksFacts, INJECT_PASSES
+from .xml_facts import ApplyMarksFacts, INJECT_PASSES, ApplyMetersFacts
 from .xml_forwards import NORMALIZE_FORWARDS, NORMALIZE_TUPLET_RESTS, NormalizeForwardDurations, NormalizeTupletRests
 from .xml_graces import NORMALIZE_GRACES, NormalizeGraceNotes
 from .xml_junk_voices import (
@@ -122,6 +122,7 @@ __all__ = [
     "DedupeTies",
     "DropRedundantTimeSignatures",
     "NormalizeUnprintedMeters",
+    "ApplyMetersFacts",
     "UnhideRests",
     "SanitizeSlurs",
     "FillShortMeasures",
@@ -175,3 +176,5 @@ __all__ = [
     "ANCHOR_OCTAVE_SHIFTS",
     "AnchorOctaveShifts",
 ]
+
+

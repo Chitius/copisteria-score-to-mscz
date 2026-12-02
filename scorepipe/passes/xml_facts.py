@@ -296,4 +296,95 @@ def _insert(measure: ElementTree.Element, direction: ElementTree.Element) -> Non
     measure.insert(index, direction)
 
 
-INJECT_PASSES = [ApplyMarksFacts()]
+class ApplyMetersFacts:
+    """Write the printed meter map from facts and drop the unprinted changes it supersedes.
+
+    A time signature the page prints is evidence, not a machine reading: the OMR can read a
+    four-four glyph as three-four, and it invents a meter on every continuation page to make the
+    bar lengths add up.  Once a reviewer states the map, it replaces every meter in the
+    transcription, and any signature the page does not print goes -- an unprinted one draws a grey
+    ghost in MuseScore and hides from the reader a bar that is not the length of the meter in force.
+    """
+
+    spec = PassSpec(
+        name="apply_meters_facts",
+        phase=Phase.INJECT,
+        kind=Kind.MECHANICAL,
+        owns=("printed-meters",),
+        description="write the printed meter map and drop every unprinted meter change",
+        measure="meter facts not yet reflected in the score",
+    )
+
+    def run(self, doc: Document, ctx: Context) -> PassResult:
+        entries = (ctx.facts or {}).get("meters") or []
+        pinned: dict[int, tuple[int, int]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            number = entry.get("measure")
+            beats = entry.get("beats")
+            beat_type = entry.get("beat_type")
+            if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                continue
+            if not isinstance(beats, int) or not isinstance(beat_type, int):
+                continue
+            pinned[number] = (beats, beat_type)
+        if not pinned:
+            return PassResult(changed=0)
+
+        changed = 0
+        for _part_id, part in doc.iter_parts():
+            measures = doc.part_measures(part)
+            for number, (beats, beat_type) in sorted(pinned.items()):
+                if 0 < number <= len(measures):
+                    changed += _write_meter(measures[number - 1], beats, beat_type)
+            for measure in measures:
+                changed += _drop_unprinted_meter(measure)
+        return PassResult(changed=changed)
+
+
+def _write_meter(measure: ElementTree.Element, beats: int, beat_type: int) -> int:
+    """Set the measure's time signature, keeping ``<attributes>`` in schema order."""
+    attributes = measure.find("attributes")
+    if attributes is None:
+        attributes = ElementTree.Element("attributes")
+        measure.insert(0, attributes)
+    time = attributes.find("time")
+    wanted = (str(beats), str(beat_type))
+    if time is not None:
+        current = (time.findtext("beats"), time.findtext("beat-type"))
+        extra = [child.tag for child in time if child.tag not in ("beats", "beat-type")]
+        if current == wanted and not extra and time.get("print-object") is None:
+            return 0
+        for child in list(time):
+            time.remove(child)
+        time.attrib.pop("print-object", None)
+        time.attrib.pop("symbol", None)
+    else:
+        time = ElementTree.Element("time")
+        index = next(
+            (
+                position + 1
+                for position, child in enumerate(list(attributes))
+                if child.tag in ("divisions", "key")
+            ),
+            0,
+        )
+        attributes.insert(index, time)
+    ElementTree.SubElement(time, "beats").text = wanted[0]
+    ElementTree.SubElement(time, "beat-type").text = wanted[1]
+    return 1
+
+
+def _drop_unprinted_meter(measure: ElementTree.Element) -> int:
+    attributes = measure.find("attributes")
+    time = attributes.find("time") if attributes is not None else None
+    if time is None or time.get("print-object") != "no":
+        return 0
+    attributes.remove(time)
+    if len(attributes) == 0:
+        measure.remove(attributes)
+    return 1
+
+
+INJECT_PASSES = [ApplyMarksFacts(), ApplyMetersFacts()]

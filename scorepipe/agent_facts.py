@@ -101,7 +101,7 @@ def validate_agent_facts(
     producer = payload.get("producer")
     if producer is not None and not isinstance(producer, dict):
         problems.append("producer must be an object")
-    for field in ("credits", "marks", "parts", "unresolved", "corrections"):
+    for field in ("credits", "marks", "meters", "parts", "unresolved", "corrections"):
         value = payload.get(field)
         if value is not None and not isinstance(value, list):
             problems.append(f"{field} must be an array")
@@ -171,6 +171,21 @@ def validate_agent_facts(
         beat = mark.get("beat")
         if beat is not None and (not isinstance(beat, (int, float)) or beat < 0):
             problems.append(f"{prefix}: beat must be a non-negative number")
+
+    for index, meter in enumerate(_section(payload, "meters")):
+        prefix = f"meters[{index}]"
+        _common_evidence(meter, prefix, problems, page_count)
+        if not isinstance(meter, dict):
+            continue
+        measure = meter.get("measure")
+        if not isinstance(measure, int) or isinstance(measure, bool) or measure < 1:
+            problems.append(f"{prefix}: measure must be a positive integer")
+        elif measure_count is not None and measure > measure_count:
+            problems.append(f"{prefix}: measure {measure} exceeds {measure_count}")
+        for field in ("beats", "beat_type"):
+            value = meter.get(field)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                problems.append(f"{prefix}: {field} must be a positive integer")
 
     for index, entry in enumerate(_section(payload, "parts")):
         prefix = f"parts[{index}]"
@@ -321,6 +336,7 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         "producer": {"name": "agent-visual", "pages": []},
         "credits": [],
         "marks": [],
+        "meters": [],
         "parts": [],
         "unresolved": [],
         "corrections": [],
@@ -329,6 +345,7 @@ def merge_agent_facts(parts: list[dict]) -> dict:
     seen_credits: set[tuple] = set()
     seen_marks: set[tuple] = set()
     seen_parts: set[str] = set()
+    seen_meters: set[tuple] = set()
     seen_corrections: set[tuple] = set()
     for part in normalized_parts:
         producer = part.get("producer") or {}
@@ -353,6 +370,14 @@ def merge_agent_facts(parts: list[dict]) -> dict:
                 continue
             seen_marks.add(key)
             merged["marks"].append(mark)
+        for entry in _section(part, "meters"):
+            if not isinstance(entry, dict):
+                continue
+            key = (entry.get("measure"), entry.get("beats"), entry.get("beat_type"))
+            if key in seen_meters:
+                continue
+            seen_meters.add(key)
+            merged["meters"].append(entry)
         for entry in _section(part, "parts"):
             if not isinstance(entry, dict):
                 continue

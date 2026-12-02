@@ -223,6 +223,8 @@ def validate(args: argparse.Namespace) -> int:
         print(f"warning: {warning}")
     print(f"agent facts: {len(payload.get('credits') or [])} credits, "
           f"{len(payload.get('marks') or [])} marks, "
+          f"{len(payload.get('meters') or [])} meters, "
+          f"{len(payload.get('parts') or [])} parts, "
           f"{len(payload.get('corrections') or [])} corrections, "
           f"{len(payload.get('unresolved') or [])} unresolved")
     if problems or (args.strict_bbox and bbox_warnings):
