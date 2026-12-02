@@ -85,16 +85,17 @@ def _merge(doc: Document, measure, allow_sustained: bool = True, part=None) -> b
                 if onset > cursor + 1e-6:
                     sequence.extend(_rests_for_gap(cursor, onset, divisions, staff, staff_events))
                 boundary = next((value for value in all_onsets if value > onset + 1e-6), limit)
-                duration = boundary - onset
                 pitches = []
                 for event in active:
                     if abs(event.onset - onset) > 1e-6:
                         continue
-                    if _is_tuplet_note(event.element) and abs(event.duration - duration) > 1e-6:
-                        raise ValueError("cannot retime a tuplet note")
                     pitch = _pitch(event.element)
                     if pitch and pitch not in [item[0] for item in pitches]:
                         pitches.append((pitch, event))
+                duration = _slot_duration(pitches, boundary - onset)
+                for _pitch_val, event in pitches:
+                    if _is_tuplet_note(event.element) and abs(event.duration - duration) > 1e-6:
+                        raise ValueError("cannot retime a tuplet note")
                 pitches.sort(
                     key=lambda item: (
                         item[1].element.find("notations/tuplet") is None,
@@ -138,6 +139,22 @@ def _unique_onsets(events) -> list[float]:
         if not values or abs(onset - values[-1]) > 1e-6:
             values.append(onset)
     return values
+
+
+def _slot_duration(pitches: list, span: float) -> float:
+    """Return ``span`` when it is a legal single note value; otherwise preserve the onset's shorter note duration."""
+    if not pitches:
+        return span
+    if duration_parts(Fraction(span).limit_denominator(256) / 4) is not None:
+        return span
+    candidate = max(event.duration for _, event in pitches)
+    if candidate >= span - 1e-6 or candidate <= 1e-6:
+        return span
+    if duration_parts(Fraction(candidate).limit_denominator(256) / 4) is not None:
+        return candidate
+    if all(_is_tuplet_note(event.element) and abs(event.duration - candidate) <= 1e-6 for _, event in pitches):
+        return candidate
+    return span
 
 
 def _protected_notes(notes, all_onsets: list[float], limit: float, allow_sustained: bool = True) -> set[int]:

@@ -622,6 +622,54 @@ class MergeStaffVoicesTest(unittest.TestCase):
         clef_attr = next(el for el in first.findall("attributes") if el.find("clef") is not None)
         self.assertAlmostEqual(positions[id(clef_attr)], 2.0)
 
+    def test_forward_gap_does_not_abort_homorhythmic_voice_merge(self):
+        # Divisions=16 (quarter=16, eighth=8, 64th=1). Beat 2.0 has an eighth note followed by a
+        # 5-tick (0.3125 beat) forward gap before a 64th note, making boundary - onset = 0.8125
+        # unrepresentable as a single note; MergeStaffVoices must preserve the eighth note and
+        # still merge the homorhythmic chord fragment in voice 2 into voice 1.
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            "<attributes><divisions>16</divisions>"
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            "<note><pitch><step>F</step><octave>2</octave></pitch>"
+            "<duration>16</duration><voice>1</voice><type>quarter</type></note>"
+            "<note><pitch><step>C</step><octave>4</octave></pitch>"
+            "<duration>8</duration><voice>1</voice><type>eighth</type></note>"
+            "<note><pitch><step>F</step><octave>2</octave></pitch>"
+            "<duration>8</duration><voice>1</voice><type>eighth</type></note>"
+            "<note><pitch><step>F</step><octave>2</octave></pitch>"
+            "<duration>8</duration><voice>1</voice><type>eighth</type></note>"
+            "<forward><duration>5</duration></forward>"
+            "<note><pitch><step>F</step><octave>3</octave></pitch>"
+            "<duration>1</duration><voice>1</voice><type>64th</type></note>"
+            "<note><rest/><duration>18</duration><voice>1</voice></note>"
+            "<backup><duration>64</duration></backup>"
+            "<forward><duration>16</duration></forward>"
+            "<note><pitch><step>E</step><octave>4</octave></pitch>"
+            "<duration>8</duration><voice>2</voice><type>eighth</type></note>"
+            "<note><pitch><step>F</step><octave>3</octave></pitch>"
+            "<duration>8</duration><voice>2</voice><type>eighth</type></note>"
+            "<note><rest/><duration>32</duration><voice>2</voice><type>half</type></note>"
+            "</measure>" + LAST + "</part></score-partwise>"
+        )
+        doc = Document(ElementTree.fromstring(xml))
+        result = MERGE_STAFF_VOICES.run(doc, Context())
+        self.assertEqual(result.changed, 1)
+        events = doc.events(doc.measures()[0])
+        self.assertEqual({e.voice for e in events}, {"1"})
+        beat1 = sorted(
+            e.element.findtext("pitch/step")
+            for e in events
+            if not e.rest and abs(e.onset - 1.0) < 1e-6
+        )
+        self.assertEqual(beat1, ["C", "E"])
+        beat2 = [e for e in events if not e.rest and abs(e.onset - 2.0) < 1e-6]
+        self.assertEqual([e.duration for e in beat2], [0.5])
+        run_note = [e for e in events if not e.rest and abs(e.onset - 2.8125) < 1e-6]
+        self.assertEqual([e.duration for e in run_note], [0.0625])
+
 
 if __name__ == "__main__":
     unittest.main()
