@@ -33,7 +33,11 @@ Ottava spanner of the matching type.
 
 `start`/`end` are 1-based measure numbers and 0-based quarter-note beats. Both anchors must exist;
 `end` must be at or after `start` (same-beat `start == end` is supported for single-chord `8va`/`8vb`
-marks). `page` and `bbox`/`crop` are required evidence fields.
+marks). `page` and `bbox`/`crop` are required evidence fields. When the OMR read the notes inside
+the span at their **written** staff position (because the `8va`/`8vb` was missed or typed as plain
+text), set `"shift_pitch": true` so the compiler transposes `<pitch><octave>` (`+1` for `8va`, `-1`
+for `8vb`, `+2` for `15ma`, `-2` for `15mb`) alongside inserting `<octave-shift>` — keeping the
+printed staff position unchanged while sounding shifted.
 
 MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches shifted down so they
 sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated
@@ -42,7 +46,8 @@ pitches shifted up so they sound an octave lower, `placement="below"`). Verified
 `type="up"` imports as `<subtype>8vb</subtype>`. The double-octave spellings follow the same rule
 with `size="15"`: `15ma` is `type="down"` above the staff, `15mb` is `type="up"` below it.
 Verified on MuseScore 4.6: `size="15"` imports as `<subtype>15ma</subtype>` and renders as a "15"
-bracket.
+bracket. Both `start` and `stop` `<octave-shift>` directions carry `size` so MuseScore 4 imports
+the written staff pitches accurately without double-shifting them.
 
 `22ma` / `22mb` are **refused** with a reason: MuseScore 4.6 logs "unknown octave-shift size" and
 drops the whole spanner on import (4.7 adds size 22), so the delivered score would print the notes

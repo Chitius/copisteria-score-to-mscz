@@ -74,8 +74,16 @@ layout space and leaves the reader counting a bar that is not the length of the 
 transcript that carries no map keeps the mechanical rule (drop an unprinted change that leaves the
 bar its length, show one that changes it).
 
-`measure` is 1-based; `beat` is 0-based in quarter-note beats within the measure. `placement` is
-`above` or `below`. Tempo-notation text such as `q = 72` is injected once with a `<sound tempo>`,
+`measure` is 1-based; `beat` is 0-based in quarter-note beats within the measure. Optional `staff`
+(1-based integer, default `1`) targets a specific staff within the part (e.g. `2` for piano left
+hand / bass staff). `placement` is `above` or `below`.
+
+**No raw text for dedicated notation symbols:** `validate_agent_facts` rejects `marks[].text` that
+looks like an ottava bracket (`8va`/`8vb`/`15ma`/`15mb`/`loco`), pedal mark (`Ped.`/`*`), dynamic
+(`p`..`fff`, `mp`, `mf`, `sfz`, `fp`, …), or a gradual tempo word missing `gradual` (`rit.`/`rall.`/
+`accel.`). Use the corresponding `notation_patches` op (`ottava`, `pedal`, `dynamic`) or `gradual`
+field instead; only if a reviewer intentionally wants non-functional literal text may they pass
+`"literal_text": true`. Tempo-notation text such as `q = 72` is injected once with a `<sound tempo>`,
 not duplicated as a metronome glyph. The beat-unit shorthand is expanded to the printed glyph
 before the text is written (`q = 72` → `♩ = 72`, `q. = 72` → `♩. = 72`; also `e`, `h`, `w`),
 because MuseScore prints a `<words>` text verbatim and a delivery would otherwise show a literal
@@ -239,6 +247,7 @@ A visible pitch/rhythm anomaly belongs in a separate `corrections` array, never 
 
 `merge` writes `facts-corrections.json`. It is a review queue: it is not injected into the score
 automatically, and `status` must remain `proposed` until a human accepts or rejects it (via `scripts/notation_patches.py accept --corrections ...`).
+To delete a visually confirmed OMR ghost note (e.g. a spurious ledger-line chord member), set `"kind": "delete"` and omit `"to"`: deleting a chord member removes it directly, deleting a chord head promotes the next member, and deleting a standalone note turns it into an equal-duration rest.
 
 Re-render after injection. A fact is not finished until the credit/mark appears in the expected
 place. Keep unresolved claims in the report; do not turn them into guessed facts.

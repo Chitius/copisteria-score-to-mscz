@@ -14,6 +14,17 @@ metadata:
 本文是执行任务的 agent/运维操作契约；机械修复由 `scorepipe` 完成。用户指南见
 [`README.md`](README.md)，架构说明见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。
 
+## 按需阅读路由（省 token）
+
+不必一上来通读全部 `references/*.md`（总计约 73KB）；按当前任务按需读取：
+
+| 场景 | 必读文档 | 可先跳过 |
+|---|---|---|
+| 干净矢量导出 / 单钢琴谱初跑 | 本文件快速路径 + [`references/facts.md`](references/facts.md) | `notation-patches.md`、`review.md` |
+| 出现跨页/8va/三连音/踏板/连音线缺陷 | [`references/notation-patches.md`](references/notation-patches.md) | — |
+| 视觉校对坐标、excerpt、`page_probe` 用法 | [`references/agent-review.md`](references/agent-review.md) | — |
+| `review.py` 拦截/对照图分档/交付打包 | [`references/review.md`](references/review.md) / [`references/delivery.md`](references/delivery.md) | `omr.md` |
+
 ## 硬性规则
 
 - **没有干净 verifier，不宣布交付**；有视觉交付时还必须重新渲染并打开检查。退出码为 0 不够。
@@ -98,20 +109,21 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 
 文字层只是 producer，不是 ground truth。添加 facts 前读
 [`references/facts.md`](references/facts.md)。每条 credit/mark/part 必须有 `page`、`evidence` 和
-`bbox`/`crop`；`rit.`、`rall.`、`accel.` 等渐进速度术语还必须提供 `gradual`；谱面没印节拍器数字的速度词（`Vivace`、`Andante`…）必须提供 `tempo_word`，否则在 MuseScore 里只是纯文字、没有速度效力；谱面印成 `cresc. ----` / `dim. ----` 的带虚线文字必须提供 `"dashes": true`（跨度用 `length_measures`），否则虚线丢失；多 `<part>` 乐谱可通过 `parts` 指定各声部名称、简称与乐器预设/GM 音色。
+`bbox`/`crop`；`rit.`、`rall.`、`accel.` 等渐进速度术语还必须提供 `gradual`；谱面没印节拍器数字的速度词（`Vivace`、`Andante`…）必须提供 `tempo_word`，否则在 MuseScore 里只是纯文字、没有速度效力；谱面印成 `cresc. ----` / `dim. ----` 的带虚线文字必须提供 `"dashes": true`（跨度用 `length_measures`），否则虚线丢失；**凡有对应 `notation_patches` op 的记号（`8va`/`8vb`/`15ma`/`15mb`、`Ped.`/`*`、力度 `mf`/`pp` 等）严禁以裸文字 `marks[].text` 注入**（除非人工明确要保留非功能性手打文字并显式写 `"literal_text": true`）；升级 OMR 漏检或手打 `8va` 时请用 `ottava` patch 并按需加 `"shift_pitch": true` 同步移高音符发声八度。多 `<part>` 乐谱可通过 `parts` 指定各声部名称、简称与乐器预设/GM 音色。
 
 ```bash
 # 3.1 准备源页图与 manifest（含 pdf_sha256 / dpi / 像素尺寸）
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 
-# 3.2 宏观→微观校谱：先看当页语义摘要与双向网格，再局部放大并实测紧致 bbox
+# 3.2 宏观→微观校谱：先整页看轮廓 + 当页摘要，再用 systems/stack/crop 信号驱动定向核查（不必逐小节盲裁）
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
+python scripts/page_probe.py systems --pages-dir review/facts --page 1 --json
 python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png
 # （仅矢量 PDF）先让工具列出 8va/15ma 括号、cresc./rit. 虚线与 Ped. 实线踏板证据（均为 proposed），
 # 再用 crop/ink-bbox/annotate 逐条核实，不要凭此直接写 patch
 python scripts/page_probe.py vector-spans --pdf "score.pdf" --page 1 --json
-python scripts/page_probe.py crop --pages-dir review/facts --page 1 --bbox 60 60 300 180 --zoom 2 -o review/facts/crop-p1.png
-python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox 60 60 300 180 --json
+python scripts/page_probe.py crop --pages-dir review/facts --page 1 --system 1 --zoom 2 -o review/facts/crop-p1-s1.png
+python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox "60,60,300,180" --json
 
 # 3.3 严格校验并合并（含 bbox 墨迹/检出框检查与页覆盖）
 python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages 2 --dets-dir out/score/work/pages --strict-bbox
@@ -120,7 +132,8 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 ```
 
 标准视觉校谱方法论（**宏观→微观：先 `excerpt` + `grid`，再 `crop` / `ink-bbox` / `columns`**）与 `page_probe.py` 子命令速查表见 [`references/agent-review.md`](references/agent-review.md)：不要手写一次性脚本翻整份 `score.musicxml` 或眼估 `bbox`，保留原谱 credit 印刷前缀并按左右侧标注 `justify`；若使用像素坐标必须显式写 `"bbox_space": "image-px"`。`merge --pages N` 检查页覆盖并写出 `facts-corrections.json` 与 `facts-report.json`（含 `bbox_warnings`）。
-音高/八度/时值 `corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
+音高/八度/时值/删除（`kind: "delete"` 删除已核实不存在的 OMR 幽灵音符，不写 `to`）`corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
+此外流水线会在 `report.json` 的 `analysis` 及 `review-report.json` 的 `advisories` 中自动报告 `extreme-chord-span`（和弦跨度 > 2 个八度）与 `extreme-ledger-lines`（单音 > 6 条加线）只读提示；矢量 PDF 还可用 `page_probe.py notehead-audit --pdf ... --musicxml ... --pages-dir ...` 做全局音符头计数核对。
 
 `ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie` 和 `slur`（均为精确双端 add/replace/remove）使用音符锚点 patch，不用像素范围直接改谱：
 
@@ -138,6 +151,11 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 ### 4. 运行 review 与视觉复核
 
 ```bash
+# 快速迭代检查（跳过 mechanical/forced/confidence/sheets，仅作 interim 验证，不可作最终交付）
+python scripts/review.py "score.pdf" --pages path/to/omr-pages \
+  --facts-dir review/facts --outdir review/score --fast
+
+# 完整交付验收
 python scripts/review.py "score.pdf" --pages path/to/omr-pages \
   --facts-dir review/facts --patches review/patches.accepted.json --outdir review/score
 ```

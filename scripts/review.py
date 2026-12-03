@@ -122,12 +122,24 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="explicitly allow skipped mechanical/forced artifacts (still recorded as interim)",
     )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="fast interim check: skip mechanical baseline, forced-truncation, confidence map, "
+        "and proof sheets (implies --allow-incomplete-delivery; not a final delivery)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.fast:
+        args.no_mechanical = True
+        args.no_forced_truncation = True
+        args.no_confidence = True
+        args.no_sheets = True
+        args.allow_incomplete_delivery = True
     try:
         parse_accepted_verifier_specs(args.accept_verifier)
     except ValueError as exc:

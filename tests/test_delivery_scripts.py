@@ -527,6 +527,73 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         self.assertIn("--score", sheet_call)
         self.assertEqual(Path(sheet_call[sheet_call.index("--score") + 1]).name, "score.mscz")
 
+    def test_fast_flag_skips_heavy_stages_and_marks_interim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            pages = work / "pages"
+            pages.mkdir()
+            (pages / "p01.musicxml").write_text(
+                '<score-partwise><part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list>'
+                '<part id="P1"><measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
+                '<duration>4</duration><type>whole</type></note></measure></part></score-partwise>',
+                encoding="utf-8",
+            )
+            facts = work / "facts"
+            facts.mkdir()
+            (facts / "agent-page01.json").write_text(
+                json.dumps({"producer": {"name": "agent-visual", "pages": [1]}}),
+                encoding="utf-8",
+            )
+            source = work / "source.pdf"
+            source.write_bytes(b"draft")
+            outdir = work / "out"
+            calls = []
+
+            def fake_run(command, cwd):
+                calls.append(command)
+                if "scorepipe.cli" in command:
+                    musicxml = Path(command[command.index("-o") + 1])
+                    musicxml.parent.mkdir(parents=True, exist_ok=True)
+                    musicxml.write_text("musicxml", encoding="utf-8")
+                    Path(command[command.index("--report") + 1]).write_text(
+                        json.dumps({"verifier": []}), encoding="utf-8"
+                    )
+                    if "--mscz-out" in command:
+                        Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
+                    return 0
+                Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+                return 0
+
+            with (
+                patch.object(review_script, "_pdf_pages", return_value=1),
+                patch.object(review_script, "_render_pages", return_value=1),
+                patch.object(review_script, "find_musescore", return_value="musescore"),
+                patch.object(review_script, "_run", side_effect=fake_run),
+                patch.object(review_script, "_confidence_map") as mock_conf,
+            ):
+                code = review_script.main(
+                    [
+                        str(source),
+                        "--pages",
+                        str(pages),
+                        "--facts-dir",
+                        str(facts),
+                        "--outdir",
+                        str(outdir),
+                        "--musescore",
+                        "musescore",
+                        "--fast",
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            mock_conf.assert_not_called()
+            report = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["interim"])
+            self.assertIsNone(report["mechanical"])
+            self.assertIsNone(report.get("forced_truncation"))
+            self.assertFalse(any("review_sheet.py" in part for cmd in calls for part in cmd))
+
 
 class TimingReportTest(_TempWorkMixin, unittest.TestCase):
     def test_timing_delta_lists_introduced_and_resolved(self):

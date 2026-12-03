@@ -250,6 +250,91 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
             self.assertEqual(apply_res.returncode, 1)
             self.assertIn("musicxml_sha256 mismatch", apply_res.stdout)
 
+    def test_bbox_string_systems_crop_stack_and_excerpt_page_plus_measures(self):
+        from PIL import Image, ImageDraw
+
+        def run_probe(*args: str):
+            return subprocess.run(
+                [sys.executable, str(PAGE_PROBE), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            img_path = work / "page-1.png"
+            im = Image.new("RGB", (1000, 700), (255, 255, 255))
+            draw = ImageDraw.Draw(im)
+            for top in (60, 360):
+                for staff in range(2):
+                    base = top + staff * 80
+                    for line in range(5):
+                        y = base + line * 9
+                        draw.line((40, y, 940, y), fill=(0, 0, 0), width=2)
+                for bx in (40, 480, 940):
+                    draw.line((bx, top, bx, top + 80 + 36), fill=(0, 0, 0), width=3)
+            im.save(img_path, dpi=(150, 150))
+
+            # 1) String --bbox forms
+            crop_str = work / "crop-str.png"
+            res_str = run_probe("crop", "--image", str(img_path), "--bbox", "10,20,110,120", "-o", str(crop_str))
+            self.assertEqual(res_str.returncode, 0, res_str.stderr)
+            self.assertTrue(crop_str.is_file())
+
+            crop_bad = work / "crop-bad.png"
+            res_bad = run_probe("crop", "--image", str(img_path), "--bbox", "10,20,30", "-o", str(crop_bad))
+            self.assertNotEqual(res_bad.returncode, 0)
+
+            # 2) systems --json
+            res_sys = run_probe("systems", "--image", str(img_path), "--json")
+            self.assertEqual(res_sys.returncode, 0, res_sys.stderr)
+            sys_payload = json.loads(res_sys.stdout)
+            self.assertEqual(sys_payload["system_count"], 2)
+
+            # 3) crop --system & out-of-range
+            crop_sys = work / "crop-sys2.png"
+            res_c2 = run_probe("crop", "--image", str(img_path), "--system", "2", "-o", str(crop_sys))
+            self.assertEqual(res_c2.returncode, 0, res_c2.stderr)
+            self.assertTrue(crop_sys.is_file())
+            res_oob = run_probe("crop", "--image", str(img_path), "--system", "99", "-o", str(work / "oob.png"))
+            self.assertNotEqual(res_oob.returncode, 0)
+
+            # 4) stack --system and --src-system/--dst-system
+            stack_out = work / "stack-sys.png"
+            res_st = run_probe(
+                "stack",
+                "--src-image", str(img_path),
+                "--dst-image", str(img_path),
+                "--src-system", "1",
+                "--dst-system", "2",
+                "-o", str(stack_out),
+            )
+            self.assertEqual(res_st.returncode, 0, res_st.stderr)
+            self.assertTrue(stack_out.is_file())
+
+            # 5) excerpt --page + --measures (with and without --pages-dir)
+            pages_dir = work / "pages"
+            pages_dir.mkdir()
+            p1_xml = pages_dir / "s_p01.musicxml"
+            mxml = work / "score.musicxml"
+            measures = "".join(f'<measure number="{i}"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note></measure>' for i in range(1, 5))
+            p1_xml.write_text(f'<score-partwise><part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list><part id="P1">{measures}</part></score-partwise>', encoding="utf-8")
+            mxml.write_text(p1_xml.read_text(encoding="utf-8"), encoding="utf-8")
+
+            res_exc = run_probe(
+                "excerpt", "--musicxml", str(mxml), "--page", "1", "--measures", "2-3", "--pages-dir", str(pages_dir), "--json"
+            )
+            self.assertEqual(res_exc.returncode, 0, res_exc.stderr)
+            exc_payload = json.loads(res_exc.stdout)
+            self.assertEqual(exc_payload["page"], 1)
+            self.assertEqual(exc_payload["page_measures"], [1, 4])
+            self.assertEqual([m["number"] for m in exc_payload["measures_summary"]], ["2", "3"])
+
+            res_exc2 = run_probe("excerpt", "--musicxml", str(mxml), "--page", "1", "--measures", "2-3", "--summary")
+            self.assertEqual(res_exc2.returncode, 0, res_exc2.stderr)
+            self.assertIn("page=1", res_exc2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

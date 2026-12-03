@@ -51,21 +51,23 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 | Review task | Subcommand | Typical flags |
 |---|---|---|
-| Page attributes & measure summary | `excerpt` | `--musicxml ... --pages-dir ... --page N --summary` |
-| Exact XML for suspect bars | `excerpt` | `--musicxml ... --measures A-B [-o out.xml]` |
+| Page attributes & measure summary | `excerpt` | `--musicxml ... --pages-dir ... --page N [--measures A-B] --summary` |
+| Exact XML for suspect bars | `excerpt` | `--musicxml ... --measures A-B [--page N] [-o out.xml]` |
+| Detect staff systems & crop boxes | `systems` | `--pages-dir ... --page N [--json]` |
 | Coarse X+Y coordinate lookup | `grid` | `--pages-dir ... --page N [--step 100] -o grid.png` |
-| Zoomed visual check | `crop` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --zoom 2 -o crop.png` |
-| Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
-| Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --json` |
-| Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox X0 Y0 X1 Y1 --step 50 --zoom 2 -o ruler.png` |
+| Zoomed visual check | `crop` | `--pages-dir ... --page N (--bbox "X0,Y0,X1,Y1" \| --system N) --zoom 2 -o crop.png` |
+| Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
+| Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
+| Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --step 50 --zoom 2 -o ruler.png` |
 | OMR notehead / barline query | `notes` | `--dets-dir ... --page N [--x0 X0 --y0 Y0 --x1 X1 --y1 Y1] [--cls-prefix note] [--json]` |
 | OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... [-o overlay.png] [--bbox ...] [--zoom 2] [--start-measure M]` |
-| Top-over-bottom source vs render diff | `stack` | `--src-image ... --src-bbox ... --dst-image ... --dst-bbox ... -o stack.png` |
+| Top-over-bottom source vs render diff | `stack` | `--src-image ... --dst-image ... (--system N \| --src-system S --dst-system D \| --src-bbox ... --dst-bbox ...) -o stack.png` |
 | Dashed 8va/15ma brackets and `cresc.`/`rit.` lines, plus solid `Ped.` pedal lines, in a **vector** PDF | `vector-spans` | `--pdf score.pdf --page N [--json]` |
 | Every direction of a score, with the tick it plays at | `directions` | `--musicxml ... [--measure A-B] [--kind octave-shift] [--json]` |
 | One measure's element stream: cursor, notes, directions, backups | `events` | `--musicxml ... --measure N [--json]` |
 | Spanner start and end, in measures and beats | `spanners` | `--mscz score.mscz [--measure A-B] [--json]` |
 | Tuplet ratios the score contains | `tuplets` | `--mscz score.mscz [--json]` |
+| Vector-PDF notehead count audit (SMuFL & MScore2) | `notehead-audit` | `--pdf score.pdf [--musicxml score.musicxml --pages-dir ...] [--json]` |
 
 `vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
 reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is

@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 from pathlib import Path
+from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -33,6 +36,7 @@ if str(ROOT) not in sys.path:
 from scorepipe.bbox_probe import (  # noqa: E402
     annotate_page,
     crop_page,
+    detect_page_systems,
     discover_detection_paths,
     discover_page_images,
     ink_bbox,
@@ -41,6 +45,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     render_ruler,
     scan_ink_columns,
     stack_crops,
+    system_crop_box,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
@@ -53,6 +58,7 @@ from scorepipe.notation_probe import (  # noqa: E402
     tuplet_ratios,
 )
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
+from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
 from scorepipe.vector_spans import probe_pdf  # noqa: E402
 
 harden_stdout()
@@ -141,12 +147,46 @@ def _add_page_source_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
 
 
+def _parse_bbox(
+    raw: Sequence[str] | str | None, *, flag: str = "--bbox"
+) -> tuple[float, float, float, float] | None:
+    """Parse 4 numbers from either 4 CLI args or one comma/space-separated string."""
+    if raw is None:
+        return None
+    joined = raw if isinstance(raw, str) else " ".join(str(item) for item in raw)
+    stripped = joined.strip().strip("[]()")
+    parts = [token for token in re.split(r"[\s,]+", stripped) if token]
+    if len(parts) != 4:
+        raise ValueError(
+            f"{flag} expects 4 numbers (e.g. 45 132 145 158 or '45,132,145,158'), got {raw!r}"
+        )
+    values: list[float] = []
+    for token in parts:
+        try:
+            val = float(token)
+        except ValueError as exc:
+            raise ValueError(f"{flag}: invalid float {token!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"{flag}: non-finite value {token!r}")
+        values.append(val)
+    return (values[0], values[1], values[2], values[3])
+
+
 def _cmd_crop(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    if (bbox is None) == (args.system is None):
+        raise ValueError("crop requires exactly one of --bbox or --system")
+    if args.system is not None:
+        box = system_crop_box(image, args.system, dpi=args.dpi)
+        bbox_space = "image-px"
+    else:
+        box = bbox
+        bbox_space = args.bbox_space
     out_img = crop_page(
         image,
-        args.bbox,
-        bbox_space=args.bbox_space,
+        box,
+        bbox_space=bbox_space,
         dpi=args.dpi,
         zoom=args.zoom,
     )
@@ -159,9 +199,10 @@ def _cmd_crop(args: argparse.Namespace) -> int:
 
 def _cmd_ruler(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
     out_img = render_ruler(
         image,
-        args.bbox,
+        bbox,
         bbox_space=args.bbox_space,
         dpi=args.dpi,
         step=args.step,
@@ -176,9 +217,10 @@ def _cmd_ruler(args: argparse.Namespace) -> int:
 
 def _cmd_grid(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
     out_img = render_grid(
         image,
-        args.bbox,
+        bbox,
         bbox_space=args.bbox_space,
         dpi=args.dpi,
         step=args.step,
@@ -193,9 +235,10 @@ def _cmd_grid(args: argparse.Namespace) -> int:
 
 def _cmd_columns(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
     runs = scan_ink_columns(
         image,
-        args.bbox,
+        bbox,
         bbox_space=args.bbox_space,
         dpi=args.dpi,
         threshold=args.threshold,
@@ -214,9 +257,10 @@ def _cmd_columns(args: argparse.Namespace) -> int:
 
 def _cmd_ink_bbox(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
     found = ink_bbox(
         image,
-        args.bbox,
+        bbox,
         bbox_space=args.bbox_space,
         dpi=args.dpi,
         threshold=args.threshold,
@@ -257,7 +301,7 @@ def _cmd_annotate(args: argparse.Namespace) -> int:
     out_img = annotate_page(
         image,
         dets,
-        bbox=args.bbox,
+        bbox=_parse_bbox(args.bbox, flag="--bbox"),
         bbox_space=args.bbox_space,
         dpi=args.dpi,
         zoom=args.zoom,
@@ -270,14 +314,49 @@ def _cmd_annotate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_systems(args: argparse.Namespace) -> int:
+    image = _resolve_page_image(args)
+    info = detect_page_systems(image, dpi=args.dpi)
+    if args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
+    print(f"image={info['image']} ({info['width_px']}x{info['height_px']}px, dpi={info['dpi']}) systems={info['system_count']}")
+    for row in info["systems"]:
+        print(
+            f"  system {row['system']}: bbox_pt={row['bbox_pt']} crop_pt={row['crop_pt']} "
+            f"measures~={row['measures_estimated']}"
+        )
+    return 0
+
+
 def _cmd_stack(args: argparse.Namespace) -> int:
+    src_sys = args.src_system if args.src_system is not None else args.system
+    dst_sys = args.dst_system if args.dst_system is not None else args.system
+    src_bbox = _parse_bbox(args.src_bbox, flag="--src-bbox")
+    dst_bbox = _parse_bbox(args.dst_bbox, flag="--dst-bbox")
+    if (src_bbox is None) == (src_sys is None):
+        raise ValueError("stack source requires exactly one of --src-bbox or --system/--src-system")
+    if (dst_bbox is None) == (dst_sys is None):
+        raise ValueError("stack destination requires exactly one of --dst-bbox or --system/--dst-system")
+    if src_sys is not None:
+        src_box = system_crop_box(args.src_image, src_sys, dpi=args.src_dpi)
+        src_space = "image-px"
+    else:
+        src_box = src_bbox
+        src_space = args.src_bbox_space
+    if dst_sys is not None:
+        dst_box = system_crop_box(args.dst_image, dst_sys, dpi=args.dst_dpi)
+        dst_space = "image-px"
+    else:
+        dst_box = dst_bbox
+        dst_space = args.dst_bbox_space
     out_img = stack_crops(
         args.src_image,
-        args.src_bbox,
+        src_box,
         args.dst_image,
-        args.dst_bbox,
-        src_bbox_space=args.src_bbox_space,
-        dst_bbox_space=args.dst_bbox_space,
+        dst_box,
+        src_bbox_space=src_space,
+        dst_bbox_space=dst_space,
         src_dpi=args.src_dpi,
         dst_dpi=args.dst_dpi,
         width=args.width,
@@ -300,16 +379,21 @@ def _parse_measure_range(spec: str) -> tuple[int, int]:
 
 def _cmd_excerpt(args: argparse.Namespace) -> int:
     page_num = args.page
-    if page_num is not None:
-        if not args.pages_dir:
-            raise RuntimeError("--page requires --pages-dir to resolve page measure boundaries")
+    page_range: list[int] | None = None
+    if page_num is None and not args.measures:
+        raise ValueError("excerpt requires --measures and/or --page")
+    if page_num is not None and args.pages_dir:
         ranges = page_measure_ranges(args.pages_dir)
         entry = next((item for item in ranges if item["page"] == page_num), None)
         if entry is None:
             raise RuntimeError(f"page {page_num} out of range 1..{len(ranges)}")
-        start_measure, end_measure = entry["start_measure"], entry["end_measure"]
-    else:
+        page_range = [entry["start_measure"], entry["end_measure"]]
+    if args.measures:
         start_measure, end_measure = _parse_measure_range(args.measures)
+    else:
+        if page_range is None:
+            raise RuntimeError("--page without --measures requires --pages-dir to resolve page measure boundaries")
+        start_measure, end_measure = page_range[0], page_range[1]
 
     excerpt = extract_review_excerpt(
         args.musicxml,
@@ -319,6 +403,8 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
         part_id=args.part,
         source_pdf=args.pdf,
     )
+    if page_range is not None:
+        excerpt["page_measures"] = page_range
     if args.json:
         payload = {k: v for k, v in excerpt.items() if k != "xml"}
         text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -331,9 +417,12 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
         key_str = f"fifths={key['fifths']}" if key else "none"
         time = inh.get("time")
         time_str = f"{time['beats']}/{time['beat_type']}" if time else "none"
+        page_label = f"page={page_num}"
+        if page_range is not None:
+            page_label += f", page_measures={page_range[0]}-{page_range[1]}"
         lines = [
             f"excerpt part={excerpt['part']} measures={start_measure}-{end_measure} "
-            f"(page={page_num}) musicxml_sha256={excerpt['musicxml_sha256'][:12]}..."
+            f"({page_label}) musicxml_sha256={excerpt['musicxml_sha256'][:12]}..."
         ]
         if excerpt.get("source_pdf_sha256"):
             lines[0] += f" pdf_sha256={excerpt['source_pdf_sha256'][:12]}..."
@@ -504,20 +593,70 @@ def _cmd_tuplets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_notehead_audit(args: argparse.Namespace) -> int:
+    report = audit_pdf_noteheads(
+        args.pdf,
+        musicxml_path=args.musicxml,
+        pages_dir=args.pages_dir,
+        pdftotext=args.pdftotext,
+    )
+    if args.json:
+        text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    elif not report["vector_layer"]:
+        text = f"vector_layer: NO ({report.get('note', 'no vector noteheads')})\n"
+    else:
+        lines = [
+            f"vector_layer: YES (encoding={report['encoding']}, pages={report['page_count']}, "
+            f"pdf_noteheads={report['total_pdf_noteheads']})"
+        ]
+        for row in report["pages"]:
+            omr = row.get("omr_notes")
+            omr_str = (
+                f"  omr={omr:<5} ties={row.get('omr_tie_stops', 0):<3} diff={row['diff']:+d}"
+                if omr is not None
+                else ""
+            )
+            flag = "  [POSSIBLE DROP]" if row.get("possible_dropped_notes") else ""
+            lines.append(
+                f"  p{row['page']:02d}: pdf={row['pdf_noteheads']:<5} "
+                f"(w={row['whole']}, h={row['half']}, b={row['black']}){omr_str}{flag}"
+            )
+        if "total_omr_notes" in report:
+            lines.append(
+                f"total: pdf={report['total_pdf_noteheads']} omr={report['total_omr_notes']} "
+                f"ties={report['total_omr_tie_stops']} diff={report.get('total_diff', 0):+d}"
+            )
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_crop = sub.add_parser("crop", help="crop a coordinate box from a page PNG")
+    p_crop = sub.add_parser("crop", help="crop a coordinate box or 1-based system from a page PNG")
     _add_page_source_args(p_crop)
-    p_crop.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_crop.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
+    p_crop.add_argument("--system", type=int, help="1-based staff system index to crop")
     p_crop.add_argument("--zoom", type=float, default=1.0)
     p_crop.add_argument("-o", "--output", required=True)
     p_crop.set_defaults(func=_cmd_crop)
 
+    p_sys = sub.add_parser("systems", help="detect staff system bands and crop boxes on a page PNG")
+    _add_page_source_args(p_sys)
+    p_sys.add_argument("--json", action="store_true")
+    p_sys.set_defaults(func=_cmd_systems)
+
     p_ruler = sub.add_parser("ruler", help="crop a band and overlay an x-ruler")
     _add_page_source_args(p_ruler)
-    p_ruler.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ruler.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
     p_ruler.add_argument("--step", type=float, default=50.0)
     p_ruler.add_argument("--zoom", type=float, default=2.0)
     p_ruler.add_argument("-o", "--output", required=True)
@@ -525,7 +664,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_grid = sub.add_parser("grid", help="draw a bidirectional (x+y) coordinate grid onto a page or crop")
     _add_page_source_args(p_grid)
-    p_grid.add_argument("--bbox", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"))
+    p_grid.add_argument("--bbox", nargs="+", metavar="COORD")
     p_grid.add_argument("--step", type=float, default=100.0)
     p_grid.add_argument("--zoom", type=float, default=1.0)
     p_grid.add_argument("-o", "--output", required=True)
@@ -533,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_cols = sub.add_parser("columns", help="scan horizontal ink runs inside a band")
     _add_page_source_args(p_cols)
-    p_cols.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_cols.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
     p_cols.add_argument("--threshold", type=int, default=128)
     p_cols.add_argument("--min-gap", type=float, default=8.0)
     p_cols.add_argument("--json", action="store_true")
@@ -541,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ink = sub.add_parser("ink-bbox", help="report tight ink bbox inside a window")
     _add_page_source_args(p_ink)
-    p_ink.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ink.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
     p_ink.add_argument("--threshold", type=int, default=128)
     p_ink.add_argument("--json", action="store_true")
     p_ink.set_defaults(func=_cmd_ink_bbox)
@@ -564,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     ann_dets = p_ann.add_mutually_exclusive_group(required=True)
     ann_dets.add_argument("--dets", help="path to dets_*.json")
     ann_dets.add_argument("--dets-dir", help="directory containing *_pNN.dets_*.json")
-    p_ann.add_argument("--bbox", nargs=4, type=float, metavar=("X0", "Y0", "X1", "Y1"))
+    p_ann.add_argument("--bbox", nargs="+", metavar="COORD")
     p_ann.add_argument("--zoom", type=float, default=1.0)
     p_ann.add_argument("--start-measure", type=int)
     p_ann.add_argument("-o", "--output", required=True)
@@ -572,11 +711,14 @@ def main(argv: list[str] | None = None) -> int:
 
     p_stack = sub.add_parser("stack", help="stack source crop above rendered crop")
     p_stack.add_argument("--src-image", required=True)
-    p_stack.add_argument("--src-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--src-bbox", nargs="+", metavar="COORD")
     p_stack.add_argument("--src-bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
     p_stack.add_argument("--dst-image", required=True)
-    p_stack.add_argument("--dst-bbox", nargs=4, type=float, required=True, metavar=("X0", "Y0", "X1", "Y1"))
+    p_stack.add_argument("--dst-bbox", nargs="+", metavar="COORD")
     p_stack.add_argument("--dst-bbox-space", choices=("pdf-points", "image-px"), default="pdf-points")
+    p_stack.add_argument("--system", type=int, help="1-based staff system index for both source and destination")
+    p_stack.add_argument("--src-system", type=int, help="1-based staff system index in source image")
+    p_stack.add_argument("--dst-system", type=int, help="1-based staff system index in destination image")
     p_stack.add_argument("--src-dpi", type=float, default=None, help="source page dpi (default: infer, else 150)")
     p_stack.add_argument("--dst-dpi", type=float, default=None, help="delivered page dpi (default: infer, else 150)")
     p_stack.add_argument("--width", type=int, default=1800)
@@ -585,9 +727,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_exc = sub.add_parser("excerpt", help="export a <review> MusicXML excerpt for a page or measure range")
     p_exc.add_argument("--musicxml", required=True, help="merged/repaired score.musicxml")
-    exc_sel = p_exc.add_mutually_exclusive_group(required=True)
-    exc_sel.add_argument("--measures", help="single measure N or inclusive range A-B")
-    exc_sel.add_argument("--page", type=int, help="1-based page number (requires --pages-dir)")
+    p_exc.add_argument("--measures", help="single measure N or inclusive range A-B")
+    p_exc.add_argument("--page", type=int, help="1-based page number (requires --pages-dir when --measures is omitted)")
     p_exc.add_argument("--pages-dir", help="directory of per-page OMR MusicXML files")
     p_exc.add_argument("--pdf", help="optional source PDF for source_pdf_sha256")
     p_exc.add_argument("--part", help="optional part id (default: first part)")
@@ -631,6 +772,18 @@ def main(argv: list[str] | None = None) -> int:
     p_tup.add_argument("--mscz", required=True, help="MuseScore archive (.mscz)")
     p_tup.add_argument("--json", action="store_true", help="print the counts as JSON")
     p_tup.set_defaults(func=_cmd_tuplets)
+
+    p_nh = sub.add_parser(
+        "notehead-audit",
+        help="audit vector-PDF notehead counts (SMuFL & MuseScore 2) optionally against MusicXML",
+    )
+    p_nh.add_argument("--pdf", required=True, help="source PDF")
+    p_nh.add_argument("--musicxml", help="optional MusicXML to compare pitched note counts")
+    p_nh.add_argument("--pages-dir", help="optional per-page OMR XML directory for per-page mapping")
+    p_nh.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    p_nh.add_argument("--json", action="store_true", help="print report as JSON")
+    p_nh.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_nh.set_defaults(func=_cmd_notehead_audit)
 
     args = parser.parse_args(argv)
     try:

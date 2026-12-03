@@ -668,3 +668,70 @@ def discover_detection_image_sizes(directory: str | Path) -> dict[int, tuple[int
                 except Exception:  # noqa: BLE001 - optional hint only
                     continue
     return sizes
+
+
+def detect_page_systems(image_path: str | Path, *, dpi: float | None = None) -> dict:
+    """Detect staff systems on a page image, returning pixel & PDF-point bounding boxes."""
+    import numpy as np
+    from PIL import Image
+
+    from .proof_sheet.geometry import detect_rows
+
+    with Image.open(image_path) as opened:
+        im = opened.convert("RGB")
+        dpi_val = resolve_dpi(dpi, opened, "pdf-points")
+    scale = px_per_pt(dpi_val)
+    rows, systems, _ = detect_rows(im)
+    gray = np.asarray(im.convert("L"), dtype=np.uint8)
+    ink = gray < 190
+    entries: list[dict] = []
+    for idx, (top, bottom) in enumerate(systems):
+        band = ink[max(0, top) : min(im.height, bottom + 1), :]
+        cols = np.nonzero(band.any(axis=0))[0]
+        x0 = int(cols[0]) if len(cols) else 0
+        x1 = int(cols[-1]) + 1 if len(cols) else im.width
+        h = max(1, bottom - top)
+        cy0 = max(0, top - round(h * 0.45))
+        cy1 = min(im.height, bottom + round(h * 0.35))
+        if idx > 0:
+            cy0 = max(cy0, (systems[idx - 1][1] + top) // 2)
+        if idx + 1 < len(systems):
+            cy1 = min(cy1, (bottom + systems[idx + 1][0]) // 2)
+        cx0 = max(0, x0 - round(im.width * 0.02))
+        cx1 = min(im.width, x1 + round(im.width * 0.02))
+        bbox_px = [int(x0), int(top), int(x1), int(bottom)]
+        crop_px = [int(cx0), int(cy0), int(cx1), int(cy1)]
+        entries.append(
+            {
+                "system": idx + 1,
+                "bbox_px": bbox_px,
+                "crop_px": crop_px,
+                "bbox_pt": [round(v / scale, 2) for v in bbox_px],
+                "crop_pt": [round(v / scale, 2) for v in crop_px],
+                "measures_estimated": len(rows[idx]) if idx < len(rows) else 0,
+            }
+        )
+    return {
+        "image": str(image_path),
+        "width_px": im.width,
+        "height_px": im.height,
+        "dpi": dpi_val,
+        "system_count": len(entries),
+        "systems": entries,
+    }
+
+
+def system_crop_box(
+    image_path: str | Path, system: int, *, dpi: float | None = None
+) -> tuple[int, int, int, int]:
+    """Return the padded pixel crop box ``(x0, y0, x1, y1)`` for a 1-based ``system``."""
+    if system < 1:
+        raise ValueError(f"--system must be >= 1, got {system}")
+    info = detect_page_systems(image_path, dpi=dpi)
+    systems = info["systems"]
+    if system > len(systems):
+        raise ValueError(
+            f"--system {system} out of range: detected {len(systems)} system(s) in {image_path}"
+        )
+    box = systems[system - 1]["crop_px"]
+    return (int(box[0]), int(box[1]), int(box[2]), int(box[3]))
