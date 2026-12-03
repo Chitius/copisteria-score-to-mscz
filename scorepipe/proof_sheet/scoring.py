@@ -76,6 +76,25 @@ def reconcile_page_measure_counts(
     ]
 
 
+def _nearest_system(center_y: float, systems: Sequence[tuple[int, int]]) -> int | None:
+    """System index for ``center_y``, allowing ledger lines outside the outer staff lines."""
+    if not systems:
+        return None
+    for index, (top, bottom) in enumerate(systems):
+        if top <= center_y <= bottom:
+            return index
+    best_index, best_dist = min(
+        (
+            (index, (top - center_y) if center_y < top else (center_y - bottom))
+            for index, (top, bottom) in enumerate(systems)
+        ),
+        key=lambda item: item[1],
+    )
+    band_h = max(1, systems[best_index][1] - systems[best_index][0])
+    max_reach = max(30.0, band_h * 0.85)
+    return best_index if best_dist <= max_reach else None
+
+
 def measure_scores(
     reading: Path,
     systems: Sequence[tuple[int, int]],
@@ -116,10 +135,7 @@ def measure_scores(
             continue
         _, y0, _, y1 = change["box"]
         center_y = (y0 + y1) / 2 - origin_y
-        system = next(
-            (index for index, (top, bottom) in enumerate(systems) if top - 6 <= center_y <= bottom + 6),
-            None,
-        )
+        system = _nearest_system(center_y, systems)
         if system is None:
             unplaced += 1
             continue

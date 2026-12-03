@@ -27,10 +27,7 @@ def ink_mask(image, max_width: int = DETECT_WIDTH):
     return numpy.asarray(image.convert("L")) < 160, 1.0 / scale
 
 
-def staff_bands(ink, width: int) -> list[tuple[int, int]]:
-    """Rows that are mostly ink are staff lines; consecutive ones group into staves."""
-    numpy = _numpy()
-    rows = numpy.nonzero(ink.sum(axis=1) > width * 0.45)[0]
+def _group_consecutive_rows(rows) -> list[list[int]]:
     if len(rows) == 0:
         return []
     groups = [[int(rows[0])]]
@@ -39,19 +36,86 @@ def staff_bands(ink, width: int) -> list[tuple[int, int]]:
             groups[-1].append(int(row))
         else:
             groups.append([int(row)])
-    lines = [(group[0] + group[-1]) // 2 for group in groups]
-    if len(lines) < 2:
-        return []
-    gaps = sorted(b - a for a, b in zip(lines, lines[1:]))
-    typical = gaps[len(gaps) // 2] or 1
+    return groups
+
+
+def _longest_horizontal_run(row_bool) -> int:
+    """Longest contiguous True run in a 1D boolean mask."""
+    numpy = _numpy()
+    if not row_bool.any():
+        return 0
+    padded = numpy.concatenate(([False], row_bool, [False]))
+    diffs = numpy.diff(padded.astype(numpy.int8))
+    starts = numpy.nonzero(diffs == 1)[0]
+    ends = numpy.nonzero(diffs == -1)[0]
+    return int((ends - starts).max()) if len(starts) else 0
+
+
+def _group_staves_from_lines(lines: list[int], typical: int) -> list[list[int]]:
     staves = [[lines[0]]]
     for previous, current in zip(lines, lines[1:]):
         if current - previous > typical * 2.2:  # a gap of two staff spaces: a new staff
             staves.append([current])
         else:
             staves[-1].append(current)
-    bands = [(staff[0], staff[-1]) for staff in staves]
-    return [band for band in bands if band[1] - band[0] >= typical * 2]
+    return staves
+
+
+def staff_bands(ink, width: int) -> list[tuple[int, int]]:
+    """Rows that are mostly ink are staff lines; consecutive ones group into staves.
+
+    Pass 1 catches full-width staves (>45% page width) and establishes the typical staff-line
+    spacing.  Pass 2 recovers short staves (such as a final 2-bar coda system at ~30-40% width)
+    by requiring thin rows, a contiguous horizontal run >= 16% of page width, and 4-6 evenly
+    spaced lines.
+    """
+    numpy = _numpy()
+    row_sums = ink.sum(axis=1)
+    groups = _group_consecutive_rows(numpy.nonzero(row_sums > width * 0.45)[0])
+    lines = [(group[0] + group[-1]) // 2 for group in groups]
+    bands: list[tuple[int, int]] = []
+    typical: int | None = None
+    if len(lines) >= 2:
+        gaps = sorted(b - a for a, b in zip(lines, lines[1:]))
+        typical = gaps[len(gaps) // 2] or 1
+        staves = _group_staves_from_lines(lines, typical)
+        bands = [
+            (staff[0], staff[-1])
+            for staff in staves
+            if staff[-1] - staff[0] >= typical * 2
+        ]
+
+    # Pass 2: recover short staves missed by the 0.45 full-width threshold.
+    min_run = width * 0.16
+    max_thick = max(4, round(typical * 0.45)) if typical is not None else max(4, round(ink.shape[0] * 0.004))
+    cand_groups = _group_consecutive_rows(numpy.nonzero(row_sums > width * 0.20)[0])
+    short_lines: list[int] = []
+    for group in cand_groups:
+        if group[-1] - group[0] + 1 > max_thick:
+            continue
+        mid = (group[0] + group[-1]) // 2
+        if typical is not None and any(top - typical <= mid <= bottom + typical for top, bottom in bands):
+            continue
+        if any(_longest_horizontal_run(ink[r]) >= min_run for r in range(group[0], group[-1] + 1)):
+            short_lines.append(mid)
+
+    if len(short_lines) >= 4:
+        if typical is None:
+            raw_gaps = [b - a for a, b in zip(short_lines, short_lines[1:])]
+            max_line_gap = max(40, ink.shape[0] // 20)
+            local_gaps = sorted(g for g in raw_gaps if g <= max_line_gap) or sorted(raw_gaps)
+            typical = local_gaps[len(local_gaps) // 2] or 1
+        for staff in _group_staves_from_lines(short_lines, typical):
+            if not (4 <= len(staff) <= 6):
+                continue
+            if staff[-1] - staff[0] < typical * 2:
+                continue
+            staff_gaps = [b - a for a, b in zip(staff, staff[1:])]
+            even_gaps = sum(1 for g in staff_gaps if 0.55 * typical <= g <= 1.55 * typical)
+            if even_gaps >= 3 and even_gaps == len(staff_gaps):
+                bands.append((staff[0], staff[-1]))
+
+    return sorted(bands)
 
 
 def longest_run(columns):

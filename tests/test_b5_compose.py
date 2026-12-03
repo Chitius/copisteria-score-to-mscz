@@ -369,5 +369,33 @@ class RealFontCaptionTest(unittest.TestCase):
         image.close()
 
 
+class LongCaptionFitTest(unittest.TestCase):
+    def test_long_caption_scales_down_without_clipping_left_edge(self):
+        from PIL import Image
+        import numpy as np
+        from scorepipe.proof_sheet.compose import compose
+        from scorepipe.proof_sheet.models import BACKGROUND
+
+        panel = Image.new("RGB", (400, 200), (255, 255, 255))
+        long_left = (
+            "delivered score · MuseScore render of a_very_long_score_filename.mscz "
+            "(system breaks differ; compare by bar numbers across pages)"
+        )
+        out = compose(
+            panel,
+            panel,
+            long_left,
+            "original page",
+            red=0,
+            yellow=0,
+            length_count=0,
+            width=900,
+        )
+        arr = np.asarray(out)
+        # Leftmost 4px margin in the caption band must stay pure background (no left-edge clip).
+        caption_strip = arr[450:, :4]
+        self.assertTrue((caption_strip == BACKGROUND).all())
+
+
 if __name__ == "__main__":
     unittest.main()

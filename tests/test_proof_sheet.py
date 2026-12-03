@@ -510,3 +510,53 @@ def test_a_score_without_credits_leaves_the_page_alone():
 
     assert proof_sheet.copy_header(source, page, target) == []
     assert ElementTree.parse(target).getroot().findall("credit") == []
+
+
+def test_short_final_system_is_detected_and_thick_noise_is_rejected():
+    from PIL import Image, ImageDraw
+
+    root = workspace("short_final")
+    width, height = 1000, 900
+    image = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    # 2 full-width grand-staff systems + 1 short 33%-width 3rd grand-staff system
+    system_tops = [60, 320, 580]
+    for idx, top in enumerate(system_tops):
+        x1 = 940 if idx < 2 else 370  # 33% width for final system
+        for staff in range(2):
+            base = top + staff * 80
+            for line in range(5):
+                y = base + line * 9
+                draw.line((40, y, x1, y), fill=(0, 0, 0), width=2)
+        for bx in (40, 200, x1):
+            draw.line((bx, top, bx, top + 80 + 36), fill=(0, 0, 0), width=3)
+    # Thick 28%-width title/beam noise bar near bottom
+    draw.rectangle((40, 820, 320, 845), fill=(0, 0, 0))
+    path = root / "short.png"
+    image.save(path)
+
+    rows, systems, _ = proof_sheet.detect_rows(Image.open(path).convert("RGB"))
+    assert len(systems) == 3, systems
+    assert [len(r) for r in rows] == [2, 2, 2], rows
+
+
+def test_page_with_only_short_system_is_detected():
+    from PIL import Image, ImageDraw
+
+    root = workspace("only_short")
+    image = Image.new("RGB", (1000, 400), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    top = 80
+    for staff in range(2):
+        base = top + staff * 80
+        for line in range(5):
+            y = base + line * 9
+            draw.line((40, y, 340, y), fill=(0, 0, 0), width=2)
+    for bx in (40, 190, 340):
+        draw.line((bx, top, bx, top + 80 + 36), fill=(0, 0, 0), width=3)
+    path = root / "only_short.png"
+    image.save(path)
+
+    rows, systems, _ = proof_sheet.detect_rows(Image.open(path).convert("RGB"))
+    assert len(systems) == 1, systems
+    assert len(rows[0]) == 2, rows

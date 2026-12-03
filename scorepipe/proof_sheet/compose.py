@@ -253,10 +253,17 @@ def compose(
         # cuts the line into runs and gives each run the face that can draw it.
         inset = round(44 * scale)
         draw.line((x + inset, rule_y, x + width - inset, rule_y), fill=(206, 204, 197), width=1)
+        avail = max(1, width - round(24 * scale))
+        fitted_size = caption_size
+        measured = _text_width(text, fitted_size)
+        if measured > avail:
+            fitted_size = max(6, int(fitted_size * avail / measured))
+            while fitted_size > 6 and _text_width(text, fitted_size) > avail:
+                fitted_size -= 1
         _draw_caption(
             draw,
             text,
-            caption_size,
+            fitted_size,
             left=x,
             width=width,
             top=rule_y + round(16 * scale),

@@ -196,5 +196,42 @@ class CombinedSheetPdfTest(unittest.TestCase):
         cover.close()
 
 
+class LedgerLinePlacementTest(unittest.TestCase):
+    def test_high_ledger_line_symbol_places_into_nearest_system_and_scores_red(self):
+        from scorepipe.proof_sheet.models import RED_MIN
+        from scorepipe.proof_sheet.scoring import measure_scores
+
+        systems = [(264, 564), (828, 1132)]
+        offsets = [0, 2]
+        with tempfile.TemporaryDirectory() as tmp:
+            reading = Path(tmp) / "p.reading.json"
+            token = {
+                "cls": {"v": "note_quarter", "det": "note_quarter", "p": 0.99, "ev": 0.0},
+                "pos": {"v": -24, "det": 7, "p": 0.4, "ev": 3.5},
+                "real": {"det": 0.99, "p": 0.99, "ev": 0.0},
+            }
+            reading.write_text(
+                json.dumps(
+                    {
+                        "tokens": {"1": token, "2": token, "3": token},
+                        "changes": [
+                            # 35px above system 0 (ledger line) -> measure 2
+                            {"sym": 1, "bar": 1, "box": [1855, 217, 1883, 241]},
+                            # Closer to system 1 than system 0 (between systems) -> measure 3
+                            {"sym": 2, "bar": 0, "box": [100, 750, 120, 770]},
+                            # Far away footer (> max_reach) -> unplaced
+                            {"sym": 3, "bar": 0, "box": [100, 1800, 120, 1820]},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            scores, unplaced = measure_scores(reading, systems, offsets, system_counts=[2, 2])
+        self.assertEqual(unplaced, 1)
+        self.assertIn(2, scores)
+        self.assertGreaterEqual(scores[2]["content_score"], RED_MIN)
+        self.assertIn(3, scores)
+
+
 if __name__ == "__main__":
     unittest.main()
