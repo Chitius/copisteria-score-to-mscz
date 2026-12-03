@@ -53,31 +53,80 @@ _LEGAL_REST_PARTS = (
 )
 
 
-def canonicalize(doc: MsxcDocument, notes: list[str] | None = None) -> int:
+def canonicalize(
+    doc: MsxcDocument,
+    notes: list[str] | None = None,
+    *,
+    allow_tuplet_trim: bool = False,
+    trim_callback=None,
+) -> int:
     """Canonicalize every note-bearing mscx voice; return the edit count."""
     changed = 0
     for staff, index, measure, meter in iter_measures_with_meter(doc):
         expected = measure_expected_fraction(measure, meter)
+        if allow_tuplet_trim and expected > meter:
+            measure.attrib.pop("len", None)
+            expected = meter
+            changed += 1
         voices = measure.findall("voice")
         for slot, voice in enumerate(list(voices), start=1):
             if not voice.findall("Chord"):
                 continue
-            edited, reason = canonicalize_voice(voice, expected)
+            has_other_voice = any(
+                other is not voice and (other.findall("Chord") or other.findall("Rest"))
+                for other in measure.findall("voice")
+            )
+            before_end = voice_timeline(voice, expected).end
+            actions: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] = []
+            edited, reason = canonicalize_voice(
+                voice,
+                expected,
+                allow_tuplet_trim=allow_tuplet_trim,
+                allow_empty_voice=has_other_voice,
+                log=actions if trim_callback is not None else None,
+            )
             changed += edited
             if reason is not None and notes is not None:
                 notes.append(
                     f"UNRESOLVED m{index} staff {staff.get('id') or '?'} voice {slot}: {reason}"
                 )
-        # Drop voices that only contained our hidden padding.
-        for voice in list(measure.findall("voice")):
-            if list(voice):
-                continue
-            measure.remove(voice)
-            changed += 1
+            elif reason is None and actions and trim_callback is not None:
+                trim_callback(staff, index, before_end, expected, actions)
+        changed += drop_emptied_voices(measure)
     return changed
 
 
-def canonicalize_voice(voice: ElementTree.Element, expected: Fraction) -> tuple[int, str | None]:
+def drop_emptied_voices(measure: ElementTree.Element) -> int:
+    """Remove voices left empty or holding only BarLine/location, adopting BarLines first."""
+    changed = 0
+    for voice in list(measure.findall("voice")):
+        if not list(voice):
+            measure.remove(voice)
+            changed += 1
+            continue
+        if any(child.tag not in ("BarLine", "location") for child in voice):
+            continue
+        others = [other for other in measure.findall("voice") if other is not voice]
+        if not others:
+            continue
+        owner = next((other for other in others if other.findall("Chord")), others[0])
+        for barline in list(voice.findall("BarLine")):
+            voice.remove(barline)
+            if owner.find("BarLine") is None:
+                owner.append(barline)
+        measure.remove(voice)
+        changed += 1
+    return changed
+
+
+def canonicalize_voice(
+    voice: ElementTree.Element,
+    expected: Fraction,
+    *,
+    allow_tuplet_trim: bool = False,
+    allow_empty_voice: bool = False,
+    log: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] | None = None,
+) -> tuple[int, str | None]:
     """Return ``(edits, unresolved_reason)``; commit only a fully exact voice."""
     working = copy.deepcopy(voice)
     before = ElementTree.tostring(working)
@@ -87,10 +136,27 @@ def canonicalize_voice(voice: ElementTree.Element, expected: Fraction) -> tuple[
     edits += normalized
     if reason is not None:
         return 0, reason
-    trimmed, reason = make_voice_exact(working, expected, allow_pad=True)
+    trimmed, reason = make_voice_exact(
+        working,
+        expected,
+        allow_pad=True,
+        allow_tuplet_trim=allow_tuplet_trim,
+        allow_empty_voice=allow_empty_voice,
+        log=log,
+    )
     edits += trimmed
     if reason is not None:
         return 0, reason
+
+    if (
+        allow_empty_voice
+        and not working.findall("Chord")
+        and not working.findall("Rest")
+        and not any(c.tag not in ("location", "Beam", "BarLine") for c in working)
+    ):
+        if ElementTree.tostring(working) != before:
+            voice[:] = list(working)
+        return edits, None
 
     timeline = voice_timeline(working, expected)
     if timeline.end != expected:
@@ -469,6 +535,8 @@ def make_voice_exact(
     expected: Fraction,
     *,
     allow_pad: bool,
+    allow_tuplet_trim: bool = False,
+    allow_empty_voice: bool = False,
     log: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] | None = None,
 ) -> tuple[int, str | None]:
     """Trim or pad one voice to ``expected``; rollback on any doubt."""
@@ -484,7 +552,25 @@ def make_voice_exact(
     if timeline.end > expected:
         changed, remaining = _trim_tail(working, timeline.end - expected, log, expected)
         if remaining > 0:
-            return 0, f"cannot remove {float(remaining):g} whole notes from the tail"
+            if not allow_tuplet_trim:
+                return 0, f"cannot remove {float(remaining):g} whole notes from the tail"
+            forced_edits, force_err = _trim_tail_forced(
+                working,
+                expected,
+                allow_empty_voice=allow_empty_voice,
+                log=log,
+            )
+            if force_err is not None:
+                return 0, force_err
+            changed += forced_edits
+            if (
+                allow_empty_voice
+                and not working.findall("Chord")
+                and not working.findall("Rest")
+                and not any(c.tag not in ("location", "Beam", "BarLine") for c in working)
+            ):
+                voice[:] = list(working)
+                return changed, None
     else:
         if not allow_pad:
             return 0, None
@@ -614,6 +700,142 @@ def _trim_tail(
     return edited, excess
 
 
+def _insert_before_barline(voice: ElementTree.Element, element: ElementTree.Element) -> None:
+    children = list(voice)
+    barline_idx = next((i for i, child in enumerate(children) if child.tag == "BarLine"), None)
+    if barline_idx is None:
+        voice.append(element)
+    else:
+        voice.insert(barline_idx, element)
+
+
+def _prune_trailing_locations(
+    voice: ElementTree.Element,
+    *,
+    log: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] | None = None,
+) -> int:
+    children = list(voice)
+    last_sounding = next(
+        (
+            idx
+            for idx in range(len(children) - 1, -1, -1)
+            if children[idx].tag in ("Chord", "Rest") and not is_grace(children[idx])
+        ),
+        None,
+    )
+    removed = 0
+    if last_sounding is None:
+        for child in list(voice):
+            if child.tag in ("location", "Beam"):
+                voice.remove(child)
+                removed += 1
+            elif child.tag == "Chord" and is_grace(child):
+                voice.remove(child)
+                if log is not None:
+                    log.append(("remove", child, Fraction(0), None))
+                removed += 1
+        return removed
+    for idx in range(len(children) - 1, last_sounding, -1):
+        child = children[idx]
+        if child.tag in ("location", "Beam"):
+            voice.remove(child)
+            removed += 1
+    return removed
+
+
+def _trim_tail_forced(
+    voice: ElementTree.Element,
+    expected: Fraction,
+    *,
+    allow_empty_voice: bool,
+    log: list[tuple[str, ElementTree.Element, Fraction, Fraction | None]] | None = None,
+) -> tuple[int, str | None]:
+    """Forced tail trim for overfull display voices when a tuplet or Rest blocks _trim_tail."""
+    edited = 0
+    for _ in range(256):
+        cur = voice_timeline(voice, expected)
+        if cur.end <= expected:
+            break
+        last_item = next(
+            (item for item in reversed(cur.items) if item.written > 0),
+            None,
+        )
+        if last_item is None:
+            break
+        if last_item.tuplet_depth > 0:
+            children = list(voice)
+            outer_bounds: tuple[int, int] | None = None
+            for span in cur.spans:
+                if span.depth != 0:
+                    continue
+                bounds = _tuplet_bounds(voice, span.node)
+                if bounds is None:
+                    continue
+                t_start, t_end = bounds
+                if any(children[i] is last_item.element for i in range(t_start, t_end + 1)):
+                    outer_bounds = bounds
+                    break
+            if outer_bounds is None:
+                break
+            t_start, t_end = outer_bounds
+            preserve_tags = ("BarLine", "Clef", "KeySig", "TimeSig")
+            for elem in children[t_start : t_end + 1]:
+                if elem.tag in preserve_tags:
+                    continue
+                if elem.tag in ("Chord", "Rest") and not _is_padding_rest(elem):
+                    if log is not None:
+                        log.append(
+                            (
+                                "remove-tuplet",
+                                elem,
+                                element_written(elem, expected) or Fraction(0),
+                                None,
+                            )
+                        )
+                voice.remove(elem)
+            _prune_trailing_locations(voice, log=log)
+            edited += 1
+        else:
+            el = last_item.element
+            written = element_written(el, expected)
+            if written is None:
+                break
+            excess = cur.end - expected
+            if last_item.start >= expected or written <= excess:
+                voice.remove(el)
+                if log is not None:
+                    log.append(("remove", el, written, None))
+                _prune_trailing_locations(voice, log=log)
+                edited += 1
+            else:
+                new_written = written - excess
+                _set_written_duration(el, new_written)
+                if log is not None:
+                    log.append(("shorten", el, written, new_written))
+                edited += 1
+
+    after = voice_timeline(voice, expected)
+    if after.end > expected:
+        return 0, f"cannot remove {float(after.end - expected):g} whole notes from the tail"
+
+    if not voice.findall("Chord") and not voice.findall("Rest"):
+        _prune_trailing_locations(voice, log=log)
+        if allow_empty_voice and not any(
+            c.tag not in ("location", "Beam", "BarLine") for c in voice
+        ):
+            return edited, None
+        rest = ElementTree.Element("Rest")
+        ElementTree.SubElement(rest, "durationType").text = "measure"
+        ElementTree.SubElement(rest, "duration").text = f"{expected.numerator}/{expected.denominator}"
+        if allow_empty_voice:
+            ElementTree.SubElement(rest, "visible").text = "0"
+        _insert_before_barline(voice, rest)
+        edited += 1
+    elif after.end < expected:
+        edited += _pad_voice(voice, expected - after.end, after)
+    return edited, None
+
+
 def _pad_voice(voice: ElementTree.Element, gap: Fraction, timeline) -> int:
     changed = 0
     if timeline.final != timeline.end:
@@ -622,11 +844,11 @@ def _pad_voice(voice: ElementTree.Element, gap: Fraction, timeline) -> int:
         location = ElementTree.Element("location")
         delta = timeline.end - timeline.final
         ElementTree.SubElement(location, "fractions").text = f"{delta.numerator}/{delta.denominator}"
-        voice.append(location)
+        _insert_before_barline(voice, location)
         changed += 1
     rests = _padding_rests(gap)
     for rest in rests:
-        voice.append(rest)
+        _insert_before_barline(voice, rest)
     return changed + len(rests)
 
 

@@ -5,8 +5,11 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from scorepipe.core.mscx import MsxcDocument
+from scorepipe.core.mscx_invariants import MSCX_VERIFIERS
 from scorepipe.core.musescore_ticks import voice_timeline
+from scorepipe.core.pass_base import Context
 from scorepipe.passes.mscx_canonical import canonicalize
+from scorepipe.passes.mscx_truncate import TRUNCATE_OVERFULL_MSCX, normalize_explicit_durations
 
 
 def score(voice_body: str, signature: str = "4/4") -> MsxcDocument:
@@ -166,6 +169,108 @@ class CanonicalizeVoiceTest(unittest.TestCase):
         self.assertEqual(changed, 0)
         self.assertEqual(notes, [])
         self.assertEqual(ElementTree.tostring(doc.root), before)
+
+    def test_conservative_default_keeps_overfull_tail_tuplet_unresolved(self):
+        body = (
+            "<location><fractions>19/24</fractions></location>"
+            "<Tuplet><normalNotes>4</normalNotes><actualNotes>5</actualNotes>"
+            "<baseNote>128th</baseNote></Tuplet>"
+            "<Chord><dots>2</dots><durationType>32nd</durationType>"
+            "<Note><pitch>86</pitch></Note></Chord>"
+            "<endTuplet/>"
+        )
+        doc = score(body, signature="3/4")
+        notes: list[str] = []
+        canonicalize(doc, notes)
+        self.assertTrue(any(n.startswith("UNRESOLVED") for n in notes))
+
+    def test_forced_normalize_resolves_m90_location_and_tuplet_shape(self):
+        root = ElementTree.fromstring(
+            "<museScore><Score><Staff id='1'><Measure len='107/128'>"
+            "<TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig>"
+            f"<voice>{chord('half')}{chord('quarter')}</voice>"
+            "<voice>"
+            "<location><fractions>19/24</fractions></location>"
+            "<Tuplet><normalNotes>4</normalNotes><actualNotes>5</actualNotes>"
+            "<baseNote>128th</baseNote></Tuplet>"
+            "<Chord><dots>2</dots><durationType>32nd</durationType>"
+            "<Spanner type='Slur'><prev><location><voices>-1</voices>"
+            "<fractions>-7/24</fractions></location></prev></Spanner>"
+            "<Note><pitch>86</pitch>"
+            "<Spanner type='Tie'><Tie/><next><location><measures>1</measures>"
+            "<fractions>-19/24</fractions></location></next></Spanner>"
+            "</Note></Chord>"
+            "<endTuplet/>"
+            "</voice>"
+            "</Measure></Staff></Score></museScore>"
+        )
+        doc = MsxcDocument(root)
+        changed, notes = normalize_explicit_durations(doc)
+        self.assertGreater(changed, 0)
+        self.assertFalse(any(n.startswith("UNRESOLVED") for n in notes), notes)
+        joined = "\n".join(notes)
+        self.assertIn("m1 staff 1:", joined)
+        self.assertIn("[86]", joined)
+        self.assertIn("[spanner-risk:Spanner,Tie]", joined)
+        self.assertIn("[tuplet]", joined)
+        measure = doc.root.find(".//Measure")
+        self.assertEqual(len(measure.findall("voice")), 1)
+        for verifier in MSCX_VERIFIERS:
+            self.assertEqual(verifier(doc, Context()), [])
+        again_changed, again_notes = normalize_explicit_durations(doc)
+        self.assertEqual(again_changed, 0)
+        self.assertEqual(again_notes, [])
+
+    def test_forced_truncate_removes_straddling_tuplet_and_pads_gap_before_barline(self):
+        body = (
+            chord("half")
+            + "<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes>"
+            "<baseNote>quarter</baseNote></Tuplet>"
+            + chord("quarter") * 3
+            + "<endTuplet/>"
+            + "<BarLine><subtype>end</subtype></BarLine>"
+        )
+        doc = score(body, signature="3/4")
+        res = TRUNCATE_OVERFULL_MSCX.run(doc, Context())
+        self.assertGreater(res.changed, 0)
+        self.assertFalse(any(n.startswith("UNRESOLVED") for n in res.notes))
+        self.assertTrue(any("[tuplet]" in n for n in res.notes))
+        voice = doc.root.find(".//Measure/voice")
+        self.assertEqual(list(voice)[-1].tag, "BarLine")
+        self.assertEqual(voice_timeline(voice, Fraction(3, 4)).end, Fraction(3, 4))
+        for verifier in MSCX_VERIFIERS:
+            self.assertEqual(verifier(doc, Context()), [])
+        self.assertEqual(TRUNCATE_OVERFULL_MSCX.run(doc, Context()).changed, 0)
+
+    def test_forced_truncate_handles_location_pushed_chord_and_intermediate_rest(self):
+        root = ElementTree.fromstring(
+            "<museScore><Score><Staff id='1'>"
+            "<Measure><TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig>"
+            f"<voice>{chord('half')}{rest('quarter')}{chord('half')}</voice>"
+            "</Measure>"
+            "<Measure>"
+            "<voice><location><fractions>7/8</fractions></location>"
+            f"{chord('quarter')}</voice>"
+            "</Measure>"
+            "<Measure>"
+            f"<voice>{chord('half')}{chord('quarter')}</voice>"
+            "<voice><location><fractions>7/8</fractions></location>"
+            f"{chord('quarter')}</voice>"
+            "</Measure>"
+            "</Staff></Score></museScore>"
+        )
+        doc = MsxcDocument(root)
+        res = TRUNCATE_OVERFULL_MSCX.run(doc, Context())
+        self.assertGreater(res.changed, 0)
+        self.assertFalse(any(n.startswith("UNRESOLVED") for n in res.notes))
+        measures = doc.root.findall(".//Measure")
+        self.assertEqual(len(measures[2].findall("voice")), 1)
+        self.assertEqual(
+            measures[1].findtext("voice/Rest/durationType"),
+            "measure",
+        )
+        for verifier in MSCX_VERIFIERS:
+            self.assertEqual(verifier(doc, Context()), [])
 
 
 if __name__ == "__main__":

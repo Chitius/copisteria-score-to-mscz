@@ -16,7 +16,12 @@ from xml.etree import ElementTree
 from ..core.mscx import MsxcDocument
 from ..core.mscx_invariants import iter_measures_with_meter
 from ..core.musescore_ticks import duration_parts, voice_timeline
-from .mscx_canonical import canonicalize, fix_dots_order, make_voice_exact
+from .mscx_canonical import (
+    canonicalize,
+    drop_emptied_voices,
+    fix_dots_order,
+    make_voice_exact,
+)
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
 
@@ -41,7 +46,7 @@ class TruncateOverfullMscx:
                 measure.attrib.pop("len", None)
                 target = meter
                 changed += 1
-            for voice in doc.voices(measure):
+            for voice in list(doc.voices(measure)):
                 if not voice.findall("Chord") and not voice.findall("Rest"):
                     continue
                 before = voice_timeline(voice, target)
@@ -62,9 +67,18 @@ class TruncateOverfullMscx:
                         "tuplet is not full; canonicalization will retime it"
                     )
                     continue
+                has_other_voice = any(
+                    other is not voice and (other.findall("Chord") or other.findall("Rest"))
+                    for other in measure.findall("voice")
+                )
                 actions: list[tuple[str, object, Fraction, Fraction | None]] = []
                 edits, reason = make_voice_exact(
-                    voice, target, allow_pad=False, log=actions
+                    voice,
+                    target,
+                    allow_pad=False,
+                    allow_tuplet_trim=True,
+                    allow_empty_voice=has_other_voice,
+                    log=actions,
                 )
                 if reason is not None:
                     notes.append(
@@ -80,9 +94,7 @@ class TruncateOverfullMscx:
                     f"m{index} staff {staff_label}: {float(before.end) * 4:g}->"
                     f"{float(target) * 4:g} beats; {detail}"
                 )
-            for voice in measure.findall("voice"):
-                if not list(voice):
-                    measure.remove(voice)
+            changed += drop_emptied_voices(measure)
         return PassResult(changed=changed, notes=notes)
 
 
@@ -90,6 +102,8 @@ def _action_text(action: tuple[str, object, Fraction, Fraction | None]) -> str:
     kind, element, old, new = action
     if kind == "remove":
         return f"remove {float(old) * 4:g}{_describe_element(element)}"
+    if kind == "remove-tuplet":
+        return f"remove {float(old) * 4:g}{_describe_element(element)} [tuplet]"
     return (
         f"shorten {float(old) * 4:g}->{float(new) * 4:g}{_describe_element(element)}"
     )
@@ -177,7 +191,21 @@ def normalize_explicit_durations(doc: MsxcDocument) -> tuple[int, list[str]]:
             ElementTree.SubElement(rest, "visible").text = "0"
             changed += 1
     notes: list[str] = []
-    changed += canonicalize(doc, notes)
+
+    def _record_trim(staff, index: int, before_end: Fraction, expected: Fraction, actions) -> None:
+        staff_label = staff.get("id") or "?"
+        detail = "; ".join(_action_text(action) for action in actions)
+        notes.append(
+            f"m{index} staff {staff_label}: {float(before_end) * 4:g}->"
+            f"{float(expected) * 4:g} beats; {detail}"
+        )
+
+    changed += canonicalize(
+        doc,
+        notes,
+        allow_tuplet_trim=True,
+        trim_callback=_record_trim,
+    )
     return changed, notes
 
 
