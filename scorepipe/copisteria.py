@@ -28,6 +28,7 @@ from .core.process import (
     OMR_TIMEOUT,
     PDFINFO_TIMEOUT,
     POPPLER_TIMEOUT,
+    ascii_safe_path,
     run_tool,
 )
 
@@ -58,8 +59,9 @@ def _pdfinfo(
     args = [binary]
     if first is not None and last is not None:
         args.extend(["-f", str(first), "-l", str(last)])
-    args.append(str(pdf))
-    return run_tool(args, timeout=PDFINFO_TIMEOUT, what="pdfinfo")
+    with ascii_safe_path(pdf) as safe_pdf:
+        args.append(str(safe_pdf))
+        return run_tool(args, timeout=PDFINFO_TIMEOUT, what="pdfinfo")
 
 
 def pdf_page_layout(
@@ -211,11 +213,12 @@ def _run_pdfimages(pdf: Path, number: int, prefix: Path) -> list[Path]:
     binary = shutil.which("pdfimages")
     if not binary:
         return []
-    completed = run_tool(
-        [binary, "-png", "-f", str(number), "-l", str(number), str(pdf), str(prefix)],
-        timeout=POPPLER_TIMEOUT,
-        what="pdfimages",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        completed = run_tool(
+            [binary, "-png", "-f", str(number), "-l", str(number), str(safe_pdf), str(prefix)],
+            timeout=POPPLER_TIMEOUT,
+            what="pdfimages",
+        )
     parts = sorted(prefix.parent.glob(f"{prefix.name}-*.png"))
     if completed.returncode == 0 and len(parts) == 1:
         return parts
@@ -228,23 +231,24 @@ def _run_pdftoppm(pdf: Path, number: int, prefix: Path, dpi: int) -> list[Path]:
     binary = shutil.which("pdftoppm")
     if not binary:
         raise RuntimeError("pdftoppm not found; install poppler to render PDF pages")
-    completed = run_tool(
-        [
-            binary,
-            "-r",
-            str(dpi),
-            "-gray",
-            "-png",
-            "-f",
-            str(number),
-            "-l",
-            str(number),
-            str(pdf),
-            str(prefix),
-        ],
-        timeout=POPPLER_TIMEOUT,
-        what="pdftoppm",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        completed = run_tool(
+            [
+                binary,
+                "-r",
+                str(dpi),
+                "-gray",
+                "-png",
+                "-f",
+                str(number),
+                "-l",
+                str(number),
+                str(safe_pdf),
+                str(prefix),
+            ],
+            timeout=POPPLER_TIMEOUT,
+            what="pdftoppm",
+        )
     parts = sorted(prefix.parent.glob(f"{prefix.name}-*.png"))
     if completed.returncode != 0 or not parts:
         raise RuntimeError(
@@ -300,44 +304,45 @@ def extract_pdf_pages(
     pdf_path = Path(pdf).resolve()
     target_dir = Path(out_dir).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
-
-    total = pdf_page_count(pdf_path)
-    first, last = parse_page_range(page_range, total)
-    layout = pdf_page_layout(pdf_path, first, last)
-    rotations = pdf_page_rotations(pdf_path, first, last, layout=layout)
-    sizes = pdf_page_sizes(pdf_path, first, last, layout=layout)
     prefix_stem = safe_page_stem(pdf_path)
-    width = max(2, len(str(last)))
 
-    extracted: list[Path] = []
-    for number in range(first, last + 1):
-        turn = rotations.get(number, 0)
-        stem = f"{prefix_stem}_p{number:0{width}d}" + (f"_r{turn}" if turn else "")
-        target = target_dir / f"{stem}.png"
-        if force or not target.is_file():
-            page_width, page_height = sizes.get(number, (0.0, 0.0))
-            page_dpi = page_render_dpi(page_width, page_height, dpi)
-            temp_prefix = target_dir / f".{stem}"
-            parts = _extract_page_parts(pdf_path, number, temp_prefix, dpi, page_dpi)
-            try:
-                with Image.open(parts[0]) as image:
-                    grey = image.convert("L")
-                    if turn:
-                        grey = grey.rotate(-turn, expand=True)
-                    # Record the true points-to-pixels factor so a later pdf-points bbox is not
-                    # scaled with a guessed dpi (Pillow drops ``info["dpi"]`` on save, so it has
-                    # to be passed explicitly).
-                    raster = raster_dpi(
-                        sizes.get(number), (grey.width, grey.height), turn=turn
-                    )
-                    if raster is None:
-                        grey.save(target)
-                    else:
-                        grey.save(target, dpi=raster)
-            finally:
-                for part in parts:
-                    part.unlink(missing_ok=True)
-        extracted.append(target)
+    with ascii_safe_path(pdf_path) as safe_pdf:
+        total = pdf_page_count(safe_pdf)
+        first, last = parse_page_range(page_range, total)
+        layout = pdf_page_layout(safe_pdf, first, last)
+        rotations = pdf_page_rotations(safe_pdf, first, last, layout=layout)
+        sizes = pdf_page_sizes(safe_pdf, first, last, layout=layout)
+        width = max(2, len(str(last)))
+
+        extracted: list[Path] = []
+        for number in range(first, last + 1):
+            turn = rotations.get(number, 0)
+            stem = f"{prefix_stem}_p{number:0{width}d}" + (f"_r{turn}" if turn else "")
+            target = target_dir / f"{stem}.png"
+            if force or not target.is_file():
+                page_width, page_height = sizes.get(number, (0.0, 0.0))
+                page_dpi = page_render_dpi(page_width, page_height, dpi)
+                temp_prefix = target_dir / f".{stem}"
+                parts = _extract_page_parts(safe_pdf, number, temp_prefix, dpi, page_dpi)
+                try:
+                    with Image.open(parts[0]) as image:
+                        grey = image.convert("L")
+                        if turn:
+                            grey = grey.rotate(-turn, expand=True)
+                        # Record the true points-to-pixels factor so a later pdf-points bbox is not
+                        # scaled with a guessed dpi (Pillow drops ``info["dpi"]`` on save, so it has
+                        # to be passed explicitly).
+                        raster = raster_dpi(
+                            sizes.get(number), (grey.width, grey.height), turn=turn
+                        )
+                        if raster is None:
+                            grey.save(target)
+                        else:
+                            grey.save(target, dpi=raster)
+                finally:
+                    for part in parts:
+                        part.unlink(missing_ok=True)
+            extracted.append(target)
     return extracted
 
 

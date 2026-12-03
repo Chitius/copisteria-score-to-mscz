@@ -19,7 +19,12 @@ tests that patch ``subprocess.run`` still intercept every call.
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 #: MuseScore renders and exports a whole score in one process: minutes on a large score, but
@@ -120,3 +125,25 @@ def budget_for(command, *, default: float) -> float:
         if name in _SCRIPT_BUDGETS:
             return _SCRIPT_BUDGETS[name]
     return _SCRIPT_BUDGETS.get(Path(parts[0]).name, default)
+
+
+@contextmanager
+def ascii_safe_path(path: str | Path) -> Iterator[Path]:
+    """Yield an ASCII-only path on Windows when ``path`` contains non-ASCII characters.
+
+    Poppler tools on Windows can fail to open paths containing non-ASCII characters.
+    Pure-ASCII paths, non-Windows platforms, and non-existent paths are yielded untouched
+    so callers and mocked-subprocess tests keep their exact argv.
+    """
+    target = Path(path)
+    if os.name != "nt" or str(target).isascii() or not target.is_file():
+        yield target
+        return
+    suffix = target.suffix if target.suffix.isascii() else ".pdf"
+    with tempfile.TemporaryDirectory(prefix="scorepipe_pdf_") as tmp:
+        alias = Path(tmp) / f"input{suffix}"
+        try:
+            os.link(target, alias)
+        except OSError:
+            shutil.copy2(target, alias)
+        yield alias

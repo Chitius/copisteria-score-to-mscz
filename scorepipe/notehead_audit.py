@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from .core.document import Document
-from .core.process import run_tool
+from .core.process import ascii_safe_path, run_tool
 from .review_excerpt import page_measure_ranges
 
 SMUFL_NOTEHEADS = {
@@ -128,7 +128,8 @@ def audit_pdf_noteheads(
     pdf = Path(pdf_path)
     if not pdf.is_file():
         raise RuntimeError(f"PDF not found: {pdf}")
-    result = run_tool([exe, "-bbox", str(pdf), "-"], what="pdftotext -bbox", timeout=120.0)
+    with ascii_safe_path(pdf) as safe_pdf:
+        result = run_tool([exe, "-bbox", str(safe_pdf), "-"], what="pdftotext -bbox", timeout=120.0)
     if result.returncode != 0:
         raise RuntimeError(f"pdftotext failed ({result.returncode}): {result.stderr.strip()}")
 

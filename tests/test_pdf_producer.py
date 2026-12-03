@@ -108,6 +108,43 @@ class PdfProducerTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {PDFTOTEXT_ENV: "from-env"}):
             self.assertEqual(find_pdftotext("explicit-pdftotext"), "explicit-pdftotext")
 
+    def test_extract_words_supports_page_filter_and_ascii_safe_path(self):
+        from scorepipe.core.process import ascii_safe_path
+
+        completed = mock.Mock(
+            returncode=0,
+            stdout='<html><body><page><word xMin="10" yMin="20" xMax="40" yMax="30">mf</word></page></body></html>',
+            stderr="",
+        )
+        with mock.patch("subprocess.run", return_value=completed) as run:
+            rows = extract_words("score.pdf", "pdftotext", page=2)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["pdftotext", "-f", "2", "-l", "2", "-bbox", "-enc", "UTF-8", "score.pdf", "-"],
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["page"], 2)
+        self.assertEqual(rows[0]["text"], "mf")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            ascii_pdf = work / "ascii.pdf"
+            ascii_pdf.write_bytes(b"%PDF-1.4\n")
+            with ascii_safe_path(ascii_pdf) as safe:
+                self.assertEqual(safe, ascii_pdf)
+
+            cjk_pdf = work / "三日月の舞.pdf"
+            cjk_pdf.write_bytes(b"%PDF-1.4\n%cjk\n")
+            alias_dir: Path | None = None
+            with mock.patch("scorepipe.core.process.os.name", "nt"):
+                with ascii_safe_path(cjk_pdf) as safe:
+                    self.assertTrue(str(safe).isascii())
+                    self.assertTrue(safe.is_file())
+                    self.assertEqual(safe.read_bytes(), b"%PDF-1.4\n%cjk\n")
+                    alias_dir = safe.parent
+            self.assertIsNotNone(alias_dir)
+            self.assertFalse(alias_dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

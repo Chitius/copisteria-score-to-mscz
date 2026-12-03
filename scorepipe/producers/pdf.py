@@ -18,7 +18,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from .base import FactSet
-from ..core.process import POPPLER_TIMEOUT, run_tool
+from ..core.process import POPPLER_TIMEOUT, ascii_safe_path, run_tool
 
 #: Environment variable holding a ``pdftotext`` path when no explicit one is passed.
 PDFTOTEXT_ENV = "SCOREPIPE_PDFTOTEXT"
@@ -38,19 +38,27 @@ def find_pdftotext(explicit: str | None = None) -> str:
     )
 
 
-def extract_words(pdf: str | Path, pdftotext: str | None = None) -> list[dict]:
+def extract_words(
+    pdf: str | Path, pdftotext: str | None = None, *, page: int | None = None
+) -> list[dict]:
     binary = find_pdftotext(pdftotext)
-    completed = run_tool(
-        [binary, "-bbox", "-enc", "UTF-8", str(pdf), "-"],
-        timeout=POPPLER_TIMEOUT,
-        what="pdftotext",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        cmd = [binary]
+        if page is not None:
+            cmd.extend(["-f", str(int(page)), "-l", str(int(page))])
+        cmd.extend(["-bbox", "-enc", "UTF-8", str(safe_pdf), "-"])
+        completed = run_tool(
+            cmd,
+            timeout=POPPLER_TIMEOUT,
+            what="pdftotext",
+        )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")
     root = ElementTree.fromstring(completed.stdout)
     words: list[dict] = []
-    for page_index, page in enumerate(_pages(root), start=1):
-        for word in page.iter():
+    for page_index, page_el in enumerate(_pages(root), start=1):
+        actual_page = int(page) if page is not None else page_index
+        for word in page_el.iter():
             if not word.tag.endswith("word"):
                 continue
             text = (word.text or "").strip()
@@ -59,7 +67,7 @@ def extract_words(pdf: str | Path, pdftotext: str | None = None) -> list[dict]:
             try:
                 words.append(
                     {
-                        "page": page_index,
+                        "page": actual_page,
                         "text": text,
                         "x0": float(word.get("xMin") or 0),
                         "y0": float(word.get("yMin") or 0),

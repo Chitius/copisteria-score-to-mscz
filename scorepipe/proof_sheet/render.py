@@ -10,7 +10,7 @@ from typing import Sequence
 from xml.etree import ElementTree
 
 from ..core.page_order import page_sort_key as _page_sort_key
-from ..core.process import MUSESCORE_TIMEOUT, POPPLER_TIMEOUT, run_tool
+from ..core.process import MUSESCORE_TIMEOUT, POPPLER_TIMEOUT, ascii_safe_path, run_tool
 from .models import A4_HEIGHT, A4_WIDTH, RENDER_DPI, TALL_PAGE_HEIGHT
 from .svg import parse_svg_measures
 
@@ -447,11 +447,12 @@ def _render(musicxml: Path, musescore: str, out_dir: Path, *, tall: bool) -> lis
     rasterize = shutil.which("pdftoppm")
     if not rasterize:
         raise RuntimeError("pdftoppm is required to rasterise the render")
-    raster = run_tool(
-        [rasterize, "-r", str(RENDER_DPI), "-png", str(pdf), str(prefix)],
-        timeout=POPPLER_TIMEOUT,
-        what="pdftoppm",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        raster = run_tool(
+            [rasterize, "-r", str(RENDER_DPI), "-png", str(safe_pdf), str(prefix)],
+            timeout=POPPLER_TIMEOUT,
+            what="pdftoppm",
+        )
     pages = sorted(out_dir.glob(f"{prefix.name}-*.png"), key=_page_sort_key)
     if raster.returncode != 0 or not pages:
         raise RuntimeError(f"pdftoppm failed for {pdf.name}: {(raster.stderr or '').strip()[:300]}")

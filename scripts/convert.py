@@ -25,6 +25,7 @@ from scorepipe.core.env import pick as _pick  # noqa: E402
 from scorepipe.core.process import (  # noqa: E402
     OMR_TIMEOUT,
     PDFINFO_TIMEOUT,
+    ascii_safe_path,
     budget_for,
     command_label,
     run_tool,
@@ -109,7 +110,8 @@ def _pdf_pages(pdf: Path) -> int | None:
     binary = which("pdfinfo")
     if not binary:
         return None
-    completed = run_tool([binary, str(pdf)], timeout=PDFINFO_TIMEOUT, what="pdfinfo")
+    with ascii_safe_path(pdf) as safe_pdf:
+        completed = run_tool([binary, str(safe_pdf)], timeout=PDFINFO_TIMEOUT, what="pdfinfo")
     if completed.returncode != 0:
         raise RuntimeError(f"pdfinfo failed: {(completed.stderr or completed.stdout or '').strip()[:400]}")
     for line in completed.stdout.splitlines():
