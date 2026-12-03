@@ -45,7 +45,16 @@ class ApplyTextFactsStyle:
             if not text or justify not in ("center", "left", "right"):
                 continue
             number = int(fact.get("measure") or 0)
-            for staff in staves:
+            raw_staff = fact.get("staff")
+            if (
+                isinstance(raw_staff, int)
+                and not isinstance(raw_staff, bool)
+                and 1 <= raw_staff <= len(staves)
+            ):
+                target_staves = [staves[raw_staff - 1]]
+            else:
+                target_staves = staves
+            for staff in target_staves:
                 measures = staff.findall("Measure")
                 if not 0 < number <= len(measures):
                     continue
@@ -203,55 +212,96 @@ class ApplyCreditsDisplay:
         target = next((child for child in score if child.tag == "Staff"), score)
         position = 0
         created: set[int] = set()
-        credit_texts = [(credit.get("text") or "").strip() for credit in credits]
+        credit_texts = {(credit.get("text") or "").strip() for credit in credits if (credit.get("text") or "").strip()}
+        side_lines: dict[str, list[str]] = {}
         for credit in credits:
             text = (credit.get("text") or "").strip()
             if not text:
                 continue
-            credit_type = (credit.get("type") or "title").strip()
-            justify = (credit.get("justify") or "").strip().lower()
-            style_name = self.STYLES.get(credit_type, "title")
-            if justify == "left" and credit_type in ("composer", "arranger", "transcriber", "lyricist"):
-                style_name = "poet"
-            elif justify == "right" and credit_type == "lyricist":
-                style_name = "composer"
+            style_name = self._credit_style(credit)
+            if style_name in ("composer", "poet"):
+                bucket = side_lines.setdefault(style_name, [])
+                if text not in bucket:
+                    bucket.append(text)
+        handled_sides: set[str] = set()
+        for credit in credits:
+            text = (credit.get("text") or "").strip()
+            if not text:
+                continue
+            style_name = self._credit_style(credit)
+            if style_name in ("composer", "poet"):
+                if style_name in handled_sides:
+                    continue
+                handled_sides.add(style_name)
+                desired_lines = side_lines[style_name]
+                desired = "\n".join(desired_lines)
+                desired_set = set(desired_lines)
+                matching = [
+                    node
+                    for node in doc.root.iter("Text")
+                    if (node.findtext("text") or "").strip() == desired
+                    or (node.findtext("text") or "").strip() in desired_set
+                    or (
+                        node.findtext("style") == style_name
+                        and any(
+                            line.strip() in desired_set
+                            for line in (node.findtext("text") or "").splitlines()
+                        )
+                    )
+                ]
+                if matching:
+                    primary = next(
+                        (node for node in matching if node.findtext("style") == style_name),
+                        matching[0],
+                    )
+                    added += self._ensure_text_style(primary, style_name)
+                    extra_lines: list[str] = []
+                    for node in matching:
+                        for raw_line in (node.findtext("text") or "").splitlines():
+                            cleaned = raw_line.strip()
+                            if cleaned and cleaned not in desired_set and cleaned not in extra_lines:
+                                extra_lines.append(cleaned)
+                    final_text = "\n".join(desired_lines + extra_lines)
+                    target_text = primary.find("text")
+                    if target_text is None:
+                        target_text = ElementTree.SubElement(primary, "text")
+                    current_text = "".join(target_text.itertext()).strip()
+                    if current_text != final_text:
+                        for child in list(target_text):
+                            target_text.remove(child)
+                        target_text.text = final_text
+                        added += 1
+                    for node in matching:
+                        if node is primary:
+                            continue
+                        parent = _parent_of(doc.root, node)
+                        if parent is not None:
+                            parent.remove(node)
+                            added += 1
+                            if parent.tag == "VBox" and parent.find("Text") is None:
+                                grand = _parent_of(doc.root, parent)
+                                if grand is not None:
+                                    grand.remove(parent)
+                    continue
+                vbox = ElementTree.Element("VBox")
+                ElementTree.SubElement(vbox, "height").text = "10"
+                text_element = ElementTree.SubElement(vbox, "Text")
+                ElementTree.SubElement(text_element, "style").text = style_name
+                ElementTree.SubElement(text_element, "text").text = desired
+                target.insert(position, vbox)
+                created.add(id(vbox))
+                position += 1
+                added += 1
+                continue
             existing = [
                 node
                 for node in doc.root.iter("Text")
                 if (node.findtext("text") or "").strip() == text
             ]
-            if style_name in ("composer", "poet"):
-                same_side_texts = [
-                    node
-                    for node in doc.root.iter("Text")
-                    if node.findtext("style") == style_name and node not in existing
-                ]
-                if same_side_texts:
-                    side_target = same_side_texts[0]
-                    target_text = side_target.find("text")
-                    if target_text is not None and text not in "".join(target_text.itertext()):
-                        target_text.text = (target_text.text or "") + "\n" + text
-                        added += 1
-                    # Drop the separate imported credit Text that duplicated this line.
-                    for node in existing:
-                        if node is side_target:
-                            continue
-                        parent = _parent_of(doc.root, node)
-                        if parent is not None:
-                            parent.remove(node)
-                    continue
             if existing:
                 # MuseScore already imported the MusicXML credit as a Text; give it the style
                 for node in existing:
-                    style = node.find("style")
-                    if style is None:
-                        style = ElementTree.Element("style")
-                        text_element = node.find("text")
-                        index = list(node).index(text_element) if text_element is not None else 0
-                        node.insert(index, style)
-                    if (style.text or "") != style_name:
-                        style.text = style_name
-                        added += 1
+                    added += self._ensure_text_style(node, style_name)
                 continue
             vbox = ElementTree.Element("VBox")
             ElementTree.SubElement(vbox, "height").text = "10"
@@ -275,7 +325,7 @@ class ApplyCreditsDisplay:
             if id(vbox) in created:
                 continue
             texts = [(node.findtext("text") or "").strip() for node in vbox.iter("Text")]
-            if not any(text in credit_texts for text in texts):
+            if not any(line.strip() in credit_texts for text in texts for line in text.splitlines()):
                 continue
             parent = _parent_of(doc.root, vbox)
             if parent is target and list(target).index(vbox) < measure_index:
@@ -286,6 +336,30 @@ class ApplyCreditsDisplay:
             measure_index += 1
             added += 1
         return PassResult(changed=added)
+
+    @classmethod
+    def _credit_style(cls, credit: dict) -> str:
+        credit_type = (credit.get("type") or "title").strip()
+        justify = (credit.get("justify") or "").strip().lower()
+        style_name = cls.STYLES.get(credit_type, "title")
+        if justify == "left" and credit_type in ("composer", "arranger", "transcriber", "lyricist"):
+            return "poet"
+        if justify == "right" and credit_type == "lyricist":
+            return "composer"
+        return style_name
+
+    @staticmethod
+    def _ensure_text_style(node: ElementTree.Element, style_name: str) -> int:
+        style = node.find("style")
+        if style is None:
+            style = ElementTree.Element("style")
+            text_element = node.find("text")
+            index = list(node).index(text_element) if text_element is not None else 0
+            node.insert(index, style)
+        if (style.text or "") != style_name:
+            style.text = style_name
+            return 1
+        return 0
 
 
 def _parent_of(root, target):

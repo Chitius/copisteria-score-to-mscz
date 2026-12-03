@@ -17,7 +17,7 @@ from .notation_patches.common import (
     _resolve_patch_part,
 )
 
-CORRECTION_KINDS = {"pitch", "octave", "duration"}
+CORRECTION_KINDS = {"pitch", "octave", "duration", "delete"}
 _PITCH_RE = re.compile(r"^([A-Ga-g])(#{1,2}|b{1,2})?(-?\d+)$")
 _DURATION_RE = re.compile(r"^([A-Za-z0-9]+)(\.*)$")
 _ACCIDENTAL_TEXT = {
@@ -139,7 +139,7 @@ def _find_targets(
     staff = str(correction["staff"])
     voice = str(correction["voice"]) if include_voice and correction.get("voice") is not None else None
 
-    expected_pitch = _parse_pitch(match_value) if kind in ("pitch", "octave") else None
+    expected_pitch = _parse_pitch(match_value) if kind in ("pitch", "octave", "delete") else None
     expected_pitch_name = _format_pitch(*expected_pitch) if expected_pitch else None
     expected_duration = _parse_duration(match_value) if kind == "duration" else None
 
@@ -153,7 +153,7 @@ def _find_targets(
             continue
         if abs(event.onset - beat) > 1e-6:
             continue
-        if kind in ("pitch", "octave"):
+        if kind in ("pitch", "octave", "delete"):
             if _pitch_name(event.element) == expected_pitch_name:
                 matches.append(event.element)
         elif kind == "duration" and expected_duration is not None:
@@ -226,7 +226,7 @@ def validate_corrections(
 
         raw_kind = correction.get("kind")
         if raw_kind is not None and raw_kind not in CORRECTION_KINDS:
-            problems.append(f"{prefix}: kind must be pitch/octave/duration")
+            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete")
         kind = _resolve_kind(correction)
         if kind is None:
             problems.append(
@@ -249,6 +249,11 @@ def validate_corrections(
                     problems.append(f"{prefix}: from and to must be valid note types like quarter or eighth.")
                 elif from_d == to_d:
                     problems.append(f"{prefix}: from and to are identical")
+            elif kind == "delete":
+                if _parse_pitch(correction.get("from")) is None:
+                    problems.append(f"{prefix}: from must be a valid pitch like F1")
+                if correction.get("to") is not None:
+                    problems.append(f"{prefix}: delete correction must not specify to")
 
         if not _positive_integer(correction.get("page")):
             problems.append(f"{prefix}: page must be a positive integer")
@@ -285,18 +290,21 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     for correction in accepted:
         kind = _resolve_kind(correction)
         assert kind is not None
-        matches, _part, divisions = _find_targets(
+        matches, part, divisions = _find_targets(
             correction, doc, match_value=correction["from"], kind=kind, include_voice=True
         )
-        if len(matches) != 1:
+        if len(matches) != 1 or part is None:
             raise ValueError(
                 f"correction at m{correction['measure']} beat {correction['beat']} matched {len(matches)} notes"
             )
         note = matches[0]
         if kind in ("pitch", "octave"):
             _apply_pitch(note, correction["to"])
-        else:
+        elif kind == "duration":
             _apply_duration(note, correction["to"], divisions)
+        else:
+            measure = doc.part_measures(part)[correction["measure"] - 1]
+            _apply_delete(measure, note, doc, divisions)
         changed += 1
     return changed
 
@@ -312,6 +320,16 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
         if kind is None:
             problems.append(f"{prefix}: unsupported correction kind")
             continue
+        if kind == "delete":
+            matches, _part, _divisions = _find_targets(
+                correction, doc, match_value=correction["from"], kind="delete", include_voice=False
+            )
+            if matches:
+                problems.append(
+                    f"{prefix}: deleted note {correction['from']!r} still present at "
+                    f"m{correction['measure']} beat {correction['beat']} staff {correction['staff']}"
+                )
+            continue
         matches, _part, _divisions = _find_targets(
             correction, doc, match_value=correction["to"], kind=kind, include_voice=False
         )
@@ -320,6 +338,64 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
                 f"{prefix}: corrected note {correction['to']!r} missing at m{correction['measure']} beat {correction['beat']} staff {correction['staff']}"
             )
     return problems
+
+
+def _apply_delete(
+    measure: ElementTree.Element,
+    note: ElementTree.Element,
+    doc: Document,
+    divisions: float,
+) -> None:
+    """Remove a confirmed ghost note cleanly without disturbing bar timing or cursors."""
+    events = doc.events(measure, divisions)
+    target_event = next((ev for ev in events if ev.element is note), None)
+
+    if note.find("chord") is not None:
+        measure.remove(note)
+        return
+
+    children = list(measure)
+    note_idx = children.index(note)
+    next_note = None
+    for child in children[note_idx + 1 :]:
+        if child.tag in ("backup", "forward"):
+            break
+        if child.tag == "note":
+            next_note = child
+            break
+    if next_note is not None:
+        next_chord = next_note.find("chord")
+        if next_chord is not None:
+            next_note.remove(next_chord)
+            measure.remove(note)
+            return
+
+    if target_event is not None and any(
+        not ev.rest
+        and ev.element is not note
+        and ev.staff == target_event.staff
+        and ev.voice == target_event.voice
+        and abs(ev.onset - target_event.onset) <= 1e-6
+        for ev in events
+    ):
+        dur_text = (note.findtext("duration") or "").strip()
+        try:
+            dur_val = int(round(float(dur_text))) if dur_text else 0
+        except ValueError:
+            dur_val = 0
+        measure.remove(note)
+        if dur_val > 0:
+            forward = ElementTree.Element("forward")
+            ElementTree.SubElement(forward, "duration").text = str(dur_val)
+            measure.insert(note_idx, forward)
+        return
+
+    # Standalone note: convert in-place to an equal-duration <rest/> preserving timing tags.
+    keep_tags = {"duration", "voice", "type", "dot", "time-modification", "staff"}
+    for child in list(note):
+        if child.tag not in keep_tags:
+            note.remove(child)
+    note.insert(0, ElementTree.Element("rest"))
 
 
 def _apply_pitch(note: ElementTree.Element, target: str) -> None:

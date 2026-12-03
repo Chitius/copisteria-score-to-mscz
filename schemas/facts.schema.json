@@ -28,6 +28,10 @@
           "type": {"type": "string", "enum": ["title", "subtitle", "composer", "arranger", "transcriber", "lyricist", "translator", "copyright"]},
           "text": {"type": "string", "minLength": 1},
           "justify": {"type": "string", "enum": ["left", "center", "right"]},
+          "literal_text": {
+            "type": "boolean",
+            "description": "explicitly allow raw text that matches a notation-patch symbol (e.g. hand-typed 8va/Ped./dynamic) when the reviewer intentionally wants literal text rather than a real notation symbol"
+          },
           "page": {"type": "integer", "minimum": 1},
           "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
           "bbox_space": {"type": "string", "enum": ["pdf-points", "image-px"]},
@@ -46,6 +50,11 @@
         "properties": {
           "part": {"type": "string", "minLength": 1},
           "measure": {"type": "integer", "minimum": 1},
+          "staff": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based staff number within the part (default: staff 1)"
+          },
           "beat": {"type": "number", "minimum": 0},
           "placement": {"type": "string", "enum": ["above", "below"]},
           "text": {"type": "string"},
@@ -86,6 +95,10 @@
             "description": "MusicXML <words font-weight>; MuseScore writes 'bold' for a bold tempo/rehearsal mark. Omitting it means normal weight."
           },
           "justify": {"type": "string", "enum": ["left", "center", "right"]},
+          "literal_text": {
+            "type": "boolean",
+            "description": "explicitly allow raw text that matches a notation-patch symbol (e.g. hand-typed 8va/Ped./dynamic) when the reviewer intentionally wants literal text rather than a real notation symbol"
+          },
           "page": {"type": "integer", "minimum": 1},
           "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
           "bbox_space": {"type": "string", "enum": ["pdf-points", "image-px"]},
@@ -204,8 +217,14 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["measure", "beat", "staff", "from", "to", "page", "evidence"],
+        "required": ["measure", "beat", "staff", "from", "page", "evidence"],
         "anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}],
+        "if": {
+          "properties": {"kind": {"const": "delete"}},
+          "required": ["kind"]
+        },
+        "then": {"not": {"required": ["to"]}},
+        "else": {"required": ["to"]},
         "additionalProperties": true,
         "properties": {
           "part": {"type": "string", "minLength": 1},
@@ -220,7 +239,7 @@
           },
           "from": {"type": "string", "minLength": 1},
           "to": {"type": "string", "minLength": 1},
-          "kind": {"type": "string", "enum": ["pitch", "octave", "duration"]},
+          "kind": {"type": "string", "enum": ["pitch", "octave", "duration", "delete"]},
           "status": {"type": "string", "enum": ["proposed", "accepted", "rejected"]},
           "accepted_by": {"type": "string", "minLength": 1},
           "page": {"type": "integer", "minimum": 1},

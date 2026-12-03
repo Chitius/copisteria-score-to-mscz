@@ -486,6 +486,7 @@ class MergeDedupIdentityTest(unittest.TestCase):
         sample = fact_mark(
             part="P2",
             measure=3,
+            staff=2,
             beat=1.5,
             placement="above",
             rehearsal="A",
@@ -502,6 +503,7 @@ class MergeDedupIdentityTest(unittest.TestCase):
             font_family="Times New Roman",
             font_weight="bold",
             justify="center",
+            literal_text=False,
         )
         self.assertEqual(set(sample) - self.WITHHELD, set(MARK_IDENTITY_FIELDS))
         for field in MARK_IDENTITY_FIELDS:

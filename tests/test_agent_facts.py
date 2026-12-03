@@ -163,6 +163,39 @@ class AgentFactsTest(unittest.TestCase):
             loaded = load_facts(path)
         self.assertEqual(loaded["credits"][0]["text"], "Original Artist: <artist>")
 
+    def test_mark_staff_validation(self):
+        base_mark = {"measure": 1, "text": "L.R.", "page": 1, "bbox": [1, 2, 3, 4], "evidence": "mark"}
+        self.assertEqual(validate_agent_facts(payload(marks=[{**base_mark, "staff": 2}])), [])
+        for bad in (0, -1, True, "2"):
+            problems = validate_agent_facts(payload(marks=[{**base_mark, "staff": bad}]))
+            self.assertTrue(any("staff" in problem for problem in problems), bad)
+
+    def test_raw_text_for_dedicated_notation_symbols_is_rejected_unless_literal_text(self):
+        def mk(text: str, **extra):
+            return {
+                "measure": 1,
+                "text": text,
+                "page": 1,
+                "bbox": [1, 2, 3, 4],
+                "evidence": "printed mark",
+                **extra,
+            }
+
+        for bad_text in ("8va - - - - ->", "- - - - end 8va.", "Ped.", "*", "mf"):
+            problems = validate_agent_facts(payload(marks=[mk(bad_text)]))
+            self.assertTrue(any("mark-should-use-patch" in p for p in problems), (bad_text, problems))
+            self.assertEqual(validate_agent_facts(payload(marks=[mk(bad_text, literal_text=True)])), [])
+
+        problems_rit = validate_agent_facts(payload(marks=[mk("rit.")]))
+        self.assertTrue(any("mark-missing-gradual" in p for p in problems_rit), problems_rit)
+        self.assertEqual(
+            validate_agent_facts(payload(marks=[mk("rit.", gradual="ritardando")])), []
+        )
+        self.assertEqual(validate_agent_facts(payload(marks=[mk("rit.", literal_text=True)])), [])
+
+        for ok_text in ("tranquil", "M.D.", "L.R.", "dolce", "poco a poco"):
+            self.assertEqual(validate_agent_facts(payload(marks=[mk(ok_text)])), [], ok_text)
+
 
 if __name__ == "__main__":
     unittest.main()

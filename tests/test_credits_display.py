@@ -97,6 +97,43 @@ class CreditsDisplayTest(unittest.TestCase):
         again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 
+    def test_imported_multiline_same_side_credits_preserve_facts_order(self):
+        imported = """
+        <museScore><Score><Staff id="1">
+          <Measure><voice><Chord><durationType>whole</durationType>
+            <Note><pitch>60</pitch></Note></Chord></voice></Measure>
+          <VBox>
+            <Text><style>title</style><text>Again</text></Text>
+            <Text><text>Performed by TheIshter</text></Text>
+            <Text><text>Sheets by Bomb &amp; Kou</text></Text>
+            <Text><style>composer</style><text>Revised by Jeremy Plott</text></Text>
+          </VBox>
+        </Staff></Score></museScore>
+        """
+        facts = {
+            "credits": [
+                {"type": "title", "text": "Again", "justify": "center"},
+                {"type": "composer", "text": "Performed by TheIshter", "justify": "right"},
+                {"type": "composer", "text": "Sheets by Bomb & Kou", "justify": "right"},
+                {"type": "composer", "text": "Revised by Jeremy Plott", "justify": "right"},
+            ]
+        }
+        doc = MsxcDocument(ElementTree.fromstring(imported))
+        run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        staff = doc.root.find("Score/Staff")
+        tags = [child.tag for child in staff]
+        self.assertLess(tags.index("VBox"), tags.index("Measure"), tags)
+        composer_nodes = [
+            node for node in doc.root.iter("Text") if node.findtext("style") == "composer"
+        ]
+        self.assertEqual(len(composer_nodes), 1)
+        self.assertEqual(
+            composer_nodes[0].findtext("text"),
+            "Performed by TheIshter\nSheets by Bomb & Kou\nRevised by Jeremy Plott",
+        )
+        again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        self.assertEqual(again.changes, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

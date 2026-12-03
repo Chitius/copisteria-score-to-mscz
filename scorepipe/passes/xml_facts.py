@@ -55,6 +55,12 @@ class ApplyMarksFacts:
                 text = tempo_word
             beat_ticks = float(mark.get("beat") or 0) * divisions
             onset_ticks = int(round(beat_ticks))
+            raw_staff = mark.get("staff")
+            staff = (
+                raw_staff
+                if isinstance(raw_staff, int) and not isinstance(raw_staff, bool) and raw_staff >= 1
+                else None
+            )
             placement = mark.get("placement") or "above"
             rehearsal = (mark.get("rehearsal") or "").strip()
             dashes = bool(mark.get("dashes"))
@@ -78,16 +84,17 @@ class ApplyMarksFacts:
                 direction_type = ElementTree.SubElement(direction, "direction-type")
                 ElementTree.SubElement(direction_type, "rehearsal").text = rehearsal
                 _stamp(direction, beat_ticks)
+                _set_staff(direction, staff)
                 _insert(measure, direction)
                 changed += 1
-            if text and _has_words(measure, text, onset_ticks):
+            if text and _has_words(measure, text, onset_ticks, staff=staff):
                 # The words are already there (an earlier run, or the OMR wrote the word as plain
                 # text); a tempo word still needs its <sound tempo> to be a tempo at all, and a
                 # line word its <dashes> to carry the span.
-                if word_tempo is not None and _attach_tempo(measure, text, onset_ticks, word_tempo):
+                if word_tempo is not None and _attach_tempo(measure, text, onset_ticks, word_tempo, staff=staff):
                     changed += 1
                 if dashes and _attach_dashes(
-                    measure, text, onset_ticks, _next_dashes_number(part)
+                    measure, text, onset_ticks, _next_dashes_number(part), staff=staff
                 ):
                     notes.append(f"m{number}: '{text}' gained a dashed line")
                     changed += 1
@@ -103,6 +110,7 @@ class ApplyMarksFacts:
                         {"type": "start", "number": str(_next_dashes_number(part))},
                     )
                 _stamp(direction, beat_ticks)
+                _set_staff(direction, staff)
                 if tempo_text:
                     ElementTree.SubElement(direction, "sound", {"tempo": str(metronome)})
                 elif word_tempo is not None:
@@ -110,11 +118,11 @@ class ApplyMarksFacts:
                 _insert(measure, direction)
                 changed += 1
             if text and dashes:
-                start_number = _dashes_number_for(measure, text, onset_ticks)
+                start_number = _dashes_number_for(measure, text, onset_ticks, staff=staff)
                 if start_number is not None and not _has_dashes_stop(part, start_number):
                     changed += _insert_dashes_stop(
                         doc, part, measures, number, placement, start_number,
-                        span_measures, span_fractions, notes,
+                        span_measures, span_fractions, notes, staff=staff,
                     )
             if metronome and not tempo_text and word_tempo is None and not _has_metronome(measure, metronome):
                 direction = _direction(placement)
@@ -125,6 +133,7 @@ class ApplyMarksFacts:
                 )
                 ElementTree.SubElement(metronome_element, "per-minute").text = str(metronome)
                 _stamp(direction, beat_ticks)
+                _set_staff(direction, staff)
                 ElementTree.SubElement(direction, "sound", {"tempo": str(metronome)})
                 _insert(measure, direction)
                 changed += 1
@@ -132,10 +141,10 @@ class ApplyMarksFacts:
 
 
 def _dashes_number_for(
-    measure: ElementTree.Element, text: str, onset_ticks: int
+    measure: ElementTree.Element, text: str, onset_ticks: int, *, staff: int | None = None
 ) -> str | None:
     """The ``number`` of the dashes start attached to ``text`` at ``onset_ticks``, if any."""
-    for direction in _word_directions(measure, text, onset_ticks):
+    for direction in _word_directions(measure, text, onset_ticks, staff=staff):
         start = next(
             (d for d in direction.iter("dashes") if d.get("type") == "start"), None
         )
@@ -145,16 +154,21 @@ def _dashes_number_for(
 
 
 def _attach_dashes(
-    measure: ElementTree.Element, text: str, onset_ticks: int, number: int
+    measure: ElementTree.Element,
+    text: str,
+    onset_ticks: int,
+    number: int,
+    *,
+    staff: int | None = None,
 ) -> bool:
     """Give ``text`` at ``onset_ticks`` a ``<dashes>`` start so the span survives."""
-    for direction in _word_directions(measure, text, onset_ticks):
+    for direction in _word_directions(measure, text, onset_ticks, staff=staff):
         if direction.find("direction-type/dashes") is not None:
             continue
         direction_type = ElementTree.SubElement(direction, "direction-type")
         ElementTree.SubElement(direction_type, "dashes", {"type": "start", "number": str(number)})
-        # <offset>/<sound> must stay after every direction-type.
-        for tag in ("offset", "sound"):
+        # <offset>/<voice>/<staff>/<sound> must stay after every direction-type.
+        for tag in ("offset", "voice", "staff", "sound"):
             for trailing in direction.findall(tag):
                 direction.remove(trailing)
                 direction.append(trailing)
@@ -184,6 +198,8 @@ def _insert_dashes_stop(
     span_measures: int,
     span_fractions: str,
     notes: list[str],
+    *,
+    staff: int | None = None,
 ) -> int:
     """Close the dashed line ``span_measures`` bars after ``number`` (plus ``span_fractions`` of a
     bar).  MuseScore builds one TextLine from the words, the dashes start and this stop; an
@@ -203,6 +219,7 @@ def _insert_dashes_stop(
     if end_beat:
         divisions = doc.effective_divisions(end_measure, part)
         ElementTree.SubElement(direction, "offset").text = str(int(round(end_beat * divisions)))
+    _set_staff(direction, staff)
     _insert(end_measure, direction)
     return 1
 
@@ -223,7 +240,11 @@ def _style_attributes(mark: dict) -> dict:
 
 
 def _word_directions(
-    measure: ElementTree.Element, text: str, onset_ticks: int
+    measure: ElementTree.Element,
+    text: str,
+    onset_ticks: int,
+    *,
+    staff: int | None = None,
 ) -> list[ElementTree.Element]:
     """Directions carrying ``text`` at the exact musical onset requested by a fact."""
     onsets = direction_onsets(measure)
@@ -232,11 +253,14 @@ def _word_directions(
         for direction in measure.findall("direction")
         if onsets[id(direction)] == onset_ticks
         and (direction.findtext("direction-type/words") or "").strip() == text
+        and (staff is None or (direction.findtext("staff") or "1").strip() == str(staff))
     ]
 
 
-def _has_words(measure: ElementTree.Element, text: str, onset_ticks: int) -> bool:
-    return bool(_word_directions(measure, text, onset_ticks))
+def _has_words(
+    measure: ElementTree.Element, text: str, onset_ticks: int, *, staff: int | None = None
+) -> bool:
+    return bool(_word_directions(measure, text, onset_ticks, staff=staff))
 
 
 def _has_rehearsal(measure: ElementTree.Element, text: str) -> bool:
@@ -254,13 +278,18 @@ def _has_metronome(measure: ElementTree.Element, per_minute) -> bool:
 
 
 def _attach_tempo(
-    measure: ElementTree.Element, text: str, onset_ticks: int, bpm: float
+    measure: ElementTree.Element,
+    text: str,
+    onset_ticks: int,
+    bpm: float,
+    *,
+    staff: int | None = None,
 ) -> bool:
     """Give existing plain ``<words>`` at ``onset_ticks`` the ``<sound tempo>`` that makes them a
     tempo; True when at least one direction was upgraded.  Idempotent: a direction that already
     has a tempo, or a printed ``<metronome>``, is left alone."""
     changed = False
-    for direction in _word_directions(measure, text, onset_ticks):
+    for direction in _word_directions(measure, text, onset_ticks, staff=staff):
         if direction.find("sound[@tempo]") is not None:
             continue
         if direction.find(".//metronome") is not None:
@@ -268,6 +297,12 @@ def _attach_tempo(
         ElementTree.SubElement(direction, "sound", {"tempo": _number(bpm)})
         changed = True
     return changed
+
+
+def _set_staff(direction: ElementTree.Element, staff: int | None) -> None:
+    """Attach ``<staff>`` after ``<offset>`` and before ``<sound>`` when targeted."""
+    if staff is not None:
+        ElementTree.SubElement(direction, "staff").text = str(staff)
 
 
 def _number(value) -> str:

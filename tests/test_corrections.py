@@ -415,6 +415,79 @@ class CorrectionsScriptsAndReviewTest(unittest.TestCase):
             self.assertEqual(report["corrections_summary"], {"proposed": 0, "accepted": 1, "rejected": 0})
             self.assertEqual(merged_facts["corrections"][0]["status"], "accepted")
 
+    def test_delete_correction_handles_chord_member_head_backup_overlap_and_standalone(self):
+        # 1) Chord member deletion
+        doc_member = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("B", 6, alter=-1, duration=16, note_type="whole")
+            + _note("F", 1, duration=16, note_type="whole", chord=True)
+            + "</measure>"
+        )
+        del_f1 = [_correction(beat=0, kind="delete", **{"from": "F1", "to": None})]
+        del_f1[0].pop("to")
+        self.assertEqual(validate_corrections(del_f1, doc_member, require_acceptance=True), [])
+        self.assertEqual(apply_corrections(doc_member, del_f1), 1)
+        self.assertEqual(verify_corrections(doc_member, del_f1), [])
+        self.assertEqual(len(doc_member.measures()[0].findall("note")), 1)
+
+        # 2) Chord head deletion promotes next chord member
+        doc_head = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("F", 1, duration=16, note_type="whole")
+            + _note("B", 6, alter=-1, duration=16, note_type="whole", chord=True)
+            + "</measure>"
+        )
+        self.assertEqual(apply_corrections(doc_head, del_f1), 1)
+        self.assertEqual(verify_corrections(doc_head, del_f1), [])
+        rem = doc_head.measures()[0].findall("note")
+        self.assertEqual(len(rem), 1)
+        self.assertIsNone(rem[0].find("chord"))
+
+        # 3) Raw OMR <backup>-overlapped simultaneous note (Again m32 pattern)
+        doc_overlap = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("F", 4, duration=4, note_type="quarter")
+            + _note("G", 4, duration=4, note_type="quarter")
+            + _note("B", 6, alter=-1, duration=4, note_type="quarter")
+            + "<backup><duration>4</duration></backup>"
+            + _note("F", 1, duration=4, note_type="quarter")
+            + "<backup><duration>3</duration></backup>"
+            + _note("D", 5, duration=1, note_type="16th")
+            + "<forward><duration>6</duration></forward>"
+            + "</measure>"
+        )
+        del_m32 = [_correction(beat=2, kind="delete", **{"from": "F1"})]
+        del_m32[0].pop("to")
+        self.assertEqual(apply_corrections(doc_overlap, del_m32), 1)
+        self.assertEqual(verify_corrections(doc_overlap, del_m32), [])
+        d5_events = [
+            ev for ev in doc_overlap.events(doc_overlap.measures()[0], 4.0)
+            if not ev.rest and ev.element.findtext("pitch/step") == "D"
+        ]
+        self.assertEqual(len(d5_events), 1)
+        self.assertAlmostEqual(d5_events[0].onset, 2.25)
+
+        # 4) Standalone note deletion converts to equal-duration rest
+        doc_single = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("F", 1, duration=16, note_type="whole")
+            + "</measure>"
+        )
+        self.assertEqual(apply_corrections(doc_single, del_f1), 1)
+        self.assertEqual(verify_corrections(doc_single, del_f1), [])
+        single_notes = doc_single.measures()[0].findall("note")
+        self.assertEqual(len(single_notes), 1)
+        self.assertIsNotNone(single_notes[0].find("rest"))
+        self.assertEqual(single_notes[0].findtext("duration"), "16")
+
+        # 5) Validation rejects delete with 'to'
+        bad_del = [_correction(beat=0, kind="delete", **{"from": "F1", "to": "G1"})]
+        self.assertTrue(any("must not specify to" in p for p in validate_corrections(bad_del, doc_member)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -207,6 +207,28 @@ class FactTargetValidationTest(unittest.TestCase):
         self.assertEqual(validate_fact_targets(facts, self.doc), [])
         self.assertEqual(self.doc.state_hash(), before)
 
+    def test_mark_staff_injects_direction_with_staff_in_order_and_separates_staves(self):
+        from scorepipe.core.pass_base import Context, Phase
+        from scorepipe.core.pipeline import run_phase
+        from scorepipe.passes import INJECT_PASSES
+
+        facts = {
+            "marks": [
+                {"measure": 1, "beat": 0, "staff": 2, "placement": "below", "text": "L.R."},
+                {"measure": 1, "beat": 0, "staff": 1, "placement": "below", "text": "L.R."},
+            ]
+        }
+        res1 = run_phase(self.doc, INJECT_PASSES, Context(facts=facts), Phase.INJECT)
+        self.assertEqual(res1.changes, 2)
+        res2 = run_phase(self.doc, INJECT_PASSES, Context(facts=facts), Phase.INJECT)
+        self.assertEqual(res2.changes, 0)
+        dirs = [
+            d
+            for d in self.doc.part_measures(self.doc.part_by_id("P1"))[0].findall("direction")
+            if d.findtext("direction-type/words") == "L.R."
+        ]
+        self.assertEqual(sorted(d.findtext("staff") for d in dirs), ["1", "2"])
+
 
 if __name__ == "__main__":
     unittest.main()

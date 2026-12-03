@@ -9,11 +9,19 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 from .instruments import INSTRUMENT_KEYS
-from .core.line_words import has_line_word
+from .core.line_words import has_line_word, is_gradual_word
 from .core.tempo_words import TEMPO_WORDS, canonical_tempo_word
+
+_OTTAVA_TEXT_RE = re.compile(r"\b(?:8va|8vb|15ma|15mb|22ma|22mb|ottava|loco)\b", re.IGNORECASE)
+_PEDAL_TEXT_RE = re.compile(r"^(?:ped\.?|\*)$", re.IGNORECASE)
+_DYNAMIC_TEXTS = {
+    "pppp", "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "ffff",
+    "fp", "sf", "sfz", "sffz", "sfp", "rf", "rfz", "fz",
+}
 
 CREDIT_TYPES = {
     "title", "subtitle", "composer", "arranger", "transcriber", "lyricist", "translator", "copyright",
@@ -32,6 +40,7 @@ PART_VALUE_KEYS = ("name", "abbreviation", "instrument", "sound", "midi_program"
 MARK_IDENTITY_FIELDS = (
     "part",
     "measure",
+    "staff",
     "beat",
     "placement",
     "text",
@@ -49,6 +58,7 @@ MARK_IDENTITY_FIELDS = (
     "font_family",
     "font_weight",
     "justify",
+    "literal_text",
 )
 #: Provenance hashes a page may declare on ``producer``; they must agree across a merged set.
 PRODUCER_HASH_FIELDS = ("pdf_sha256", "musicxml_sha256")
@@ -171,6 +181,37 @@ def validate_agent_facts(
         beat = mark.get("beat")
         if beat is not None and (not isinstance(beat, (int, float)) or beat < 0):
             problems.append(f"{prefix}: beat must be a non-negative number")
+        staff = mark.get("staff")
+        if staff is not None and (isinstance(staff, bool) or not isinstance(staff, int) or staff < 1):
+            problems.append(f"{prefix}: staff must be a positive integer")
+        if "literal_text" in mark and not isinstance(mark["literal_text"], bool):
+            problems.append(f"{prefix}: literal_text must be true or false")
+        raw_text = mark.get("text")
+        if isinstance(raw_text, str) and raw_text.strip() and not mark.get("literal_text"):
+            stripped = raw_text.strip()
+            if _OTTAVA_TEXT_RE.search(stripped):
+                problems.append(
+                    f"{prefix}: text {stripped!r} looks like an ottava marking; use a notation "
+                    "patch (op='ottava') instead of plain mark text (or set literal_text: true) "
+                    "(mark-should-use-patch)"
+                )
+            elif _PEDAL_TEXT_RE.match(stripped):
+                problems.append(
+                    f"{prefix}: text {stripped!r} looks like a pedal marking; use a notation "
+                    "patch (op='pedal') instead of plain mark text (or set literal_text: true) "
+                    "(mark-should-use-patch)"
+                )
+            elif stripped.lower() in _DYNAMIC_TEXTS:
+                problems.append(
+                    f"{prefix}: text {stripped!r} is a dynamic marking; use a notation "
+                    "patch (op='dynamic') instead of plain mark text (or set literal_text: true) "
+                    "(mark-should-use-patch)"
+                )
+            elif is_gradual_word(stripped) and not mark.get("gradual"):
+                problems.append(
+                    f"{prefix}: gradual tempo word {stripped!r} must set 'gradual' "
+                    "(or set literal_text: true) (mark-missing-gradual)"
+                )
 
     for index, meter in enumerate(_section(payload, "meters")):
         prefix = f"meters[{index}]"
@@ -217,14 +258,19 @@ def validate_agent_facts(
             problems.append(f"{prefix}: measure {correction['measure']} exceeds {measure_count}")
         old = correction.get("from")
         new = correction.get("to")
+        kind = correction.get("kind")
+        if kind not in (None, "pitch", "octave", "duration", "delete"):
+            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete")
         if not isinstance(old, str) or not old.strip():
             problems.append(f"{prefix}: from must be a non-empty pitch")
-        if not isinstance(new, str) or not new.strip():
-            problems.append(f"{prefix}: to must be a non-empty pitch")
-        if old and new and old.strip().upper() == new.strip().upper():
-            problems.append(f"{prefix}: from and to are identical")
-        if correction.get("kind") not in (None, "pitch", "octave", "duration"):
-            problems.append(f"{prefix}: kind must be pitch/octave/duration")
+        if kind == "delete":
+            if new is not None:
+                problems.append(f"{prefix}: delete correction must not specify to")
+        else:
+            if not isinstance(new, str) or not new.strip():
+                problems.append(f"{prefix}: to must be a non-empty pitch")
+            if old and new and old.strip().upper() == new.strip().upper():
+                problems.append(f"{prefix}: from and to are identical")
         # ``scorepipe.corrections.validate_corrections`` refuses an anchor without both fields, so
         # a proposal that omits them can never be accepted: report it here, not at apply time.
         beat = correction.get("beat")
