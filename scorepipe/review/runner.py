@@ -231,6 +231,20 @@ def run_review(
     if root_musicxml and Path(root_musicxml).is_file():
         report["musicxml_sha256"] = sha256_file(root_musicxml)
 
+    advisories: list[str] = []
+    root_report_path = report["artifacts"].get("report")
+    if root_report_path and Path(root_report_path).is_file():
+        try:
+            import json as _json
+
+            root_rep = _json.loads(Path(root_report_path).read_text(encoding="utf-8"))
+            for entry in root_rep.get("analysis") or []:
+                if entry.get("phase") == "advisories":
+                    advisories.extend(str(note) for note in (entry.get("notes") or []))
+        except Exception:  # noqa: BLE001 - best-effort summary only
+            pass
+    report["advisories"] = advisories
+
     _write(outdir / "review-report.json", report)
     _write(
         outdir / "delivery.json",

@@ -20,6 +20,9 @@ from .common import (
 )
 
 
+_OTTAVA_OCTAVE_DELTAS = {"8va": 1, "8vb": -1, "15ma": 2, "15mb": -2}
+
+
 def _validate_ottava(
     patch: dict, doc: Document | None, prefix: str, require_acceptance: bool = False
 ) -> list[str]:
@@ -42,6 +45,10 @@ def _validate_ottava(
             problems.append(f"{prefix}: subtype must be one of {sorted(OTTAVA_SUBTYPES)}")
     if not isinstance(patch.get("staff"), int) or patch["staff"] < 1:
         problems.append(f"{prefix}: staff must be a positive integer")
+    if "shift_pitch" in patch and not isinstance(patch["shift_pitch"], bool):
+        problems.append(f"{prefix}: shift_pitch must be a boolean")
+    if patch.get("shift_pitch") and patch.get("mode") == "remove":
+        problems.append(f"{prefix}: shift_pitch cannot be used with mode='remove'")
     start = patch.get("start") or {}
     end = patch.get("end") or {}
     for label, anchor in (("start", start), ("end", end)):
@@ -100,7 +107,12 @@ def _apply_ottava(
         stop_index = _chord_run_end(start_measure, start_index)
         start_measure.insert(stop_index, _octave_direction(staff, "stop", way, number, size))
         start_measure.insert(start_index, _octave_direction(staff, "start", way, number, size))
-        return changed + 2, next_number
+        shifted = (
+            _shift_span_octaves(doc, part, staff, start, end, _OTTAVA_OCTAVE_DELTAS[subtype])
+            if patch.get("shift_pitch")
+            else 0
+        )
+        return changed + 2 + shifted, next_number
     _insert_octave(
         start_measure,
         start_beat,
@@ -121,7 +133,48 @@ def _apply_ottava(
         doc.effective_divisions(end_measure, part),
         size,
     )
-    return changed + 2, next_number
+    shifted = (
+        _shift_span_octaves(doc, part, staff, start, end, _OTTAVA_OCTAVE_DELTAS[subtype])
+        if patch.get("shift_pitch")
+        else 0
+    )
+    return changed + 2 + shifted, next_number
+
+
+def _shift_span_octaves(
+    doc: Document,
+    part: ElementTree.Element,
+    staff: str,
+    start: dict,
+    end: dict,
+    delta_octaves: int,
+) -> int:
+    """Shift ``<pitch><octave>`` for pitched notes inside ``[start, end)`` on ``staff``."""
+    measures = doc.part_measures(part)
+    start_m, start_b = int(start["measure"]), float(start.get("beat") or 0)
+    end_m, end_b = int(end["measure"]), float(end.get("beat") or 0)
+    same_point = start_m == end_m and abs(end_b - start_b) <= 1e-6
+    shifted = 0
+    for m_num in range(start_m, end_m + 1):
+        measure = measures[m_num - 1]
+        divisions = doc.effective_divisions(measure, part)
+        for event in doc.events(measure, divisions):
+            if event.rest or event.staff != staff:
+                continue
+            if same_point:
+                if abs(event.onset - start_b) > 1e-6:
+                    continue
+            else:
+                if m_num == start_m and event.onset < start_b - 1e-6:
+                    continue
+                if m_num == end_m and event.onset >= end_b - 1e-6:
+                    continue
+            oct_el = event.element.find("pitch/octave")
+            if oct_el is None or not (oct_el.text or "").strip().lstrip("-").isdigit():
+                continue
+            oct_el.text = str(int(oct_el.text.strip()) + delta_octaves)
+            shifted += 1
+    return shifted
 
 
 def _verify_ottava(doc: Document, patch: dict, prefix: str) -> list[str]:
@@ -335,13 +388,17 @@ def _octave_direction(
 ) -> ElementTree.Element:
     # In MusicXML 4.0 (and MuseScore 4), 8vb uses type="up" and prints below the staff;
     # 8va uses type="down" and prints above the staff.  15ma/15mb/22ma/22mb follow the same
-    # rule with size 15 / 22.
+    # rule with size 15 / 22.  MuseScore 4.6.5 requires `size` on BOTH start and stop: omitting
+    # `size` on stop still creates the <Ottava> spanner, but fails to subtract the octave offset
+    # from <Note><pitch>, leaving every note inside the bracket one octave too high on the staff.
     placement = "below" if direction == "up" else "above"
     direction_element = ElementTree.Element("direction", {"placement": placement})
     direction_type = ElementTree.SubElement(direction_element, "direction-type")
-    attributes = {"type": direction if kind == "start" else "stop", "number": number}
-    if kind == "start":
-        attributes["size"] = str(size)
+    attributes = {
+        "type": direction if kind == "start" else "stop",
+        "number": number,
+        "size": str(size),
+    }
     ElementTree.SubElement(direction_type, "octave-shift", attributes)
     ElementTree.SubElement(direction_element, "staff").text = staff
     return direction_element

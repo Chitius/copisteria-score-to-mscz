@@ -305,7 +305,7 @@ class ScopedRemovalTest(unittest.TestCase):
         apply_patches(doc, second)
         self.assertEqual(
             [(shift["measure"], shift["type"], shift["size"]) for shift in list_octave_shifts(doc)],
-            [(1, "down", "8"), (1, "stop", None), (1, "up", "8"), (2, "stop", None)],
+            [(1, "down", "8"), (1, "stop", "8"), (1, "up", "8"), (2, "stop", "8")],
         )
         self.assertEqual(verify_patches(doc, first), [])
         self.assertEqual(verify_patches(doc, second), [])

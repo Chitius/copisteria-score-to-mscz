@@ -189,7 +189,7 @@ class NotationPatchesTest(unittest.TestCase):
         self.assertEqual(changed, 2)
         shifts = list(doc.root.iter("octave-shift"))
         self.assertEqual([shift.get("type") for shift in shifts], ["down", "stop"])
-        self.assertEqual(shifts[0].get("size"), "8")
+        self.assertEqual([shift.get("size") for shift in shifts], ["8", "8"])
         self.assertEqual(shifts[0].get("number"), "1")
 
     def test_8vb_is_placed_below_the_staff(self):
@@ -215,7 +215,7 @@ class NotationPatchesTest(unittest.TestCase):
                 apply_patches(doc, patch(subtype=subtype))
                 shifts = list(doc.root.iter("octave-shift"))
                 self.assertEqual([shift.get("type") for shift in shifts], [way, "stop"])
-                self.assertEqual(shifts[0].get("size"), size)
+                self.assertEqual([shift.get("size") for shift in shifts], [size, size])
                 placements = [
                     direction.get("placement")
                     for direction in doc.root.iter("direction")

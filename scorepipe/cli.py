@@ -351,13 +351,27 @@ def _run(argv: list[str] | None = None) -> int:
         report.analysis.append(
             {"phase": "patches", "pass": "notation_patches", "notes": retracted}
         )
-    advisory = [
-        f"{violation.code} m{violation.measure}: {violation.detail}"
+    advisory_violations = [
+        violation
         for verifier in ADVISORY_VERIFIERS
         for violation in verifier(doc, ctx)
     ]
-    if advisory:
-        report.analysis.append({"phase": "advisories", "pass": "text-lines", "notes": advisory})
+    text_line_notes = [
+        f"{violation.code} m{violation.measure}: {violation.detail}"
+        for violation in advisory_violations
+        if violation.code == "line-word-without-span"
+    ]
+    if text_line_notes:
+        report.analysis.append({"phase": "advisories", "pass": "text-lines", "notes": text_line_notes})
+    structural_notes = [
+        f"{violation.code} m{violation.measure}: {violation.detail}"
+        for violation in advisory_violations
+        if violation.code != "line-word-without-span"
+    ]
+    if structural_notes:
+        report.analysis.append(
+            {"phase": "advisories", "pass": "structural-anomalies", "notes": structural_notes}
+        )
     _print_report(report, args.trace)
     patch_failed = False
     if args.patches:

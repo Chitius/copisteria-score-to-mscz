@@ -114,6 +114,10 @@
             "mode": {"enum": ["add", "replace", "remove"]},
             "subtype": {"enum": ["8va", "8vb", "15ma", "15mb"]},
             "staff": {"type": "integer", "minimum": 1},
+            "shift_pitch": {
+              "type": "boolean",
+              "description": "when true, transpose sounding <pitch><octave> of notes inside the span (+1 for 8va, -1 for 8vb, +2 for 15ma, -2 for 15mb) so notes originally read at written staff positions stay visually unchanged while sounding shifted"
+            },
             "start": {"$ref": "#/$defs/anchor"},
             "end": {"$ref": "#/$defs/anchor"}
           }

@@ -722,6 +722,195 @@ def unsupported_octave_shifts(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+EXTREME_CHORD_SPAN_SEMITONES = 24
+EXTREME_LEDGER_LINES = 6
+_STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_STEP_DIATONIC = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
+_CLEF_ANCHOR_DIATONIC = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7 + 0}
+_DEFAULT_CLEF_LINES = {"G": 2, "F": 4, "C": 3}
+
+
+def _note_pitch_parts(note: ElementTree.Element) -> tuple[str, int, int] | None:
+    if note.find("rest") is not None:
+        return None
+    pitch = note.find("pitch")
+    if pitch is None:
+        return None
+    step = (pitch.findtext("step") or "").strip().upper()
+    if step not in _STEP_SEMITONES:
+        return None
+    try:
+        octave = int((pitch.findtext("octave") or "").strip())
+    except ValueError:
+        return None
+    alter_text = (pitch.findtext("alter") or "").strip()
+    try:
+        alter = int(round(float(alter_text))) if alter_text else 0
+    except ValueError:
+        alter = 0
+    return step, alter, octave
+
+
+def _format_pitch_name(step: str, alter: int, octave: int) -> str:
+    acc = "#" * alter if alter > 0 else ("b" * -alter if alter < 0 else "")
+    return f"{step}{acc}{octave}"
+
+
+def extreme_chord_spans(doc: Document, ctx: Context) -> list[Violation]:
+    """Advisory: flag same-staff, same-voice simultaneous chords spanning > 2 octaves."""
+    out: list[Violation] = []
+    for part_id, part, number, measure in doc.iter_part_measures():
+        divisions = doc.effective_divisions(measure, part)
+        groups: dict[tuple[str, str, float], list[tuple[int, str]]] = {}
+        for event in doc.events(measure, divisions):
+            if event.rest:
+                continue
+            parts = _note_pitch_parts(event.element)
+            if parts is None:
+                continue
+            step, alter, octave = parts
+            midi = (octave + 1) * 12 + _STEP_SEMITONES[step] + alter
+            key = (event.staff, event.voice, round(event.onset, 4))
+            groups.setdefault(key, []).append((midi, _format_pitch_name(step, alter, octave)))
+        for (staff, voice, onset), items in sorted(groups.items()):
+            if len(items) < 2:
+                continue
+            low_midi, low_name = min(items, key=lambda x: x[0])
+            high_midi, high_name = max(items, key=lambda x: x[0])
+            span = high_midi - low_midi
+            if span > EXTREME_CHORD_SPAN_SEMITONES:
+                out.append(
+                    Violation(
+                        "extreme-chord-span",
+                        number,
+                        _prefix(
+                            doc,
+                            part_id,
+                            f"staff {staff} voice {voice} beat {onset:g}: chord spans {span} "
+                            f"semitones ({low_name}..{high_name})",
+                        ),
+                    )
+                )
+    return out
+
+
+def extreme_ledger_lines(doc: Document, ctx: Context) -> list[Violation]:
+    """Advisory: flag pitched notes sitting > 6 ledger lines outside their active clef."""
+    out: list[Violation] = []
+    for part_id, part in doc.iter_parts():
+        clefs: dict[str, tuple[str, int, int] | None] = {}
+        active_shifts: dict[str, dict[str, int]] = {}
+        divisions = doc.divisions(part)
+        for number, measure in enumerate(doc.part_measures(part), start=1):
+            cursor = 0.0
+            last_onset = 0.0
+            for child in measure:
+                if child.tag == "direction":
+                    s_staff = (child.findtext("staff") or "1").strip() or "1"
+                    for shift in child.findall("direction-type/octave-shift"):
+                        s_num = (shift.get("number") or "1").strip() or "1"
+                        s_type = (shift.get("type") or "").strip().lower()
+                        if s_type == "stop":
+                            active_shifts.get(s_staff, {}).pop(s_num, None)
+                        elif s_type in ("up", "down"):
+                            try:
+                                size = int(shift.get("size") or 8)
+                            except ValueError:
+                                size = 8
+                            octaves = max(1, (size - 1) // 7)
+                            delta = -7 * octaves if s_type == "down" else 7 * octaves
+                            active_shifts.setdefault(s_staff, {})[s_num] = delta
+                    continue
+                if child.tag == "attributes":
+                    div_text = child.findtext("divisions")
+                    if div_text:
+                        try:
+                            parsed = float(div_text.strip())
+                            if parsed > 0:
+                                divisions = parsed
+                        except ValueError:
+                            pass
+                    for clef_el in child.findall("clef"):
+                        staff_key = (clef_el.get("number") or "1").strip() or "1"
+                        sign = (clef_el.findtext("sign") or "").strip().upper()
+                        if sign not in _CLEF_ANCHOR_DIATONIC:
+                            clefs[staff_key] = None
+                            continue
+                        line_text = (clef_el.findtext("line") or "").strip()
+                        try:
+                            line = int(line_text) if line_text else _DEFAULT_CLEF_LINES[sign]
+                        except ValueError:
+                            line = _DEFAULT_CLEF_LINES[sign]
+                        oct_text = (clef_el.findtext("clef-octave-change") or "").strip()
+                        try:
+                            oct_change = int(oct_text) if oct_text else 0
+                        except ValueError:
+                            oct_change = 0
+                        clefs[staff_key] = (sign, line, oct_change)
+                elif child.tag == "backup":
+                    try:
+                        dur = float(child.findtext("duration") or 0) / (divisions or 1.0)
+                    except ValueError:
+                        dur = 0.0
+                    cursor = max(0.0, cursor - dur)
+                elif child.tag == "forward":
+                    try:
+                        dur = float(child.findtext("duration") or 0) / (divisions or 1.0)
+                    except ValueError:
+                        dur = 0.0
+                    cursor += dur
+                elif child.tag == "note":
+                    is_chord = child.find("chord") is not None
+                    onset = last_onset if is_chord else cursor
+                    if not is_chord:
+                        last_onset = cursor
+                        if child.find("grace") is None:
+                            try:
+                                dur = float(child.findtext("duration") or 0) / (divisions or 1.0)
+                            except ValueError:
+                                dur = 0.0
+                            cursor += dur
+                    parts = _note_pitch_parts(child)
+                    if parts is None:
+                        continue
+                    staff_key = (child.findtext("staff") or "1").strip() or "1"
+                    clef_info = clefs.get(staff_key)
+                    if clef_info is None:
+                        continue
+                    sign, line, oct_change = clef_info
+                    step, alter, octave = parts
+                    anchor = _CLEF_ANCHOR_DIATONIC[sign] + 7 * oct_change
+                    bottom_line = anchor - 2 * (line - 1)
+                    top_line = bottom_line + 8
+                    diatonic = octave * 7 + _STEP_DIATONIC[step] + sum(
+                        active_shifts.get(staff_key, {}).values()
+                    )
+                    if diatonic > top_line:
+                        ledgers = (diatonic - top_line) // 2
+                        side = "above"
+                    elif diatonic < bottom_line:
+                        ledgers = (bottom_line - diatonic) // 2
+                        side = "below"
+                    else:
+                        ledgers = 0
+                        side = ""
+                    if ledgers > EXTREME_LEDGER_LINES:
+                        out.append(
+                            Violation(
+                                "extreme-ledger-lines",
+                                number,
+                                _prefix(
+                                    doc,
+                                    part_id,
+                                    f"staff {staff_key} beat {onset:g}: "
+                                    f"{_format_pitch_name(step, alter, octave)} is {ledgers} "
+                                    f"ledger lines {side} the staff ({sign}{line})",
+                                ),
+                            )
+                        )
+    return out
+
+
 VERIFIERS = (
     duplicate_ties,
     redundant_time_signatures,
@@ -738,4 +927,4 @@ VERIFIERS = (
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI
 #: writes their findings into the report's ``analysis`` section for the reviewer.
-ADVISORY_VERIFIERS = (line_words_without_span,)
+ADVISORY_VERIFIERS = (line_words_without_span, extreme_chord_spans, extreme_ledger_lines)
