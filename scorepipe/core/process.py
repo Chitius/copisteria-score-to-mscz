@@ -127,6 +127,10 @@ def budget_for(command, *, default: float) -> float:
     return _SCRIPT_BUDGETS.get(Path(parts[0]).name, default)
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 @contextmanager
 def ascii_safe_path(path: str | Path) -> Iterator[Path]:
     """Yield an ASCII-only path on Windows when ``path`` contains non-ASCII characters.
@@ -136,7 +140,7 @@ def ascii_safe_path(path: str | Path) -> Iterator[Path]:
     so callers and mocked-subprocess tests keep their exact argv.
     """
     target = Path(path)
-    if os.name != "nt" or str(target).isascii() or not target.is_file():
+    if not _is_windows() or str(target).isascii() or not target.is_file():
         yield target
         return
     suffix = target.suffix if target.suffix.isascii() else ".pdf"

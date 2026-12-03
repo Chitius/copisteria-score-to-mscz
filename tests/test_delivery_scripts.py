@@ -1077,7 +1077,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            outdir = tmp_path / "out"
+            outdir = (tmp_path / "out").resolve()
             calls: list[list[str]] = []
 
             def fake_run(cmd: list[str], cwd: Path) -> int:

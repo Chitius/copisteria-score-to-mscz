@@ -133,10 +133,10 @@ class PdfProducerTest(unittest.TestCase):
             with ascii_safe_path(ascii_pdf) as safe:
                 self.assertEqual(safe, ascii_pdf)
 
-            cjk_pdf = work / "三日月の舞.pdf"
+            cjk_pdf = work / "示例乐谱.pdf"
             cjk_pdf.write_bytes(b"%PDF-1.4\n%cjk\n")
             alias_dir: Path | None = None
-            with mock.patch("scorepipe.core.process.os.name", "nt"):
+            with mock.patch("scorepipe.core.process._is_windows", return_value=True):
                 with ascii_safe_path(cjk_pdf) as safe:
                     self.assertTrue(str(safe).isascii())
                     self.assertTrue(safe.is_file())

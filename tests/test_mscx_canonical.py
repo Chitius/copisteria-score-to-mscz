@@ -184,7 +184,7 @@ class CanonicalizeVoiceTest(unittest.TestCase):
         canonicalize(doc, notes)
         self.assertTrue(any(n.startswith("UNRESOLVED") for n in notes))
 
-    def test_forced_normalize_resolves_m90_location_and_tuplet_shape(self):
+    def test_forced_normalize_resolves_overbar_location_and_tuplet_shape(self):
         root = ElementTree.fromstring(
             "<museScore><Score><Staff id='1'><Measure len='107/128'>"
             "<TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig>"
