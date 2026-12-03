@@ -115,7 +115,9 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 # 3.1 准备源页图与 manifest（含 pdf_sha256 / dpi / 像素尺寸）
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 
-# 3.2 宏观→微观校谱：先整页看轮廓 + 当页摘要，再用 systems/stack/crop 信号驱动定向核查（不必逐小节盲裁）
+# 3.2 宏观→微观校谱：先整谱概览 + 当页摘要，再用 systems/stack/crop 信号驱动定向核查（不必逐小节盲裁）
+# 写 dynamic/ottava/pedal/wedge patch 前先用 survey/directions/spanners 反查 OMR 是否已写出，避免重复注入
+python scripts/page_probe.py survey --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py systems --pages-dir review/facts --page 1 --json
 python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png

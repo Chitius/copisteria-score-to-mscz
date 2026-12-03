@@ -69,6 +69,30 @@ def _validate_ottava(
     ):
         problems.append(f"{prefix}: end must not be before start")
     problems.extend(_validate_evidence(patch, prefix))
+    if (
+        not problems
+        and doc is not None
+        and part is not None
+        and (patch.get("mode") or "add") == "add"
+    ):
+        expected_type = OTTAVA_SUBTYPES[patch["subtype"]]
+        expected_size = str(OTTAVA_SIZES[patch["subtype"]])
+        bounds = _patch_bounds(patch)
+        if bounds is not None:
+            for span in _octave_shift_spans(doc, part_id=_part_id, staff=str(patch["staff"])):
+                if (
+                    span.get("type") == expected_type
+                    and span.get("size") == expected_size
+                    and _overlaps_range(span["start"], span["end"], bounds[0], bounds[1])
+                ):
+                    s = span["start"]
+                    e = span["end"]
+                    end_str = f"m{e['measure']}b{e['beat']:g}" if e else "end"
+                    problems.append(
+                        f"{prefix}: overlapping {patch['subtype']} already exists on staff {patch['staff']} "
+                        f"(m{s['measure']}b{s['beat']:g}..{end_str}); use mode='replace' or omit duplicate add"
+                    )
+                    break
     return problems
 
 
@@ -287,6 +311,8 @@ def _octave_shift_spans(
                     "part": current_part,
                     "staff": note_staff,
                     "number": key,
+                    "type": shift.get("type"),
+                    "size": str(shift.get("size") or "8"),
                     "start": point,
                     "end": None,
                     "_start_measure": measure,

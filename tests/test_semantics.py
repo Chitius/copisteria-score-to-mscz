@@ -5,9 +5,11 @@ from xml.etree import ElementTree
 
 from scorepipe.core.document import Document
 from scorepipe.core.invariants import (
+    chord_member_mismatches,
     chord_semantics,
     degenerate_octave_shifts,
     direction_conflicts,
+    duplicate_dynamics,
     measure_lengths,
     part_measure_alignment,
     tuplet_structure,
@@ -116,8 +118,12 @@ class ChordSemanticsTest(unittest.TestCase):
             '<note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/></note>'
             "</measure></part></score-partwise>"
         )
+        mismatches = chord_member_mismatches(Document(broken), Context())
+        self.assertEqual([v.code for v in mismatches], ["chord-member-mismatch"])
+        self.assertIn("chord members disagree", mismatches[0].detail)
+
         details = [v.detail for v in tuplet_structure(Document(broken), Context())]
-        self.assertTrue(any("chord members disagree" in d for d in details))
+        self.assertFalse(any("chord members disagree" in d for d in details))
         self.assertTrue(any("forward adjacent to tuplet" in d for d in details))
         self.assertTrue(any("tuplet bracket sums to" in d for d in details))
         self.assertTrue(any("orphan time-modification" in d for d in details))
@@ -140,7 +146,26 @@ class ChordSemanticsTest(unittest.TestCase):
             '<note><rest/><duration>36</duration><voice>1</voice><type>half</type><dot/></note>'
             "</measure></part></score-partwise>"
         )
+        self.assertEqual(chord_member_mismatches(Document(clean), Context()), [])
         self.assertEqual(tuplet_structure(Document(clean), Context()), [])
+
+    def test_plain_chord_type_disagreement_reports_chord_member_mismatch_only(self):
+        doc = Document(
+            ElementTree.fromstring(
+                '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+                '<part id="P1"><measure number="18"><attributes><divisions>4</divisions>'
+                "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+                '<note><pitch><step>A</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>eighth</type></note>'
+                '<note><chord/><pitch><step>E</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>whole</type></note>'
+                '<note><rest/><duration>14</duration><voice>5</voice><type>half</type></note>'
+                "</measure></part></score-partwise>"
+            )
+        )
+        mismatches = chord_member_mismatches(doc, Context())
+        self.assertEqual(len(mismatches), 1)
+        self.assertEqual(mismatches[0].code, "chord-member-mismatch")
+        self.assertEqual(mismatches[0].measure, 1)
+        self.assertEqual(tuplet_structure(doc, Context()), [])
 
     def test_direction_conflicts_reads_a_stop_written_at_the_bar_head(self):
         """A relocated stop keeps its offset; its start is still the same span."""
@@ -202,6 +227,93 @@ class ChordSemanticsTest(unittest.TestCase):
 
         spanning = ElementTree.fromstring(header + start + note + stop + footer)
         self.assertEqual(degenerate_octave_shifts(Document(spanning), Context()), [])
+
+    def test_direction_conflicts_flags_overlapping_same_subtype_with_different_numbers(self):
+        header = (
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name>'
+            '</score-part></part-list><part id="P1"><measure number="1">'
+            "<attributes><divisions>4</divisions>"
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        )
+        note = (
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration>"
+            "<voice>1</voice><staff>1</staff></note>"
+        )
+        overlap = ElementTree.fromstring(
+            header
+            + '<direction><direction-type><octave-shift type="down" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="down" size="8" number="2"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="stop" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + '<direction><direction-type><octave-shift type="stop" size="8" number="2"/></direction-type><staff>1</staff></direction>'
+            + "</measure></part></score-partwise>"
+        )
+        details = [v.detail for v in direction_conflicts(Document(overlap), Context())]
+        self.assertTrue(any("overlapping octave-shift (down size=8) with number 1" in d for d in details))
+
+        nested_15ma = ElementTree.fromstring(
+            header
+            + '<direction><direction-type><octave-shift type="down" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="down" size="15" number="2"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="stop" size="15" number="2"/></direction-type><staff>1</staff></direction>'
+            + '<direction><direction-type><octave-shift type="stop" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + "</measure></part></score-partwise>"
+        )
+        self.assertEqual(direction_conflicts(Document(nested_15ma), Context()), [])
+
+        abutting = ElementTree.fromstring(
+            header
+            + '<direction><direction-type><octave-shift type="down" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="stop" size="8" number="1"/></direction-type><staff>1</staff></direction>'
+            + '<direction><direction-type><octave-shift type="down" size="8" number="2"/></direction-type><staff>1</staff></direction>'
+            + note
+            + '<direction><direction-type><octave-shift type="stop" size="8" number="2"/></direction-type><staff>1</staff></direction>'
+            + "</measure></part></score-partwise>"
+        )
+        self.assertEqual(direction_conflicts(Document(abutting), Context()), [])
+
+    def test_duplicate_dynamics_flags_identical_same_onset_marks_only(self):
+        root = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<direction><direction-type><dynamics><mf/></dynamics></direction-type><staff>1</staff></direction>'
+            '<direction><direction-type><dynamics><mf/></dynamics></direction-type><staff>1</staff></direction>'
+            '<direction><direction-type><dynamics><p/></dynamics></direction-type><staff>1</staff></direction>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note>'
+            "</measure></part></score-partwise>"
+        )
+        violations = duplicate_dynamics(Document(root), Context())
+        self.assertEqual(len(violations), 1)
+        self.assertEqual(violations[0].code, "duplicate-dynamic")
+        self.assertIn("duplicate dynamic 'mf' (2x)", violations[0].detail)
+
+        parenthesized = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<direction><direction-type><dynamics><other-dynamics>(</other-dynamics><mf/><other-dynamics>)</other-dynamics></dynamics></direction-type><staff>1</staff></direction>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note>'
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(duplicate_dynamics(Document(parenthesized), Context()), [])
+
+        dup_other = ElementTree.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            '<direction><direction-type><dynamics><other-dynamics>sffz</other-dynamics></dynamics></direction-type><staff>1</staff></direction>'
+            '<direction><direction-type><dynamics><other-dynamics>sffz</other-dynamics></dynamics></direction-type><staff>1</staff></direction>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note>'
+            "</measure></part></score-partwise>"
+        )
+        other_violations = duplicate_dynamics(Document(dup_other), Context())
+        self.assertEqual(len(other_violations), 1)
+        self.assertIn("duplicate dynamic 'other-dynamics:sffz' (2x)", other_violations[0].detail)
 
 
 if __name__ == "__main__":

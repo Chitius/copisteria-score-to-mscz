@@ -72,7 +72,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Map/apply constrained notation patches and corrections")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Map/apply constrained notation patches and corrections. "
+            "Check existing OMR marks with 'page_probe.py survey' / 'directions' before adding dynamic/ottava patches."
+        )
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     mapping = sub.add_parser("map", help="write note anchors for an agent")
     mapping.add_argument("--input", required=True)

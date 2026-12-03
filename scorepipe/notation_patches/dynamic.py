@@ -43,6 +43,28 @@ def _validate_dynamic(
     if patch.get("placement") not in (None, "above", "below"):
         problems.append(f"{prefix}: placement must be above/below")
     problems.extend(_validate_evidence(patch, prefix))
+    if (
+        not problems
+        and doc is not None
+        and part is not None
+        and (patch.get("mode") or "add") == "add"
+    ):
+        staff = str(patch["staff"])
+        measure_num = patch["measure"]
+        beat_val = float(patch["beat"])
+        existing = [
+            item["mark"]
+            for item in list_dynamics(doc, part_id=_part_id)
+            if item["measure"] == measure_num
+            and item["staff"] == staff
+            and abs(item["beat"] - beat_val) <= 1e-3
+        ]
+        if existing:
+            existing_marks = ", ".join(existing)
+            problems.append(
+                f"{prefix}: dynamic already exists at m{measure_num} beat {beat_val:g} staff {staff} "
+                f"({existing_marks}); use mode='replace' or omit duplicate add"
+            )
     return problems
 
 

@@ -23,9 +23,14 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 1. **Page context first (semantic + provenance)**:
    - Read `manifest.json` and copy `pdf_sha256` into `producer.pdf_sha256`.
-   - Run `page_probe.py excerpt --musicxml ... --pages-dir ... --page N --summary` to inspect the
-     page's measure range, active `<divisions>`, `<key>`, `<time>`, `<staves>`, `<clefs>`, and
-     already-present `directions` / `tuplets` before touching pixels.
+   - Run `page_probe.py survey --musicxml ... --pages-dir ...` once for a whole-score overview
+     (measure count, time/key timeline, existing directions/octave-shifts, and tuplet summary), and
+     `page_probe.py excerpt --musicxml ... --pages-dir ... --page N --summary` per page before
+     touching pixels.
+   - **Check before adding**: before proposing any `dynamic`, `ottava`, `pedal`, or `wedge` patch,
+     run `page_probe.py directions` (or `spanners` on `.mscz`) to confirm OMR has not already
+     emitted the mark. Use `mode: "replace"` to adjust an existing mark; blind `mode: "add"` is
+     rejected when an overlapping/same-position mark already exists.
 2. **Coarse-to-fine visual measurement**:
    - Run full-page `page_probe.py grid` (defaults to `pdf-points` matching `prepare`'s `dpi`) to
      read coarse `[x0, y0, x1, y1]` windows for titles, tempo/pedal words, dynamics, or suspect bars.
@@ -51,6 +56,8 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 | Review task | Subcommand | Typical flags |
 |---|---|---|
+| Whole-score survey (meters, keys, directions, tuplets) | `survey` | `--musicxml ... [--pages-dir ...] [--json]` |
+| Check if OMR already emitted a mark (avoid duplicate add) | `directions` / `spanners` | `directions --musicxml ... [--kind octave-shift\|dynamics]` / `spanners --mscz ...` |
 | Page attributes & measure summary | `excerpt` | `--musicxml ... --pages-dir ... --page N [--measures A-B] --summary` |
 | Exact XML for suspect bars | `excerpt` | `--musicxml ... --measures A-B [--page N] [-o out.xml]` |
 | Detect staff systems & crop boxes | `systems` | `--pages-dir ... --page N [--json]` |
@@ -59,9 +66,10 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --step 50 --zoom 2 -o ruler.png` |
-| OMR notehead / barline query | `notes` | `--dets-dir ... --page N [--x0 X0 --y0 Y0 --x1 X1 --y1 Y1] [--cls-prefix note] [--json]` |
+| OMR notehead / barline / octave box query | `notes` | `--dets-dir ... --page N [--bbox-space pdf-points] [--bbox "X0,Y0,X1,Y1"] [--cls-prefix note\|octave\|all] [--json]` |
 | OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... [-o overlay.png] [--bbox ...] [--zoom 2] [--start-measure M]` |
 | Top-over-bottom source vs render diff | `stack` | `--src-image ... --dst-image ... (--system N \| --src-system S --dst-system D \| --src-bbox ... --dst-bbox ...) -o stack.png` |
+| PDF text-layer words with PDF-point boxes | `words` | `--pdf score.pdf [--page N] [--bbox "X0,Y0,X1,Y1"] [--json]` |
 | Dashed 8va/15ma brackets and `cresc.`/`rit.` lines, plus solid `Ped.` pedal lines, in a **vector** PDF | `vector-spans` | `--pdf score.pdf --page N [--json]` |
 | Every direction of a score, with the tick it plays at | `directions` | `--musicxml ... [--measure A-B] [--kind octave-shift] [--json]` |
 | One measure's element stream: cursor, notes, directions, backups | `events` | `--musicxml ... --measure N [--json]` |

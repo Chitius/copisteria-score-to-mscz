@@ -320,6 +320,23 @@ class NotationPatchesTest(unittest.TestCase):
         self.assertEqual(list(doc.root.iter("octave-shift")), [])
         self.assertEqual(verify_patches(doc, patch(mode="remove")), [])
 
+    def test_ottava_add_rejects_existing_or_payload_overlapping_same_subtype(self):
+        doc = Document.load(TINY)
+        apply_patches(doc, patch())
+        dup_against_doc = validate_patches(patch(), doc)
+        self.assertTrue(any("overlapping 8va already exists" in p for p in dup_against_doc), dup_against_doc)
+
+        # Nested 15ma inside 8va and replace mode are allowed
+        nested_15ma = patch(subtype="15ma")
+        self.assertEqual(validate_patches(nested_15ma, doc), [])
+        self.assertEqual(validate_patches(patch(mode="replace"), doc), [])
+
+        # Duplicate add within the same payload is rejected
+        fresh = Document.load(TINY)
+        two_adds = {"patches": [patch()["patches"][0], patch()["patches"][0]]}
+        dup_in_payload = validate_patches(two_adds, fresh)
+        self.assertTrue(any("collides with patches[0]" in p for p in dup_in_payload), dup_in_payload)
+
     def test_clef_patch_places_and_retires_a_staff_clef(self):
         # One measured score, m56/m58: copisteria put the bass clef three bars late; the patch moves it.
         root = ElementTree.fromstring(
@@ -1158,6 +1175,15 @@ class NotationPatchesTest(unittest.TestCase):
         self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
         self.assertEqual(apply_patches(doc, payload), 2)
         self.assertEqual(verify_patches(doc, payload), [])
+
+        # Adding a second dynamic at beat 0 without replace is rejected
+        dup_against_doc = validate_patches({"patches": [payload["patches"][0]]}, doc, require_acceptance=True)
+        self.assertTrue(any("dynamic already exists" in p for p in dup_against_doc), dup_against_doc)
+
+        # Duplicate dynamic add within the same payload is also rejected
+        fresh = make_doc(note_xml("C4", duration=20))
+        two_dyn = validate_patches({"patches": [payload["patches"][0], payload["patches"][0]]}, fresh)
+        self.assertTrue(any("collides with patches[0]" in p for p in two_dyn), two_dyn)
 
         # Replace beat 0 without disturbing beat 1
         replace = {

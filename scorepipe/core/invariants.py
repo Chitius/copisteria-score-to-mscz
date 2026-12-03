@@ -230,65 +230,79 @@ def _is_dyadic_fraction(value: Fraction) -> bool:
     return den > 0 and (den & (den - 1)) == 0
 
 
-def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
-    """Symbol-level tuplet/chord/rest checks that duration sums alone do not catch."""
-    out: list[Violation] = []
-    for part_id, part, number, measure in doc.iter_part_measures():
-        divisions = doc.effective_divisions(measure, part)
-        div_frac = Fraction(str(divisions))
-        streams: dict[tuple[str, str], list[tuple[str, object]]] = {}
-        last_key: dict[tuple[str, str], list] = {}
-        for item in measure:
-            if item.tag == "forward":
-                key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
-                dur_text = item.findtext("duration")
-                dur = int(dur_text) if dur_text and dur_text.strip().isdigit() else 0
-                streams.setdefault(key, []).append(("forward", dur))
-                last_key.pop(key, None)
-                continue
-            if item.tag == "backup":
-                last_key.clear()
-                continue
-            if item.tag != "note":
-                continue
-            if item.find("grace") is not None:
-                continue
+def _measure_streams(measure) -> dict[tuple[str, str], list[tuple[str, object]]]:
+    """Group non-grace notes into simultaneous chord groups and forwards per ``(staff, voice)``."""
+    streams: dict[tuple[str, str], list[tuple[str, object]]] = {}
+    last_key: dict[tuple[str, str], list] = {}
+    for item in measure:
+        if item.tag == "forward":
             key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
-            if item.find("chord") is not None and key in last_key:
-                last_key[key].append(item)
-            else:
-                group = [item]
-                streams.setdefault(key, []).append(("group", group))
-                last_key[key] = group
+            dur_text = item.findtext("duration")
+            dur = int(dur_text) if dur_text and dur_text.strip().isdigit() else 0
+            streams.setdefault(key, []).append(("forward", dur))
+            last_key.pop(key, None)
+            continue
+        if item.tag == "backup":
+            last_key.clear()
+            continue
+        if item.tag != "note":
+            continue
+        if item.find("grace") is not None:
+            continue
+        key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
+        if item.find("chord") is not None and key in last_key:
+            last_key[key].append(item)
+        else:
+            group = [item]
+            streams.setdefault(key, []).append(("group", group))
+            last_key[key] = group
+    return streams
 
+
+def chord_member_mismatches(doc: Document, ctx: Context) -> list[Violation]:
+    """Flag simultaneous chord groups whose members disagree on type/dots/time-modification."""
+    out: list[Violation] = []
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        streams = _measure_streams(measure)
         for (staff, voice), entries in sorted(streams.items()):
-            # 1. Chord members must agree on type/dots/time-modification.
             for kind, payload in entries:
                 if kind != "group":
                     continue
                 group = payload
-                if len(group) > 1:
-                    sigs = set()
-                    for note in group:
-                        t = note.findtext("type")
-                        d = len(note.findall("dot"))
-                        r = _tuplet_ratio(note)
-                        if t is not None or r is not None:
-                            sigs.add((t, d, r))
-                    if len(sigs) > 1:
-                        out.append(
-                            Violation(
-                                "tuplet-structure",
-                                number,
-                                _prefix(
-                                    doc,
-                                    part_id,
-                                    f"staff {staff} voice {voice}: chord members disagree on type/dots/time-modification",
-                                ),
-                            )
+                if len(group) <= 1:
+                    continue
+                sigs = set()
+                for note in group:
+                    t = note.findtext("type")
+                    d = len(note.findall("dot"))
+                    r = _tuplet_ratio(note)
+                    if t is not None or r is not None:
+                        sigs.add((t, d, r))
+                if len(sigs) > 1:
+                    out.append(
+                        Violation(
+                            "chord-member-mismatch",
+                            number,
+                            _prefix(
+                                doc,
+                                part_id,
+                                f"staff {staff} voice {voice}: chord members disagree on type/dots/time-modification",
+                            ),
                         )
+                    )
+    return out
 
-            # 2. Forward immediately adjacent to a tuplet/time-modification note.
+
+def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
+    """Symbol-level tuplet/rest checks that duration sums alone do not catch."""
+    out: list[Violation] = []
+    for part_id, part, number, measure in doc.iter_part_measures():
+        divisions = doc.effective_divisions(measure, part)
+        div_frac = Fraction(str(divisions))
+        streams = _measure_streams(measure)
+
+        for (staff, voice), entries in sorted(streams.items()):
+            # 1. Forward immediately adjacent to a tuplet/time-modification note.
             for idx, (kind, payload) in enumerate(entries):
                 if kind != "forward":
                     continue
@@ -496,15 +510,24 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
     """
     out: list[Violation] = []
     for part_id, part in doc.iter_parts():
-        active: dict[tuple[str, str, str], int] = {}
+        active: dict[tuple[str, str, str], tuple[int, str, str]] = {}
         for number, measure in enumerate(doc.part_measures(part), start=1):
             divisions = doc.effective_divisions(measure, part)
             onsets = direction_onsets(measure)
             starts_at: dict[tuple[str, float], set[str]] = {}
+            octave_stops_at: set[tuple[str, str, float]] = set()
+            for item in measure.findall("direction"):
+                el = item.find("direction-type/octave-shift")
+                if el is not None and (el.get("type") or "") == "stop":
+                    st = item.findtext("staff") or "1"
+                    nm = el.get("number") or "1"
+                    on = onsets.get(id(item), 0) / divisions if divisions else 0.0
+                    octave_stops_at.add((st, nm, round(on, 4)))
             for item in sorted(
                 measure.findall("direction"), key=lambda direction: onsets.get(id(direction), 0)
             ):
                 onset = onsets.get(id(item), 0) / divisions if divisions else 0.0
+                onset_key = round(onset, 4)
                 staff = item.findtext("staff") or "1"
                 for kind_tag, start_types in (
                     ("octave-shift", ("up", "down")),
@@ -515,6 +538,7 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
                         continue
                     t = el.get("type") or ""
                     num = el.get("number") or "1"
+                    size = str(el.get("size") or "8") if kind_tag == "octave-shift" else ""
                     key = (staff, kind_tag, num)
                     if t in start_types:
                         if key in active:
@@ -525,7 +549,27 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
                                     _prefix(doc, part_id, f"staff {staff}: overlapping {kind_tag} start"),
                                 )
                             )
-                        active[key] = number
+                        if kind_tag == "octave-shift":
+                            for (a_staff, a_kind, a_num), (_start_m, a_type, a_size) in active.items():
+                                if (
+                                    a_staff == staff
+                                    and a_kind == "octave-shift"
+                                    and a_num != num
+                                    and (a_type, a_size) == (t, size)
+                                    and (staff, a_num, onset_key) not in octave_stops_at
+                                ):
+                                    out.append(
+                                        Violation(
+                                            "direction-conflict",
+                                            number,
+                                            _prefix(
+                                                doc,
+                                                part_id,
+                                                f"staff {staff}: overlapping octave-shift ({t} size={size}) with number {a_num}",
+                                            ),
+                                        )
+                                    )
+                        active[key] = (number, t, size)
                         # Check same-beat octave-shift vs pedal co-occurrence on the same staff
                         bucket_key = (staff, round(onset, 3))
                         seen = starts_at.setdefault(bucket_key, set())
@@ -553,13 +597,47 @@ def direction_conflicts(doc: Document, ctx: Context) -> list[Violation]:
                             )
                         else:
                             del active[key]
-        for (staff, kind_tag, _num), start_measure in sorted(active.items()):
+        for (staff, kind_tag, _num), (start_measure, _t, _size) in sorted(active.items()):
             if kind_tag == "octave-shift":
                 out.append(
                     Violation(
                         "direction-conflict",
                         start_measure,
                         _prefix(doc, part_id, f"staff {staff}: unclosed {kind_tag} start"),
+                    )
+                )
+    return out
+
+
+def duplicate_dynamics(doc: Document, ctx: Context) -> list[Violation]:
+    """Flag duplicate identical dynamics at the same (part, staff, measure, onset)."""
+    out: list[Violation] = []
+    for part_id, part, number, measure in doc.iter_part_measures():
+        divisions = doc.effective_divisions(measure, part) or 1
+        onsets = direction_onsets(measure)
+        counts: dict[tuple[str, float, str, str], int] = {}
+        for item in measure.findall("direction"):
+            dyn = item.find("direction-type/dynamics")
+            if dyn is None or len(dyn) == 0:
+                continue
+            staff = item.findtext("staff") or "1"
+            onset = round(onsets.get(id(item), 0) / divisions, 4)
+            for tag_el in dyn:
+                text = (tag_el.text or "").strip()
+                key = (staff, onset, tag_el.tag, text)
+                counts[key] = counts.get(key, 0) + 1
+        for (staff, onset, mark, text), count in sorted(counts.items()):
+            if count > 1:
+                label = f"{mark}:{text}" if text else mark
+                out.append(
+                    Violation(
+                        "duplicate-dynamic",
+                        number,
+                        _prefix(
+                            doc,
+                            part_id,
+                            f"staff {staff} beat {onset:g}: duplicate dynamic '{label}' ({count}x)",
+                        ),
                     )
                 )
     return out
@@ -918,8 +996,10 @@ VERIFIERS = (
     chord_semantics,
     measure_lengths,
     part_measure_alignment,
+    chord_member_mismatches,
     tuplet_structure,
     direction_conflicts,
+    duplicate_dynamics,
     degenerate_octave_shifts,
     tempo_words_as_text,
     unsupported_octave_shifts,

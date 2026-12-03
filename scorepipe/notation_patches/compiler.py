@@ -5,13 +5,18 @@ from __future__ import annotations
 from ..core.document import Document
 from .arpeggio import _apply_arpeggio, _next_arpeggio_number, _validate_arpeggio, _verify_arpeggio
 from .clef import _apply_clef, _validate_clef, _verify_clef
-from .common import _resolve_patch_part
+from .common import (
+    OTTAVA_SIZES,
+    OTTAVA_SUBTYPES,
+    _overlaps_range,
+    _resolve_patch_part,
+)
 from .dynamic import _apply_dynamic, _validate_dynamic, _verify_dynamic
 from .fermata import _apply_fermata, _validate_fermata, _verify_fermata
 from .glissando import _apply_glissando, _next_glissando_number, _validate_glissando, _verify_glissando
 from .navigation import _apply_navigation, _validate_navigation, _verify_navigation
 from .ornament import _apply_ornament, _validate_ornament, _verify_ornament
-from .ottava import _apply_ottava, _next_octave_number, _validate_ottava, _verify_ottava
+from .ottava import _apply_ottava, _next_octave_number, _patch_bounds, _validate_ottava, _verify_ottava
 from .parentheses import _apply_parentheses, _validate_parentheses, _verify_parentheses
 from .pedal import _apply_pedal, _next_pedal_number, _validate_pedal, _verify_pedal
 from .repeat import _apply_repeat, _validate_repeat, _verify_repeat
@@ -30,6 +35,8 @@ def validate_patches(
     if not isinstance(patches, list):
         return ["patches must be an array"]
     tuplet_plans: list[tuple[int, dict]] = []
+    added_dynamics: dict[tuple[str | None, int, float, str], int] = {}
+    added_ottavas: list[tuple[int, str | None, str, str, str, tuple, tuple]] = []
     for index, patch in enumerate(patches):
         prefix = f"patches[{index}]"
         if not isinstance(patch, dict):
@@ -37,7 +44,41 @@ def validate_patches(
             continue
         op = patch.get("op")
         if op == "ottava":
-            problems.extend(_validate_ottava(patch, doc, prefix, require_acceptance))
+            p_errs = _validate_ottava(patch, doc, prefix, require_acceptance)
+            problems.extend(p_errs)
+            if not p_errs:
+                mode = patch.get("mode") or "add"
+                part_id = _resolve_patch_part(patch, doc, prefix)[0]
+                staff = str(patch["staff"])
+                subtype = patch["subtype"]
+                way = OTTAVA_SUBTYPES[subtype]
+                size = str(OTTAVA_SIZES[subtype])
+                bounds = _patch_bounds(patch)
+                if mode in ("remove", "replace") and bounds is not None:
+                    added_ottavas = [
+                        item
+                        for item in added_ottavas
+                        if not (
+                            item[1] == part_id
+                            and item[2] == staff
+                            and _overlaps_range(item[5], item[6], bounds[0], bounds[1])
+                        )
+                    ]
+                if mode in ("add", "replace") and bounds is not None:
+                    if mode == "add":
+                        for prev_idx, p_part, p_staff, p_way, p_size, p_start, p_end in added_ottavas:
+                            if (
+                                p_part == part_id
+                                and p_staff == staff
+                                and p_way == way
+                                and p_size == size
+                                and _overlaps_range(p_start, p_end, bounds[0], bounds[1])
+                            ):
+                                problems.append(
+                                    f"{prefix}: overlapping {subtype} add collides with patches[{prev_idx}]"
+                                )
+                                break
+                    added_ottavas.append((index, part_id, staff, way, size, bounds[0], bounds[1]))
             continue
         if op == "pedal":
             problems.extend(_validate_pedal(patch, doc, prefix, require_acceptance))
@@ -46,7 +87,26 @@ def validate_patches(
             problems.extend(_validate_wedge(patch, doc, prefix, require_acceptance))
             continue
         if op == "dynamic":
-            problems.extend(_validate_dynamic(patch, doc, prefix, require_acceptance))
+            p_errs = _validate_dynamic(patch, doc, prefix, require_acceptance)
+            problems.extend(p_errs)
+            if not p_errs:
+                mode = patch.get("mode") or "add"
+                part_id = _resolve_patch_part(patch, doc, prefix)[0]
+                dyn_key = (
+                    part_id,
+                    int(patch["measure"]),
+                    round(float(patch["beat"]), 3),
+                    str(patch["staff"]),
+                )
+                if mode in ("remove", "replace"):
+                    added_dynamics.pop(dyn_key, None)
+                if mode in ("add", "replace"):
+                    if mode == "add" and dyn_key in added_dynamics:
+                        problems.append(
+                            f"{prefix}: duplicate dynamic add collides with patches[{added_dynamics[dyn_key]}]"
+                        )
+                    else:
+                        added_dynamics[dyn_key] = index
             continue
         if op == "repeat":
             problems.extend(_validate_repeat(patch, doc, prefix, require_acceptance))
