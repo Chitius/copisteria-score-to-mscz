@@ -42,7 +42,6 @@ from scorepipe.review import (  # noqa: E402
     _timing as _timing,
     _timing_report as _timing_report,
     collect_accepted_verifiers,
-    parse_accepted_verifier_specs,
     run_review,
 )
 
