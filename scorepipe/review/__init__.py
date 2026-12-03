@@ -18,8 +18,18 @@ from .helpers import (
     _truncation_performed as _truncation_performed,
     _verifier_count as _verifier_count,
     _write as _write,
+    collect_accepted_verifiers as collect_accepted_verifiers,
+    load_accepted_verifier_file as load_accepted_verifier_file,
+    pages_fingerprint as pages_fingerprint,
     parse_accepted_verifier_specs as parse_accepted_verifier_specs,
 )
 from .runner import run_review
 
-__all__ = ["ReviewHooks", "parse_accepted_verifier_specs", "run_review"]
+__all__ = [
+    "ReviewHooks",
+    "collect_accepted_verifiers",
+    "load_accepted_verifier_file",
+    "pages_fingerprint",
+    "parse_accepted_verifier_specs",
+    "run_review",
+]

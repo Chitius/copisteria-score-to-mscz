@@ -32,7 +32,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
 )
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.copisteria import pdf_page_count  # noqa: E402
-from scorepipe.core.process import POPPLER_TIMEOUT, run_tool  # noqa: E402
+from scorepipe.core.process import POPPLER_TIMEOUT, ascii_safe_path, run_tool  # noqa: E402
 from scorepipe.review_excerpt import sha256_file  # noqa: E402
 
 harden_stdout()
@@ -56,11 +56,12 @@ def _render(pdf: Path, outdir: Path, dpi: int) -> list[Path]:
         raise RuntimeError("pdftoppm not found; install poppler or pass --images")
     outdir.mkdir(parents=True, exist_ok=True)
     prefix = outdir / "page"
-    completed = run_tool(
-        [binary, "-png", "-r", str(dpi), str(pdf), str(prefix)],
-        timeout=POPPLER_TIMEOUT,
-        what="pdftoppm",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        completed = run_tool(
+            [binary, "-png", "-r", str(dpi), str(safe_pdf), str(prefix)],
+            timeout=POPPLER_TIMEOUT,
+            what="pdftoppm",
+        )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftoppm failed: {(completed.stderr or '').strip()[:500]}")
     return sorted(outdir.glob("page-*.png"))
@@ -198,6 +199,38 @@ def prepare(args: argparse.Namespace) -> int:
     (outdir / "instructions.md").write_text(_instructions(payload), encoding="utf-8")
     print(f"prepared {len(images)} page image(s) in {outdir}")
     print(f"instructions: {outdir / 'instructions.md'}")
+    do_scaffold = bool(getattr(args, "scaffold", False) or getattr(args, "scaffold_dir", None))
+    if do_scaffold:
+        scaffold_dir = (
+            Path(args.scaffold_dir).resolve()
+            if getattr(args, "scaffold_dir", None)
+            else outdir / "facts"
+        )
+        scaffold_dir.mkdir(parents=True, exist_ok=True)
+        width = max(2, len(str(len(images))))
+        created = 0
+        skipped = 0
+        for page in range(1, len(images) + 1):
+            target = scaffold_dir / f"agent-page{page:0{width}d}.json"
+            if target.exists():
+                skipped += 1
+                continue
+            producer: dict[str, object] = {"name": "agent-visual", "pages": [page]}
+            if pdf_sha256:
+                producer["pdf_sha256"] = pdf_sha256
+            skeleton = {
+                "producer": producer,
+                "credits": [],
+                "marks": [],
+                "meters": [],
+                "parts": [],
+                "corrections": [],
+                "unresolved": [],
+            }
+            target.write_text(json.dumps(skeleton, ensure_ascii=False, indent=2), encoding="utf-8")
+            created += 1
+        suffix = f" ({skipped} existing skipped)" if skipped else ""
+        print(f"scaffolded {created} page file(s) in {scaffold_dir}{suffix}")
     return 0 if page_count == 0 or len(images) == page_count else 1
 
 
@@ -346,6 +379,15 @@ def main(argv: list[str] | None = None) -> int:
     prep.add_argument("--outdir", required=True)
     prep.add_argument("--images", help="use an existing PNG directory instead of rendering")
     prep.add_argument("--dpi", type=int, default=150)
+    prep.add_argument(
+        "--scaffold",
+        action="store_true",
+        help="write empty schema-valid agent-pageNN.json skeletons (never overwrites existing files)",
+    )
+    prep.add_argument(
+        "--scaffold-dir",
+        help="directory for scaffolded agent-pageNN.json files (default: <outdir>/facts; implies --scaffold)",
+    )
     prep.set_defaults(func=prepare)
 
     check = sub.add_parser("validate", help="check page/evidence fields")

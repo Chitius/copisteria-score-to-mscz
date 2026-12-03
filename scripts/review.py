@@ -41,6 +41,7 @@ from scorepipe.review import (  # noqa: E402
     _run as _run,
     _timing as _timing,
     _timing_report as _timing_report,
+    collect_accepted_verifiers,
     parse_accepted_verifier_specs,
     run_review,
 )
@@ -86,6 +87,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="human rationale recorded alongside --accept-verifier in accepted_findings",
     )
     parser.add_argument(
+        "--accept-verifier-file",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "JSON or text file of explicit measure:code entries (with optional per-entry reasons); "
+            "wildcards are rejected"
+        ),
+    )
+    parser.add_argument(
         "--pad-last-measure",
         action="store_true",
         help="also pad a short final measure when all voices end early",
@@ -104,6 +115,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip the measure-level page proof sheets (review/sheets)",
     )
     parser.add_argument("--mechanical-dir", help="baseline directory (default: <outdir>/mechanical)")
+    parser.add_argument(
+        "--reuse-mechanical",
+        action="store_true",
+        help="reuse an existing mechanical baseline when input page hashes and flags match; rebuilds automatically if stale",
+    )
     parser.add_argument("--no-forced-truncation", action="store_true", help="skip the forced editable copy")
     parser.add_argument("--forced-dir", help="forced editable directory (default: <outdir>/forced-truncation)")
     parser.add_argument(
@@ -128,6 +144,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="fast interim check: skip mechanical baseline, forced-truncation, confidence map, "
         "and proof sheets (implies --allow-incomplete-delivery; not a final delivery)",
     )
+    parser.add_argument(
+        "--brief",
+        action="store_true",
+        help="print a compact status/delivery summary instead of verbose per-finding lines",
+    )
     return parser
 
 
@@ -141,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         args.no_sheets = True
         args.allow_incomplete_delivery = True
     try:
-        parse_accepted_verifier_specs(args.accept_verifier)
+        collect_accepted_verifiers(args.accept_verifier, args.accept_verifier_file)
     except ValueError as exc:
         parser.error(str(exc))
 

@@ -12,7 +12,7 @@ from .helpers import (
     _timing_report,
     _truncation_performed,
     _write,
-    parse_accepted_verifier_specs,
+    collect_accepted_verifiers,
 )
 from .stages import (
     prepare_facts_and_gates,
@@ -34,7 +34,10 @@ def run_review(
 ) -> int:
     """Execute the full delivery review loop and write ``review-report.json`` + ``delivery.json``."""
     hooks = hooks or ReviewHooks()
-    accepted_specs = parse_accepted_verifier_specs(getattr(args, "accept_verifier", None))
+    accepted_specs, accepted_reasons = collect_accepted_verifiers(
+        getattr(args, "accept_verifier", None),
+        getattr(args, "accept_verifier_file", None),
+    )
     accepted_spec_set = set(accepted_specs)
     accept_reason = getattr(args, "accept_reason", None)
     pdf = Path(args.pdf).resolve()
@@ -131,10 +134,13 @@ def run_review(
         report["timing"] = timing
         _write(outdir / "timing-report.json", timing)
         _write(outdir / "review-report.json", report)
-        for blocker in blockers:
-            print(f"blocked: {blocker}")
-        for finding in findings:
-            print(f"finding: {finding}")
+        if getattr(args, "brief", False):
+            _print_brief_summary(report, outdir)
+        else:
+            for blocker in blockers:
+                print(f"blocked: {blocker}")
+            for finding in findings:
+                print(f"finding: {finding}")
         return 2
 
     reviewed_exit, reviewed_only_overfull, reviewed_all_accepted = run_reviewed_pipeline(
@@ -150,6 +156,7 @@ def run_review(
         hooks=hooks,
         accepted_specs=accepted_spec_set,
         accept_reason=accept_reason,
+        accepted_reasons=accepted_reasons,
     )
 
     if not args.no_confidence:
@@ -169,6 +176,7 @@ def run_review(
         hooks=hooks,
         accepted_specs=accepted_spec_set,
         accept_reason=accept_reason,
+        accepted_reasons=accepted_reasons,
     )
 
     accepted_findings = list(report.pop("reviewed_accepted_findings", None) or [])
@@ -270,30 +278,94 @@ def run_review(
             "findings": report.get("findings") or [],
         },
     )
-    print(f"review ready: {report['ready']}")
-    for item in accepted_findings:
-        suffix = f" ({item['reason']})" if item.get("reason") else ""
-        print(f"accepted finding [{item['stage']}]: m{item['measure']} {item['code']}{suffix}")
-    inferred_ties = report.get("inferred_ties") or {}
-    for operation in inferred_ties.get("operations") or []:
-        print(f"inferred tie: {operation}")
-    for retraction in inferred_ties.get("retractions") or []:
-        print(f"inferred tie retraction: {retraction}")
+    if getattr(args, "brief", False):
+        _print_brief_summary(report, outdir)
+    else:
+        print(f"review ready: {report['ready']}")
+        for item in accepted_findings:
+            suffix = f" ({item['reason']})" if item.get("reason") else ""
+            print(f"accepted finding [{item['stage']}]: m{item['measure']} {item['code']}{suffix}")
+        inferred_ties = report.get("inferred_ties") or {}
+        for operation in inferred_ties.get("operations") or []:
+            print(f"inferred tie: {operation}")
+        for retraction in inferred_ties.get("retractions") or []:
+            print(f"inferred tie retraction: {retraction}")
+        if report["ready"]:
+            print("delivery (open these):")
+            for label, key in (
+                ("musicxml", "musicxml"),
+                ("mscz", "mscz"),
+                ("score pdf", "pdf"),
+                ("sheet pdf", "sheets_pdf"),
+            ):
+                value = report["artifacts"].get(key)
+                if value:
+                    print(f"  {label:10s} {value}")
+        else:
+            for blocker in report.get("blockers") or []:
+                print(f"blocked: {blocker}")
+        print(f"report: {outdir / 'review-report.json'}")
     if report["ready"]:
-        print("delivery (open these):")
+        return 0
+    return report.get("pipeline_exit") or report.get("render_exit") or 2
+
+
+def _print_brief_summary(report: dict, outdir: Path) -> None:
+    """Print a compact ~15-line delivery review summary."""
+    covered = len(report.get("covered_pages") or [])
+    page_count = report.get("page_count")
+    rendered = report.get("rendered_pages")
+    sheets = report.get("sheets") or {}
+    sheets_str = f" sheets_exit={sheets.get('exit')}" if sheets else ""
+    facts = report.get("facts") or {}
+    accepted = report.get("accepted_findings") or []
+    code_counts: dict[str, int] = {}
+    for item in accepted:
+        code = str(item.get("code") or "?")
+        code_counts[code] = code_counts.get(code, 0) + 1
+    accepted_str = ", ".join(f"{k}={v}" for k, v in sorted(code_counts.items())) or "none"
+    reviewed_codes = ", ".join(report.get("reviewed_verifier_codes") or []) or "none"
+    forced = report.get("forced_truncation")
+    if isinstance(forced, dict):
+        forced_str = (
+            f"status={forced.get('status')} ready={forced.get('ready')} "
+            f"ops={len(forced.get('operations') or [])} unresolved={len(forced.get('unresolved') or [])}"
+        )
+    else:
+        forced_str = "skipped"
+    ties = report.get("inferred_ties") or {}
+    advisories = report.get("advisories") or []
+    blockers = report.get("blockers") or []
+
+    print(
+        f"review ready: {report.get('ready')}  interim={report.get('interim')}  "
+        f"pipeline_exit={report.get('pipeline_exit')} (reviewed={report.get('reviewed_pipeline_exit')})"
+    )
+    print(f"pages: covered={covered}/{page_count} rendered={rendered}{sheets_str}")
+    print(
+        f"facts: credits={facts.get('credits', 0)} marks={facts.get('marks', 0)} "
+        f"parts={facts.get('parts', 0)} patches={report.get('patch_count', 0)} "
+        f"unresolved={len(report.get('unresolved') or [])}"
+    )
+    print(f"verifier: reviewed_codes=[{reviewed_codes}] accepted={len(accepted)} ({accepted_str})")
+    print(f"forced: {forced_str}")
+    print(
+        f"inferred_ties: {ties.get('count', 0)} (retractions={len(ties.get('retractions') or [])})  "
+        f"advisories: {len(advisories)}"
+    )
+    if blockers:
+        print("blockers: " + "; ".join(str(b) for b in blockers))
+    else:
+        print("blockers: none")
+    artifacts = report.get("artifacts") or {}
+    if report.get("ready"):
         for label, key in (
             ("musicxml", "musicxml"),
             ("mscz", "mscz"),
             ("score pdf", "pdf"),
             ("sheet pdf", "sheets_pdf"),
         ):
-            value = report["artifacts"].get(key)
+            value = artifacts.get(key)
             if value:
                 print(f"  {label:10s} {value}")
-    else:
-        for blocker in report.get("blockers") or []:
-            print(f"blocked: {blocker}")
     print(f"report: {outdir / 'review-report.json'}")
-    if report["ready"]:
-        return 0
-    return report.get("pipeline_exit") or report.get("render_exit") or 2

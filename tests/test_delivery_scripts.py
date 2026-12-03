@@ -953,6 +953,217 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
             )
         self.assertNotEqual(raised.exception.code, 0)
 
+    def test_review_brief_prints_compact_summary(self):
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code, report, _delivery, _calls = self._run_case(
+                reviewed_verifier=[],
+                extra_args=["--brief"],
+            )
+        out = buf.getvalue()
+        self.assertEqual(code, 0)
+        self.assertTrue(report["ready"])
+        self.assertIn("review ready: True", out)
+        self.assertIn("verifier: reviewed_codes=[none]", out)
+        self.assertIn("blockers: none", out)
+
+    def test_accept_verifier_file_json_and_text_with_per_entry_reasons(self):
+        m18 = {"code": "chord-member-mismatch", "measure": 18, "detail": "chord members disagree"}
+        m130 = {"code": "measure-length", "measure": 130, "detail": "short voice"}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            json_file = tmp_dir / "accept.json"
+            json_file.write_text(
+                json.dumps(
+                    {
+                        "accepted": [
+                            {"measure": 18, "code": "chord-member-mismatch", "reason": "sounding duration verified"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            txt_file = tmp_dir / "accept.txt"
+            txt_file.write_text(
+                "# comment line\n\nm130:measure-length  # cadenza bar\n",
+                encoding="utf-8",
+            )
+            code, report, delivery, _calls = self._run_case(
+                reviewed_verifier=[m18, m130],
+                forced_verifier=[m18, m130],
+                extra_args=[
+                    "--accept-verifier-file",
+                    str(json_file),
+                    "--accept-verifier-file",
+                    str(txt_file),
+                    "--accept-reason",
+                    "fallback reason",
+                ],
+            )
+        self.assertEqual(code, 0)
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertTrue(delivery["ready"])
+        reasons = {
+            (item["measure"], item["code"]): item.get("reason")
+            for item in report["accepted_findings"]
+        }
+        self.assertEqual(reasons[(18, "chord-member-mismatch")], "sounding duration verified")
+        self.assertEqual(reasons[(130, "measure-length")], "cadenza bar")
+
+    def test_accept_verifier_rejects_wildcards_in_cli_and_file(self):
+        with self.assertRaises(SystemExit) as raised:
+            review_script.main(
+                [
+                    "dummy.pdf",
+                    "--pages",
+                    "pages",
+                    "--outdir",
+                    "out",
+                    "--accept-verifier",
+                    "*:tuplet-structure",
+                ]
+            )
+        self.assertNotEqual(raised.exception.code, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_file = Path(tmp) / "wild.txt"
+            bad_file.write_text("18:*\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as raised_file:
+                review_script.main(
+                    [
+                        "dummy.pdf",
+                        "--pages",
+                        "pages",
+                        "--outdir",
+                        "out",
+                        "--accept-verifier-file",
+                        str(bad_file),
+                    ]
+                )
+            self.assertNotEqual(raised_file.exception.code, 0)
+
+    def test_reuse_mechanical_hits_cache_and_rebuilds_when_pages_change(self):
+        from scorepipe.review import ReviewHooks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pdf = tmp_path / "score.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            pages = tmp_path / "pages"
+            pages.mkdir()
+            page_xml = (
+                '<score-partwise version="4.0">'
+                '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+                '<part id="P1"><measure number="1"><attributes><divisions>4</divisions>'
+                '<time><beats>4</beats><beat-type>4</beat-type></time></attributes>'
+                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type></note>'
+                '</measure></part></score-partwise>'
+            )
+            p1 = pages / "page_p01.musicxml"
+            p1.write_text(page_xml, encoding="utf-8")
+            facts_dir = tmp_path / "facts"
+            facts_dir.mkdir()
+            (facts_dir / "agent-page01.json").write_text(
+                json.dumps(
+                    {
+                        "producer": {"name": "agent-visual", "pages": [1]},
+                        "credits": [],
+                        "marks": [],
+                        "unresolved": [],
+                        "corrections": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            outdir = tmp_path / "out"
+            calls: list[list[str]] = []
+
+            def fake_run(cmd: list[str], cwd: Path) -> int:
+                calls.append([str(part) for part in cmd])
+                if "scorepipe.cli" in cmd:
+                    out_xml = Path(cmd[cmd.index("-o") + 1])
+                    rep_json = Path(cmd[cmd.index("--report") + 1])
+                    out_xml.parent.mkdir(parents=True, exist_ok=True)
+                    out_xml.write_text(page_xml, encoding="utf-8")
+                    rep_json.write_text(
+                        json.dumps({"verifier": [], "trace": [], "phases": []}),
+                        encoding="utf-8",
+                    )
+                    if "--mscz-out" in cmd:
+                        mscz = Path(cmd[cmd.index("--mscz-out") + 1])
+                        mscz.parent.mkdir(parents=True, exist_ok=True)
+                        mscz.write_bytes(b"MSCZ")
+                elif cmd[0] == "musescore":
+                    pdf_out = Path(cmd[cmd.index("-o") + 1])
+                    pdf_out.parent.mkdir(parents=True, exist_ok=True)
+                    pdf_out.write_bytes(b"%PDF")
+                elif "review_sheet.py" in " ".join(cmd):
+                    sheets_dir = Path(cmd[cmd.index("--out") + 1])
+                    sheets_dir.mkdir(parents=True, exist_ok=True)
+                    (sheets_dir / "review-sheets.pdf").write_bytes(b"%PDF")
+                return 0
+
+            def fake_render(pdf_path: Path, target_dir: Path) -> int:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                (target_dir / "source-1.png").write_bytes(b"PNG")
+                return 1
+
+            hooks = ReviewHooks(
+                run=fake_run,
+                pdf_pages=lambda _pdf: 1,
+                render_pages=fake_render,
+                find_musescore=lambda _e=None: "musescore",
+                confidence_map=lambda _p, _o: {"status": "skipped"},
+            )
+            base_args = [
+                str(pdf),
+                "--pages",
+                str(pages),
+                "--facts-dir",
+                str(facts_dir),
+                "--outdir",
+                str(outdir),
+                "--musescore",
+                "musescore",
+            ]
+            # 1st run: builds mechanical baseline and writes stamp
+            repo_root = review_script.ROOT
+            args1 = review_script._build_parser().parse_args(base_args)
+            self.assertEqual(
+                review_script.run_review(args1, python="python", musescore="musescore", root=repo_root, scripts_dir=repo_root / "scripts", hooks=hooks),
+                0,
+            )
+            self.assertTrue((outdir / "mechanical" / "baseline-stamp.json").is_file())
+            mech_calls_1 = [c for c in calls if "scorepipe.cli" in c and str(outdir / "mechanical") in " ".join(c)]
+            self.assertEqual(len(mech_calls_1), 1)
+
+            # 2nd run with --reuse-mechanical: skips mechanical scorepipe.cli
+            calls.clear()
+            args2 = review_script._build_parser().parse_args([*base_args, "--reuse-mechanical"])
+            self.assertEqual(
+                review_script.run_review(args2, python="python", musescore="musescore", root=repo_root, scripts_dir=repo_root / "scripts", hooks=hooks),
+                0,
+            )
+            mech_calls_2 = [c for c in calls if "scorepipe.cli" in c and str(outdir / "mechanical") in " ".join(c)]
+            self.assertEqual(len(mech_calls_2), 0)
+            rep2 = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+            self.assertTrue(rep2["mechanical"].get("reused"))
+
+            # 3rd run after modifying page XML: cache miss, rebuilds mechanical baseline
+            calls.clear()
+            p1.write_text(page_xml.replace("<step>C</step>", "<step>D</step>"), encoding="utf-8")
+            args3 = review_script._build_parser().parse_args([*base_args, "--reuse-mechanical"])
+            self.assertEqual(
+                review_script.run_review(args3, python="python", musescore="musescore", root=repo_root, scripts_dir=repo_root / "scripts", hooks=hooks),
+                0,
+            )
+            mech_calls_3 = [c for c in calls if "scorepipe.cli" in c and str(outdir / "mechanical") in " ".join(c)]
+            self.assertEqual(len(mech_calls_3), 1)
+            rep3 = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+            self.assertNotIn("reused", rep3["mechanical"])
+
 
 if __name__ == "__main__":
     unittest.main()

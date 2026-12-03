@@ -197,5 +197,50 @@ class AgentFactsTest(unittest.TestCase):
             self.assertEqual(validate_agent_facts(payload(marks=[mk(ok_text)])), [], ok_text)
 
 
+    def test_prepare_scaffold_creates_valid_skeletons_and_never_overwrites(self):
+        import subprocess
+        import sys
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = root / "score.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            imgs = root / "imgs"
+            imgs.mkdir()
+            for name in ("page-1.png", "page-2.png"):
+                Image.new("RGB", (20, 20), "white").save(imgs / name)
+            out = root / "packet"
+            script = Path(__file__).resolve().parents[1] / "scripts" / "agent_facts.py"
+            res = subprocess.run(
+                [sys.executable, str(script), "prepare", "--pdf", str(pdf), "--images", str(imgs), "--outdir", str(out), "--scaffold"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            p1 = out / "facts" / "agent-page01.json"
+            p2 = out / "facts" / "agent-page02.json"
+            self.assertTrue(p1.is_file())
+            self.assertTrue(p2.is_file())
+            d1 = json.loads(p1.read_text(encoding="utf-8"))
+            self.assertEqual(validate_agent_facts(d1, page_count=2), [])
+            self.assertEqual(d1["producer"]["pages"], [1])
+
+            # Edit page 1 and re-run --scaffold: must not overwrite existing file
+            d1["credits"].append({"type": "title", "text": "Edited", "page": 1, "bbox": [0, 0, 10, 10], "evidence": "ok", "confidence": 0.9})
+            p1.write_text(json.dumps(d1), encoding="utf-8")
+            res2 = subprocess.run(
+                [sys.executable, str(script), "prepare", "--pdf", str(pdf), "--images", str(imgs), "--outdir", str(out), "--scaffold"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+            self.assertIn("2 existing skipped", res2.stdout)
+            reloaded = json.loads(p1.read_text(encoding="utf-8"))
+            self.assertEqual(len(reloaded["credits"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

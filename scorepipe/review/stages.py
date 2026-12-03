@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from .helpers import (
     _verifier_codes,
     _verifier_count,
     _write,
+    pages_fingerprint,
 )
 
 
@@ -264,6 +266,64 @@ def prepare_facts_and_gates(
     }
 
 
+def _try_reuse_mechanical(
+    mechanical_dir: Path,
+    stamp_path: Path,
+    fingerprint: list[dict[str, str]],
+    args,
+    musescore: str | None,
+) -> tuple[dict | None, str]:
+    """Validate cached mechanical baseline against page hashes and CLI flags."""
+    if not stamp_path.is_file():
+        return None, "no baseline-stamp.json"
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "unreadable baseline-stamp.json"
+    if not isinstance(stamp, dict):
+        return None, "invalid baseline-stamp.json"
+    if stamp.get("pages") != fingerprint:
+        return None, "input pages changed"
+    if bool(stamp.get("no_mscz")) != bool(args.no_mscz):
+        return None, "--no-mscz flag changed"
+    if bool(stamp.get("no_pdf")) != bool(args.no_pdf):
+        return None, "--no-pdf flag changed"
+
+    mech_musicxml = mechanical_dir / "score.musicxml"
+    mech_report = mechanical_dir / "report.json"
+    mech_mscz = None if args.no_mscz else mechanical_dir / "score.mscz"
+    if not mech_musicxml.is_file() or not mech_report.is_file():
+        return None, "missing score.musicxml or report.json"
+    if mech_mscz is not None and not mech_mscz.is_file():
+        return None, "missing score.mscz"
+
+    mech_pdf = mechanical_dir / "score.pdf"
+    need_pdf = (
+        mech_mscz is not None
+        and not args.no_pdf
+        and musescore is not None
+        and stamp.get("render_exit") == 0
+    )
+    if need_pdf and not mech_pdf.is_file():
+        return None, "missing score.pdf"
+
+    mechanical = {
+        "dir": str(mechanical_dir),
+        "musicxml": str(mech_musicxml),
+        "report": str(mech_report),
+        "pipeline_exit": stamp.get("pipeline_exit"),
+        "timing": _timing(mech_report),
+        "mscz": str(mech_mscz) if mech_mscz and mech_mscz.is_file() else None,
+        "pdf": str(mech_pdf) if mech_pdf.is_file() else None,
+        "render_exit": stamp.get("render_exit"),
+        "ready": bool(stamp.get("ready")),
+        "reused": True,
+    }
+    if stamp.get("rendered_pages") is not None:
+        mechanical["rendered_pages"] = stamp.get("rendered_pages")
+    return mechanical, ""
+
+
 def run_mechanical_baseline(
     args,
     *,
@@ -282,6 +342,26 @@ def run_mechanical_baseline(
     mech_musicxml = mechanical_dir / "score.musicxml"
     mech_report = mechanical_dir / "report.json"
     mech_mscz = None if args.no_mscz else mechanical_dir / "score.mscz"
+    stamp_path = mechanical_dir / "baseline-stamp.json"
+    fingerprint = pages_fingerprint(page_dir)
+
+    if getattr(args, "reuse_mechanical", False):
+        reused, miss_reason = _try_reuse_mechanical(
+            mechanical_dir, stamp_path, fingerprint, args, musescore
+        )
+        if reused is not None:
+            print(f"+ mechanical baseline (reused from {mechanical_dir})")
+            findings.append("mechanical baseline reused (input pages hash matched)")
+            if not reused.get("ready"):
+                findings.append(
+                    "mechanical baseline is not verifier-clean "
+                    f"(pipeline exit {reused.get('pipeline_exit')}, "
+                    f"{len((reused.get('timing') or {}).get('violations') or [])} measure-length finding(s)); "
+                    "kept as the no-facts comparison only"
+                )
+            return reused
+        print(f"+ mechanical baseline (cache miss: {miss_reason}; rebuilding)")
+
     mechanical_command = [
         python,
         "-m",
@@ -296,7 +376,7 @@ def run_mechanical_baseline(
         mechanical_command.extend(["--mscz-out", str(mech_mscz)])
         if musescore:
             mechanical_command.extend(["--musescore", str(musescore)])
-    for stale in (mech_musicxml, mech_report, mech_mscz, mechanical_dir / "score.pdf"):
+    for stale in (mech_musicxml, mech_report, mech_mscz, mechanical_dir / "score.pdf", stamp_path):
         if stale:
             stale.unlink(missing_ok=True)
     print("+ mechanical baseline (no agent facts or patches)")
@@ -322,6 +402,19 @@ def run_mechanical_baseline(
                 mechanical["rendered_pages"] = hooks.render_pages(mech_pdf, mechanical_dir / "rendered")
             except RuntimeError as exc:
                 mechanical["render_error"] = str(exc)
+
+    _write(
+        stamp_path,
+        {
+            "pages": fingerprint,
+            "no_mscz": bool(args.no_mscz),
+            "no_pdf": bool(args.no_pdf),
+            "pipeline_exit": mechanical["pipeline_exit"],
+            "render_exit": mechanical["render_exit"],
+            "rendered_pages": mechanical.get("rendered_pages"),
+            "ready": mechanical["ready"],
+        },
+    )
 
     if not mechanical.get("ready"):
         # The baseline is the *comparison* tree, not a delivery candidate.  A display defect in
@@ -350,6 +443,7 @@ def run_reviewed_pipeline(
     hooks: ReviewHooks,
     accepted_specs: set[tuple[int, str]] | None = None,
     accept_reason: str | None = None,
+    accepted_reasons: dict[tuple[int, str], str] | None = None,
 ) -> tuple[int, bool, bool]:
     """Run the reviewed scorepipe pipeline and render the reviewed score to PDF/PNG."""
     musicxml = outdir / "score.musicxml"
@@ -409,8 +503,14 @@ def run_reviewed_pipeline(
         violation.get("code") in LENGTH_CODES for violation in reviewed_remaining
     )
     if reviewed_accepted:
+        reasons_map = accepted_reasons or {}
         report["reviewed_accepted_findings"] = [
-            _format_accepted_finding(violation, stage="reviewed", reason=accept_reason)
+            _format_accepted_finding(
+                violation,
+                stage="reviewed",
+                reason=reasons_map.get((violation.get("measure"), violation.get("code")))
+                or accept_reason,
+            )
             for violation in reviewed_accepted
         ]
     # ``pipeline_exit`` describes the run that produced the root artifacts.  When the editable
@@ -513,6 +613,7 @@ def run_forced_truncation(
     hooks: ReviewHooks,
     accepted_specs: set[tuple[int, str]] | None = None,
     accept_reason: str | None = None,
+    accepted_reasons: dict[tuple[int, str], str] | None = None,
 ) -> dict | None:
     """Build the forced-truncation editable tree and promote it to root when it trims notes."""
     if args.no_forced_truncation:
@@ -648,7 +749,12 @@ def run_forced_truncation(
         "pipeline_failures": forced_failures,
         "inferred_ties": _inferred_tie_summary(forced_report),
         "accepted_findings": [
-            _format_accepted_finding(violation, stage="forced", reason=accept_reason)
+            _format_accepted_finding(
+                violation,
+                stage="forced",
+                reason=(accepted_reasons or {}).get((violation.get("measure"), violation.get("code")))
+                or accept_reason,
+            )
             for violation in forced_accepted
         ],
     }

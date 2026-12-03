@@ -15,12 +15,15 @@ from ..core.invariants import LENGTH_CODES
 from ..core.process import (
     ENV_PROBE_TIMEOUT,
     POPPLER_TIMEOUT,
+    ascii_safe_path,
     budget_for,
     command_label,
     run_tool,
 )
 from ..copisteria import pdf_page_count
+from ..loader import page_sort_key
 from ..mscz_export import find_musescore
+from ..review_excerpt import sha256_file
 
 
 def _run(command: list[str], cwd: Path) -> int:
@@ -69,11 +72,12 @@ def _render_pages(pdf: Path, outdir: Path) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     for old in outdir.glob("source-*.png"):
         old.unlink()
-    completed = run_tool(
-        [binary, "-png", "-r", "150", str(pdf), str(outdir / "source")],
-        timeout=POPPLER_TIMEOUT,
-        what="pdftoppm",
-    )
+    with ascii_safe_path(pdf) as safe_pdf:
+        completed = run_tool(
+            [binary, "-png", "-r", "150", str(safe_pdf), str(outdir / "source")],
+            timeout=POPPLER_TIMEOUT,
+            what="pdftoppm",
+        )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftoppm failed: {(completed.stderr or '').strip()[:400]}")
     return len(list(outdir.glob("source-*.png")))
@@ -252,6 +256,14 @@ def _truncation_performed(operations: list[str]) -> bool:
     return False
 
 
+_WILDCARD_CHARS = ("*", "?", "[", "]")
+
+
+def _reject_wildcards(value: str, context: str) -> None:
+    if any(ch in value for ch in _WILDCARD_CHARS):
+        raise ValueError(f"wildcard selectors are not allowed in {context}: {value!r}")
+
+
 def parse_accepted_verifier_specs(raw_specs: list[str] | tuple[str, ...] | None) -> list[tuple[int, str]]:
     """Parse ``<measure>:<code>[,<measure>:<code>…]`` entries into ``(measure, code)`` pairs."""
     if not raw_specs:
@@ -267,6 +279,7 @@ def parse_accepted_verifier_specs(raw_specs: list[str] | tuple[str, ...] | None)
                 raise ValueError(
                     f"invalid --accept-verifier entry {token!r}; expected <measure>:<code>"
                 )
+            _reject_wildcards(entry, "--accept-verifier")
             measure_part, code_part = entry.split(":", 1)
             measure_text = measure_part.strip()
             if measure_text[:1].lower() == "m":
@@ -291,6 +304,152 @@ def parse_accepted_verifier_specs(raw_specs: list[str] | tuple[str, ...] | None)
                 seen.add(key)
                 parsed.append(key)
     return parsed
+
+
+def load_accepted_verifier_file(
+    path: str | Path,
+) -> tuple[list[tuple[int, str]], dict[tuple[int, str], str]]:
+    """Load explicit ``(measure, code)`` specs and optional per-entry reasons from JSON or text."""
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise ValueError(f"--accept-verifier-file not found: {file_path}")
+    try:
+        raw_text = file_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"cannot read --accept-verifier-file {file_path}: {exc}") from exc
+
+    stripped = raw_text.lstrip()
+    specs: list[tuple[int, str]] = []
+    seen: set[tuple[int, str]] = set()
+    reasons: dict[tuple[int, str], str] = {}
+
+    def _add(key: tuple[int, str], reason: str | None) -> None:
+        if key not in seen:
+            seen.add(key)
+            specs.append(key)
+        if reason and key not in reasons:
+            reasons[key] = reason
+
+    if file_path.suffix.lower() == ".json" or stripped.startswith(("[", "{")):
+        try:
+            payload = json.loads(raw_text)
+        except ValueError as exc:
+            raise ValueError(f"invalid JSON in --accept-verifier-file {file_path}: {exc}") from exc
+        default_reason: str | None = None
+        if isinstance(payload, dict):
+            if isinstance(payload.get("reason"), str) and payload["reason"].strip():
+                default_reason = payload["reason"].strip()
+            entries = payload.get("accepted")
+            if entries is None:
+                entries = payload.get("specs")
+            if not isinstance(entries, list):
+                raise ValueError(
+                    f"--accept-verifier-file {file_path}: JSON object must have an 'accepted' or 'specs' array"
+                )
+        elif isinstance(payload, list):
+            entries = payload
+        else:
+            raise ValueError(
+                f"--accept-verifier-file {file_path}: JSON root must be an array or object"
+            )
+        for idx, item in enumerate(entries):
+            if isinstance(item, str):
+                for key in parse_accepted_verifier_specs([item]):
+                    _add(key, default_reason)
+                continue
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"--accept-verifier-file {file_path}: entry {idx} must be a string or object"
+                )
+            measure_val = item.get("measure")
+            if isinstance(measure_val, str):
+                _reject_wildcards(measure_val, "--accept-verifier-file")
+                m_text = measure_val.strip()
+                if m_text[:1].lower() == "m":
+                    m_text = m_text[1:]
+                try:
+                    measure = int(m_text)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"--accept-verifier-file {file_path}: invalid measure {measure_val!r} at entry {idx}"
+                    ) from exc
+            elif isinstance(measure_val, int) and not isinstance(measure_val, bool):
+                measure = measure_val
+            else:
+                raise ValueError(
+                    f"--accept-verifier-file {file_path}: missing integer measure at entry {idx}"
+                )
+            if measure < 1:
+                raise ValueError(
+                    f"--accept-verifier-file {file_path}: measure must be >= 1 at entry {idx}"
+                )
+            code_val = item.get("code")
+            if not isinstance(code_val, str) or not code_val.strip():
+                raise ValueError(
+                    f"--accept-verifier-file {file_path}: missing code at entry {idx}"
+                )
+            code = code_val.strip()
+            _reject_wildcards(code, "--accept-verifier-file")
+            item_reason = item.get("reason")
+            reason = (
+                item_reason.strip()
+                if isinstance(item_reason, str) and item_reason.strip()
+                else default_reason
+            )
+            _add((measure, code), reason)
+        return specs, reasons
+
+    for line_no, line in enumerate(raw_text.splitlines(), start=1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        reason = None
+        if "#" in text:
+            left, right = text.split("#", 1)
+            text = left.strip()
+            if right.strip():
+                reason = right.strip()
+        if not text:
+            continue
+        try:
+            line_specs = parse_accepted_verifier_specs([text])
+        except ValueError as exc:
+            raise ValueError(f"--accept-verifier-file {file_path}:{line_no}: {exc}") from exc
+        for key in line_specs:
+            _add(key, reason)
+    return specs, reasons
+
+
+def collect_accepted_verifiers(
+    raw_specs: list[str] | tuple[str, ...] | None,
+    file_paths: list[str | Path] | tuple[str | Path, ...] | None,
+) -> tuple[list[tuple[int, str]], dict[tuple[int, str], str]]:
+    """Combine CLI ``--accept-verifier`` specs and ``--accept-verifier-file`` entries."""
+    combined: list[tuple[int, str]] = []
+    seen: set[tuple[int, str]] = set()
+    reasons: dict[tuple[int, str], str] = {}
+    for key in parse_accepted_verifier_specs(raw_specs):
+        if key not in seen:
+            seen.add(key)
+            combined.append(key)
+    if isinstance(file_paths, (list, tuple, set)):
+        for file_path in file_paths:
+            if not file_path:
+                continue
+            file_specs, file_reasons = load_accepted_verifier_file(file_path)
+            for key in file_specs:
+                if key not in seen:
+                    seen.add(key)
+                    combined.append(key)
+            for key, reason in file_reasons.items():
+                reasons.setdefault(key, reason)
+    return combined, reasons
+
+
+def pages_fingerprint(page_dir: Path) -> list[dict[str, str]]:
+    """Ordered ``[{name, sha256}, ...]`` fingerprint for per-page OMR MusicXML files."""
+    paths = sorted(page_dir.glob("*.musicxml"), key=page_sort_key)
+    return [{"name": path.name, "sha256": sha256_file(path)} for path in paths]
 
 
 def _unstable_phases(report_path: Path) -> list[str]:
