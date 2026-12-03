@@ -302,6 +302,30 @@ def load_detections(dets_path: str | Path) -> list[dict]:
     return [item for item in data if isinstance(item, dict) and len(item.get("xyxy") or ()) == 4]
 
 
+def detection_dpi(
+    dets_path: str | Path,
+    *,
+    dpi: float | None = None,
+    image_path: str | Path | None = None,
+) -> float:
+    """Resolve the raster DPI for ``dets_path`` (explicit -> image_path -> sibling PNG -> 300.0)."""
+    if dpi is not None:
+        return float(dpi)
+    if image_path is not None:
+        return image_dpi(image_path, fallback=300.0)
+    dets = Path(dets_path)
+    match = _DETS_PATTERN.match(dets.name)
+    if match:
+        stem = match.group("stem")
+        candidates = [dets.parent / f"{stem}.png"]
+        if dets.parent.name.lower() == "copisteria":
+            candidates.append(dets.parent.parent / "pages" / f"{stem}.png")
+        for cand in candidates:
+            if cand.is_file():
+                return image_dpi(cand, fallback=300.0)
+    return 300.0
+
+
 def query_detections(
     dets_path: str | Path,
     *,
@@ -310,14 +334,24 @@ def query_detections(
     x0: float | None = None,
     x1: float | None = None,
     cls_prefix: str | None = "note",
+    bbox_space: str = "image-px",
+    dpi: float | None = None,
+    image_path: str | Path | None = None,
 ) -> list[dict]:
+    if bbox_space not in ("image-px", "pdf-points"):
+        raise ValueError(f"unsupported bbox_space {bbox_space!r}; expected 'image-px' or 'pdf-points'")
+    det_dpi: float | None = None
+    scale = 1.0
+    if bbox_space == "pdf-points":
+        det_dpi = detection_dpi(dets_path, dpi=dpi, image_path=image_path)
+        scale = px_per_pt(det_dpi)
     dets = load_detections(dets_path)
     rows: list[dict] = []
     for det in dets:
         cls = str(det.get("cls") or "")
         if cls_prefix and not cls.startswith(cls_prefix):
             continue
-        bx0, by0, bx1, by1 = (float(v) for v in det["xyxy"])
+        bx0, by0, bx1, by1 = (float(v) / scale for v in det["xyxy"])
         cx = (bx0 + bx1) / 2.0
         cy = (by0 + by1) / 2.0
         if y0 is not None and cy < y0:
@@ -328,17 +362,19 @@ def query_detections(
             continue
         if x1 is not None and cx > x1:
             continue
-        rows.append(
-            {
-                "cx": round(cx, 2),
-                "cy": round(cy, 2),
-                "cls": cls,
-                "width": round(bx1 - bx0, 2),
-                "height": round(by1 - by0, 2),
-                "conf": det.get("conf"),
-                "xyxy": [round(bx0, 2), round(by0, 2), round(bx1, 2), round(by1, 2)],
-            }
-        )
+        row = {
+            "cx": round(cx, 2),
+            "cy": round(cy, 2),
+            "cls": cls,
+            "width": round(bx1 - bx0, 2),
+            "height": round(by1 - by0, 2),
+            "conf": det.get("conf"),
+            "xyxy": [round(bx0, 2), round(by0, 2), round(bx1, 2), round(by1, 2)],
+            "bbox_space": bbox_space,
+        }
+        if det_dpi is not None:
+            row["dpi"] = det_dpi
+        rows.append(row)
     rows.sort(key=lambda r: (r["cx"], r["cy"]))
     return rows
 

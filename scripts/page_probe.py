@@ -13,6 +13,8 @@ Subcommands:
   vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) and solid pedal lines a
             vector PDF anchors on a text-layer glyph or word, as proposed evidence with PDF-point
             boxes and the side of the staff each line sits on.
+  words     List PDF text-layer words with PDF-point boxes (via poppler pdftotext -bbox).
+  survey    Compact whole-score summary (parts, meters, keys, directions, octave-shifts, tuplets).
   directions    List every <direction> of a MusicXML score with the tick it plays at.
   events    Print one measure's element stream: cursor position, notes, directions, backups.
   spanners  List the spanners of an .mscz with the measures and beats they cover.
@@ -55,8 +57,10 @@ from scorepipe.notation_probe import (  # noqa: E402
     list_spanners,
     measure_events,
     parse_measure_spec,
+    score_survey,
     tuplet_ratios,
 )
+from scorepipe.producers.pdf import extract_words  # noqa: E402
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
 from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
 from scorepipe.vector_spans import probe_pdf  # noqa: E402
@@ -276,20 +280,31 @@ def _cmd_ink_bbox(args: argparse.Namespace) -> int:
 
 def _cmd_notes(args: argparse.Namespace) -> int:
     dets = _resolve_dets(args)
+    bbox = _parse_bbox(getattr(args, "bbox", None), flag="--bbox")
+    if bbox is not None and any(v is not None for v in (args.x0, args.y0, args.x1, args.y1)):
+        raise ValueError("notes cannot combine --bbox with --x0/--y0/--x1/--y1")
+    if bbox is not None:
+        x0, y0, x1, y1 = bbox
+    else:
+        x0, y0, x1, y1 = args.x0, args.y0, args.x1, args.y1
     rows = query_detections(
         dets,
-        y0=args.y0,
-        y1=args.y1,
-        x0=args.x0,
-        x1=args.x1,
+        y0=y0,
+        y1=y1,
+        x0=x0,
+        x1=x1,
         cls_prefix=None if args.cls_prefix == "all" else args.cls_prefix,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        image_path=args.image,
     )
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
+        unit = "pt" if args.bbox_space == "pdf-points" else "px"
         for row in rows:
             print(
-                f"x={row['cx']:7.1f} y={row['cy']:7.1f} {row['cls']:<16} "
+                f"x={row['cx']:7.1f} y={row['cy']:7.1f} ({unit}) {row['cls']:<16} "
                 f"w={row['width']:5.1f} conf={row['conf']}"
             )
     return 0
@@ -637,8 +652,114 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_survey(args: argparse.Namespace) -> int:
+    doc = Document.load(args.musicxml)
+    data = score_survey(doc, pages_dir=args.pages_dir, part_id=args.part)
+    if args.json:
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [
+            f"survey part={data['part']} measures={data['measure_count']} staves={data['staves']} "
+            f"(parts={len(data['parts'])})"
+        ]
+        if data["pages"]:
+            page_summary = ", ".join(
+                f"p{p['page']}:m{p['start_measure']}-{p['end_measure']}" for p in data["pages"]
+            )
+            lines.append(f"pages ({len(data['pages'])}): {page_summary}")
+        if data["time_signatures"]:
+            ts_str = ", ".join(
+                f"m{t['measure']}:{t['beats']}/{t['beat_type']}" for t in data["time_signatures"]
+            )
+            lines.append(f"meters: {ts_str}")
+        if data["key_signatures"]:
+            ks_str = ", ".join(
+                f"m{k['measure']}:fifths={k['fifths']}" + (f"({k['mode']})" if k.get("mode") else "")
+                for k in data["key_signatures"]
+            )
+            lines.append(f"keys: {ks_str}")
+        dirs = data["directions"]
+        kinds_str = ", ".join(f"{k}={v}" for k, v in dirs["by_kind"].items()) or "none"
+        lines.append(
+            f"directions ({dirs['total']}, dynamics_marks={dirs['dynamics_count']}): {kinds_str}"
+        )
+        if dirs["octave_shifts"]:
+            oct_items = []
+            for o in dirs["octave_shifts"]:
+                end = f"m{o['end']['measure']}@{o['end']['beat']:g}" if o["end"] else "unclosed"
+                oct_items.append(
+                    f"s{o['staff']} {o['subtype']}#{o['number']} "
+                    f"m{o['start']['measure']}@{o['start']['beat']:g}->{end}"
+                )
+            lines.append("octave-shifts: " + "; ".join(oct_items))
+        if dirs["words"]:
+            preview = "; ".join(
+                f"m{w['measure']}@{w['beat']:g} {w['text']!r}" for w in dirs["words"][:12]
+            )
+            more = f" (+{len(dirs['words']) - 12} more)" if len(dirs["words"]) > 12 else ""
+            lines.append(f"words ({len(dirs['words'])}): {preview}{more}")
+        tup = data["tuplets"]
+        ratios_str = ", ".join(f"{k}={v}" for k, v in tup["bracket_ratios"].items()) or "none"
+        lines.append(
+            f"tuplets: ratios=[{ratios_str}] modified_notes={tup['modified_note_count']} "
+            f"bracket_measures={len(tup['measures_with_brackets'])}"
+        )
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
+def _cmd_words(args: argparse.Namespace) -> int:
+    rows = extract_words(args.pdf, pdftotext=args.pdftotext, page=args.page)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    if bbox is not None:
+        bx0, by0, bx1, by1 = bbox
+        filtered = []
+        for row in rows:
+            cx = (row["x0"] + row["x1"]) / 2.0
+            cy = (row["y0"] + row["y1"]) / 2.0
+            if bx0 <= cx <= bx1 and by0 <= cy <= by1:
+                filtered.append(row)
+        rows = filtered
+    if args.json:
+        payload = {
+            "source": str(args.pdf),
+            "page": args.page,
+            "bbox_space": "pdf-points",
+            "count": len(rows),
+            "words": rows,
+        }
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    elif not rows:
+        text = "no words\n"
+    else:
+        text = "\n".join(
+            f"p{row['page']:02d} [{row['x0']:6.1f}, {row['y0']:6.1f}, {row['x1']:6.1f}, {row['y1']:6.1f}]  {row['text']}"
+            for row in rows
+        ) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Probe page coordinates, ink runs, and OMR detections")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Probe page coordinates, ink runs, OMR detections, and score directions/structure. "
+            "Run 'survey' or 'directions' before proposing dynamic/ottava patches."
+        )
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_crop = sub.add_parser("crop", help="crop a coordinate box or 1-based system from a page PNG")
@@ -690,10 +811,19 @@ def main(argv: list[str] | None = None) -> int:
     dets_src.add_argument("--dets", help="path to dets_*.json")
     dets_src.add_argument("--dets-dir", help="directory containing *_pNN.dets_*.json")
     p_notes.add_argument("--page", type=int)
+    p_notes.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
     p_notes.add_argument("--y0", type=float)
     p_notes.add_argument("--y1", type=float)
     p_notes.add_argument("--x0", type=float)
     p_notes.add_argument("--x1", type=float)
+    p_notes.add_argument("--bbox-space", choices=("image-px", "pdf-points"), default="image-px")
+    p_notes.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="OMR detection raster dpi when --bbox-space=pdf-points (default: sibling PNG pHYs, else 300)",
+    )
+    p_notes.add_argument("--image", help="optional OMR page PNG for dpi inference")
     p_notes.add_argument("--cls-prefix", default="note", help="class prefix filter or 'all'")
     p_notes.add_argument("--json", action="store_true")
     p_notes.set_defaults(func=_cmd_notes)
@@ -784,6 +914,29 @@ def main(argv: list[str] | None = None) -> int:
     p_nh.add_argument("--json", action="store_true", help="print report as JSON")
     p_nh.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_nh.set_defaults(func=_cmd_notehead_audit)
+
+    p_survey = sub.add_parser(
+        "survey",
+        help="compact whole-score overview: parts, meters, keys, directions, octave-shifts, tuplets",
+    )
+    p_survey.add_argument("--musicxml", required=True, help="MusicXML score")
+    p_survey.add_argument("--pages-dir", help="optional directory of per-page OMR MusicXML files")
+    p_survey.add_argument("--part", help="optional part id (default: first part)")
+    p_survey.add_argument("--json", action="store_true", help="print the survey as JSON")
+    p_survey.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_survey.set_defaults(func=_cmd_survey)
+
+    p_words = sub.add_parser(
+        "words",
+        help="list PDF text-layer words with PDF-point boxes (via poppler pdftotext -bbox)",
+    )
+    p_words.add_argument("--pdf", required=True, help="source PDF")
+    p_words.add_argument("--page", type=int, help="1-based page number (default: all pages)")
+    p_words.add_argument("--bbox", nargs="+", metavar="COORD", help="filter by PDF-point box X0 Y0 X1 Y1")
+    p_words.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    p_words.add_argument("--json", action="store_true", help="print the word list as JSON")
+    p_words.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_words.set_defaults(func=_cmd_words)
 
     args = parser.parse_args(argv)
     try:

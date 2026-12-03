@@ -17,6 +17,7 @@ from scorepipe.notation_probe import (
     list_spanners,
     measure_events,
     parse_measure_spec,
+    score_survey,
     tuplet_ratios,
 )
 
@@ -225,6 +226,40 @@ class ScoreSubcommandTest(unittest.TestCase):
             result = self._run("events", "--musicxml", str(path), "--measure", "7")
             self.assertEqual(result.returncode, 2)
             self.assertIn("measure 7", result.stderr)
+
+    def test_survey_reports_meters_directions_octave_shifts_and_pages(self):
+        doc = musicxml(
+            shift("down", 1)
+            + '<direction><direction-type><dynamics><mf/></dynamics></direction-type><staff>1</staff></direction>'
+            + '<direction><direction-type><words>Allegro</words></direction-type><staff>1</staff></direction>'
+            + note("C", 5)
+            + shift("stop", 1)
+        )
+        survey = score_survey(doc)
+        self.assertEqual(survey["measure_count"], 1)
+        self.assertEqual(survey["time_signatures"][0]["beats"], "4")
+        self.assertEqual(survey["directions"]["dynamics_count"], 1)
+        self.assertEqual(survey["directions"]["octave_shifts"][0]["subtype"], "8va")
+        self.assertEqual(survey["directions"]["words"][0]["text"], "Allegro")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            pages_dir = work / "pages"
+            pages_dir.mkdir()
+            xml_text = ElementTree.tostring(doc.root, encoding="unicode")
+            (pages_dir / "score_p01.musicxml").write_text(xml_text, encoding="utf-8")
+            score_path = work / "score.musicxml"
+            score_path.write_text(xml_text, encoding="utf-8")
+
+            res_json = self._run("survey", "--musicxml", str(score_path), "--pages-dir", str(pages_dir), "--json")
+            self.assertEqual(res_json.returncode, 0, res_json.stderr)
+            payload = json.loads(res_json.stdout)
+            self.assertEqual(payload["pages"][0]["start_measure"], 1)
+
+            res_txt = self._run("survey", "--musicxml", str(score_path), "--pages-dir", str(pages_dir))
+            self.assertEqual(res_txt.returncode, 0, res_txt.stderr)
+            self.assertIn("survey part=P1 measures=1", res_txt.stdout)
+            self.assertIn("8va#1", res_txt.stdout)
 
 
 if __name__ == "__main__":

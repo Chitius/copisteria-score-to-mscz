@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from collections import Counter
 from fractions import Fraction
+from pathlib import Path
 
 from .core.directions import direction_onsets
 from .core.document import Document
 from .core.mscx import MsxcDocument
 from .core.mscx_invariants import iter_measures_with_meter
 from .core.musescore_ticks import TICKS_PER_WHOLE, element_written, fraction_ticks
+from .review_excerpt import page_measure_ranges
 
 #: Elements that describe the measure rather than play in it: they carry no cursor position.
 _STRUCTURAL_TAGS = frozenset({"attributes", "print", "sound", "barline"})
@@ -296,3 +298,182 @@ def _int(text) -> int:
         return int(str(text).strip())
     except ValueError:
         return 0
+
+
+_OCTAVE_SUBTYPE_NAMES = {
+    ("down", "8"): "8va",
+    ("up", "8"): "8vb",
+    ("down", "15"): "15ma",
+    ("up", "15"): "15mb",
+}
+
+
+def score_survey(
+    doc: Document,
+    *,
+    pages_dir: str | Path | None = None,
+    part_id: str | None = None,
+) -> dict:
+    """Return a compact whole-score overview: parts, meters, keys, clefs, directions, tuplets."""
+    part_rows: list[dict] = []
+    for pid, part_el in doc.iter_parts():
+        part_name = ""
+        score_part = doc.root.find(f"./part-list/score-part[@id='{pid}']")
+        if score_part is not None:
+            part_name = (score_part.findtext("part-name") or "").strip()
+        part_rows.append(
+            {
+                "id": pid,
+                "name": part_name,
+                "measures": len(doc.part_measures(part_el)),
+                "staves": doc.staff_count(part_el),
+            }
+        )
+
+    part = doc.part_by_id(part_id)
+    selected_part_id = part.get("id") or "P1"
+    measures = doc.part_measures(part)
+    staves = doc.staff_count(part)
+    pages = page_measure_ranges(pages_dir) if pages_dir is not None else None
+
+    time_signatures: list[dict] = []
+    last_time: tuple[str, str, str | None] | None = None
+    key_signatures: list[dict] = []
+    last_key: tuple[int, str | None] | None = None
+    clefs: list[dict] = []
+    last_clefs: dict[str, tuple[str, str | None]] = {}
+
+    direction_total = 0
+    by_kind: Counter[str] = Counter()
+    dynamics_count = 0
+    words_list: list[dict] = []
+    octave_shifts: list[dict] = []
+    open_octaves: dict[tuple[str, str], dict] = {}
+
+    measures_with_brackets: list[int] = []
+    measures_with_tm: list[int] = []
+    bracket_ratios: Counter[str] = Counter()
+    modified_note_count = 0
+
+    for number, measure in enumerate(measures, start=1):
+        divisions = doc.effective_divisions(measure, part) or 1
+        for attributes in measure.findall("attributes"):
+            time_el = attributes.find("time")
+            if time_el is not None:
+                beats = (time_el.findtext("beats") or "").strip()
+                beat_type = (time_el.findtext("beat-type") or "").strip()
+                symbol = time_el.get("symbol")
+                sig = (beats, beat_type, symbol)
+                if beats and beat_type and sig != last_time:
+                    time_signatures.append(
+                        {
+                            "measure": number,
+                            "beats": beats,
+                            "beat_type": beat_type,
+                            "symbol": symbol,
+                        }
+                    )
+                    last_time = sig
+            key_el = attributes.find("key")
+            if key_el is not None:
+                fifths_text = (key_el.findtext("fifths") or "").strip()
+                if fifths_text.lstrip("-").isdigit():
+                    fifths = int(fifths_text)
+                    mode = (key_el.findtext("mode") or "").strip() or None
+                    ksig = (fifths, mode)
+                    if ksig != last_key:
+                        key_signatures.append({"measure": number, "fifths": fifths, "mode": mode})
+                        last_key = ksig
+            for clef_el in attributes.findall("clef"):
+                c_staff = (clef_el.get("number") or "1").strip() or "1"
+                sign = (clef_el.findtext("sign") or "").strip()
+                line = (clef_el.findtext("line") or "").strip() or None
+                csig = (sign, line)
+                if sign and last_clefs.get(c_staff) != csig:
+                    clefs.append({"measure": number, "staff": c_staff, "sign": sign, "line": line})
+                    last_clefs[c_staff] = csig
+
+        onsets = direction_onsets(measure)
+        for direction in sorted(measure.findall("direction"), key=lambda d: onsets.get(id(d), 0)):
+            direction_total += 1
+            staff = direction.findtext("staff") or "1"
+            onset = round(onsets.get(id(direction), 0) / divisions, 4)
+            for dt in direction.findall("direction-type"):
+                for child in dt:
+                    by_kind[child.tag] += 1
+                    if child.tag == "dynamics":
+                        dynamics_count += len(list(child))
+                    elif child.tag == "words":
+                        txt = (child.text or "").strip()
+                        if txt:
+                            words_list.append(
+                                {"measure": number, "staff": staff, "beat": onset, "text": txt}
+                            )
+                    elif child.tag == "octave-shift":
+                        s_type = (child.get("type") or "").strip()
+                        s_num = (child.get("number") or "1").strip() or "1"
+                        s_size = str(child.get("size") or "8")
+                        key = (staff, s_num)
+                        if s_type == "stop":
+                            opened = open_octaves.pop(key, None)
+                            if opened is not None:
+                                opened["end"] = {"measure": number, "beat": onset}
+                                octave_shifts.append(opened)
+                        elif s_type in ("up", "down"):
+                            subtype = _OCTAVE_SUBTYPE_NAMES.get((s_type, s_size), f"{s_type}:{s_size}")
+                            open_octaves[key] = {
+                                "staff": staff,
+                                "subtype": subtype,
+                                "number": s_num,
+                                "start": {"measure": number, "beat": onset},
+                                "end": None,
+                            }
+
+        has_bracket = False
+        has_tm = False
+        for note_el in measure.findall("note"):
+            tm = note_el.find("time-modification")
+            if tm is not None:
+                has_tm = True
+                modified_note_count += 1
+            for tup in note_el.findall("notations/tuplet"):
+                if tup.get("type") == "start":
+                    has_bracket = True
+                    if tm is not None:
+                        actual = (tm.findtext("actual-notes") or "?").strip()
+                        normal = (tm.findtext("normal-notes") or "?").strip()
+                        bracket_ratios[f"{actual}:{normal}"] += 1
+        if has_bracket:
+            measures_with_brackets.append(number)
+        if has_tm:
+            measures_with_tm.append(number)
+
+    for unclosed in open_octaves.values():
+        octave_shifts.append(unclosed)
+    octave_shifts.sort(
+        key=lambda row: (row["start"]["measure"], row["start"]["beat"], row["staff"], row["number"])
+    )
+
+    return {
+        "parts": part_rows,
+        "part": selected_part_id,
+        "measure_count": len(measures),
+        "staves": staves,
+        "pages": pages,
+        "time_signatures": time_signatures,
+        "key_signatures": key_signatures,
+        "clefs": clefs,
+        "directions": {
+            "total": direction_total,
+            "by_kind": dict(sorted(by_kind.items())),
+            "dynamics_count": dynamics_count,
+            "octave_shifts": octave_shifts,
+            "words": words_list,
+        },
+        "tuplets": {
+            "measures_with_brackets": measures_with_brackets,
+            "measures_with_time_modification": measures_with_tm,
+            "bracket_ratios": dict(bracket_ratios.most_common()),
+            "modified_note_count": modified_note_count,
+        },
+    }

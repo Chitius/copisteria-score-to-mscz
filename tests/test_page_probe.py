@@ -335,6 +335,72 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
             self.assertEqual(res_exc2.returncode, 0, res_exc2.stderr)
             self.assertIn("page=1", res_exc2.stdout)
 
+    def test_notes_pdf_points_and_words_subcommands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 300 DPI detection at (416.67, 833.33)..(500, 916.67) px == (100, 200)..(120, 220) pt
+            dets_path = work / "score_p01.dets.json"
+            dets_path.write_text(
+                json.dumps([{"cls": "noteheadBlack", "xyxy": [416.67, 833.33, 500.0, 916.67], "conf": 0.9}]),
+                encoding="utf-8",
+            )
+            res_px = subprocess.run(
+                [sys.executable, str(PAGE_PROBE), "notes", "--dets", str(dets_path), "--y0", "800", "--y1", "950", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_px.returncode, 0, res_px.stderr)
+            px_rows = json.loads(res_px.stdout)
+            self.assertEqual(len(px_rows), 1)
+            self.assertEqual(px_rows[0]["bbox_space"], "image-px")
+
+            res_pt = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "notes",
+                    "--dets",
+                    str(dets_path),
+                    "--bbox-space",
+                    "pdf-points",
+                    "--bbox",
+                    "90,190,130,230",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_pt.returncode, 0, res_pt.stderr)
+            pt_rows = json.loads(res_pt.stdout)
+            self.assertEqual(len(pt_rows), 1)
+            self.assertEqual(pt_rows[0]["bbox_space"], "pdf-points")
+            self.assertAlmostEqual(pt_rows[0]["cx"], 110.0, delta=0.5)
+            self.assertAlmostEqual(pt_rows[0]["cy"], 210.0, delta=0.5)
+
+            from scripts import page_probe as pp_mod
+
+            pdf_path = work / "score.pdf"
+            pdf_path.write_bytes(b"%PDF-1.4\n")
+            fake_words = [
+                {"page": 1, "text": "Allegro", "x0": 50.0, "y0": 60.0, "x1": 100.0, "y1": 75.0},
+                {"page": 1, "text": "p", "x0": 300.0, "y0": 200.0, "x1": 310.0, "y1": 212.0},
+            ]
+            with unittest.mock.patch.object(pp_mod, "extract_words", return_value=fake_words):
+                import io
+                from contextlib import redirect_stdout
+
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = pp_mod.main(
+                        ["words", "--pdf", str(pdf_path), "--page", "1", "--bbox", "40,50,120,90", "--json"]
+                    )
+                self.assertEqual(rc, 0)
+                payload = json.loads(buf.getvalue())
+                self.assertEqual(payload["count"], 1)
+                self.assertEqual(payload["words"][0]["text"], "Allegro")
+
 
 if __name__ == "__main__":
     unittest.main()
