@@ -31,6 +31,16 @@ MSCORE2_NOTEHEADS = {
 
 _PAGE_SPLIT = re.compile(r"<page\b[^>]*>(.*?)</page>", re.DOTALL | re.IGNORECASE)
 _WORD_TEXT = re.compile(r"<word\b[^>]*>(.*?)</word>", re.DOTALL | re.IGNORECASE)
+_WORD_BOX = re.compile(
+    r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]*)</word>',
+    re.IGNORECASE,
+)
+
+#: OMR detection classes that are one printed notehead (``note_eighth``, ``note_quarter``, ...).
+NOTE_DETECTION_PREFIX = "note"
+
+#: A printed notehead counts as paired with a detection when their boxes overlap this far in x.
+NOTEHEAD_X_TOLERANCE = 1.5
 
 
 def parse_bbox_noteheads(bbox_html: str) -> dict:
@@ -88,6 +98,181 @@ def parse_bbox_noteheads(bbox_html: str) -> dict:
     }
 
 
+def parse_bbox_words(bbox_html: str) -> list[dict]:
+    """Every text-layer word of ``pdftotext -bbox`` output with its PDF-point box."""
+    out: list[dict] = []
+    for page_num, chunk in enumerate(_PAGE_SPLIT.findall(bbox_html), start=1):
+        for raw in _WORD_BOX.findall(chunk):
+            out.append(
+                {
+                    "page": page_num,
+                    "text": html.unescape(raw[4]),
+                    "x0": float(raw[0]), "y0": float(raw[1]), "x1": float(raw[2]), "y1": float(raw[3]),
+                }
+            )
+    return out
+
+
+def _notehead_codepoints(text: str) -> list[str]:
+    return [ch for ch in text if ch in SMUFL_NOTEHEADS or ch in MSCORE2_NOTEHEADS]
+
+
+def parse_bbox_notehead_words(bbox_html: str) -> list[dict]:
+    """Every text-layer word that carries a notehead codepoint, with its PDF-point box.
+
+    A word may carry several codepoints (the noteheads of a chord share one box), so
+    ``codepoints`` is a list.  What the box's y means is documented on
+    :func:`match_printed_noteheads`.
+    """
+    out: list[dict] = []
+    for word in parse_bbox_words(bbox_html):
+        codepoints = _notehead_codepoints(word["text"])
+        if codepoints:
+            out.append({**word, "codepoints": codepoints})
+    return out
+
+
+def match_printed_noteheads(
+    words: list[dict], detections: list[dict], scale: float
+) -> tuple[list[dict], int, float | None]:
+    """Pair printed noteheads with note detections; returns ``(unmatched, spare, y_offset)``.
+
+    ``detections`` are ``xyxy`` boxes in raster pixels and ``scale`` the raster's pixels per
+    point.  Each word needs as many detections as it carries noteheads: a detection pairs when
+    its box overlaps the word's in x and, among those still free, its centre is nearest in y, so
+    the members of a chord pair one to one.  ``unmatched`` lists the words short of detections
+    with ``missing`` set to how many; ``spare`` counts detections no word claimed; ``y_offset``
+    is the median ``detection centre y - word box centre y`` over the pairs (``None`` without
+    pairs), the calibration that turns a word box into the notehead's place on the staff.
+    """
+    boxes = [
+        (
+            float(item["xyxy"][0]) / scale, float(item["xyxy"][2]) / scale,
+            (float(item["xyxy"][1]) + float(item["xyxy"][3])) / 2 / scale,
+        )
+        for item in detections
+        if str(item.get("cls") or "").lower().startswith(NOTE_DETECTION_PREFIX)
+        and len(item.get("xyxy") or ()) == 4
+    ]
+    used = [False] * len(boxes)
+    offsets: list[float] = []
+    unmatched: list[dict] = []
+    for word in sorted(words, key=lambda row: (row["page"], row["y0"], row["x0"])):
+        x0, x1 = float(word["x0"]) - NOTEHEAD_X_TOLERANCE, float(word["x1"]) + NOTEHEAD_X_TOLERANCE
+        centre_y = (float(word["y0"]) + float(word["y1"])) / 2
+        paired = 0
+        for _ in word["codepoints"]:
+            best, best_distance = None, None
+            for index, (bx0, bx1, by) in enumerate(boxes):
+                if used[index] or bx0 >= x1 or bx1 <= x0:
+                    continue
+                distance = abs(by - centre_y)
+                if best_distance is None or distance < best_distance:
+                    best, best_distance = index, distance
+            if best is None:
+                continue
+            used[best] = True
+            paired += 1
+            offsets.append(boxes[best][2] - centre_y)
+        if paired < len(word["codepoints"]):
+            entry = dict(word)
+            entry["missing"] = len(word["codepoints"]) - paired
+            unmatched.append(entry)
+    offsets.sort()
+    y_offset = offsets[len(offsets) // 2] if offsets else None
+    return unmatched, used.count(False), y_offset
+
+
+def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -> dict:
+    """Where the printed noteheads the OMR has no detection for sit in the score.
+
+    A page count that disagrees with the score only says that *some* note is missing; pairing
+    each printed notehead with a detection says which.  For every page with detections the
+    noteheads without one are placed on the page layout (system, staff, measure, estimated beat),
+    using the raster the detections were made from so the cells and the boxes share one image.
+    ``measure`` is ``None`` without ``musicxml_dir`` or when the page's cell count does not match
+    its MusicXML.
+    """
+    from .bbox_probe import (
+        detection_image,
+        detection_dpi,
+        discover_detection_paths,
+        load_detections,
+        px_per_pt,
+    )
+    from .page_layout import build_layout, locate
+
+    words = parse_bbox_words(bbox_html)
+    noteheads = [
+        {**word, "codepoints": codepoints}
+        for word in words
+        for codepoints in [_notehead_codepoints(word["text"])]
+        if codepoints
+    ]
+    pages: list[dict] = []
+    unmatched_all: list[dict] = []
+    for page, dets_path in sorted(discover_detection_paths(dets_dir).items()):
+        page_words = [word for word in noteheads if word["page"] == page]
+        if not page_words:
+            continue
+        detections = load_detections(dets_path)
+        scale = px_per_pt(detection_dpi(dets_path))
+        unmatched, spare, y_offset = match_printed_noteheads(page_words, detections, scale)
+        layout = None
+        raster = detection_image(dets_path)
+        if musicxml_dir and raster is not None:
+            try:
+                layout = build_layout(
+                    raster,
+                    page=page,
+                    dets_dir=dets_dir,
+                    musicxml_dir=musicxml_dir,
+                    words=[word for word in words if word["page"] == page],
+                )
+            except (OSError, RuntimeError, ValueError) as error:
+                pages.append({"page": page, "layout_error": str(error)})
+        calibrated = y_offset if y_offset is not None else 0.0
+        for word in unmatched:
+            entry = {
+                "page": page,
+                "bbox": [round(value, 1) for value in (word["x0"], word["y0"], word["x1"], word["y1"])],
+                "x": round((word["x0"] + word["x1"]) / 2, 1),
+                "y": round((word["y0"] + word["y1"]) / 2 + calibrated, 1),
+                "codepoints": [f"U+{ord(ch):04X}" for ch in word["codepoints"]],
+                "missing": word["missing"],
+            }
+            if layout is not None and layout.get("count_ok") is not False:
+                placed = locate(entry["x"], entry["y"], layout)
+                entry.update(
+                    {key: placed.get(key) for key in ("system", "staff", "staff_position", "measure", "beat_estimate")}
+                )
+            unmatched_all.append(entry)
+        pages.append(
+            {
+                "page": page,
+                "printed_noteheads": sum(len(word["codepoints"]) for word in page_words),
+                "note_detections": sum(
+                    1
+                    for item in detections
+                    if str(item.get("cls") or "").lower().startswith(NOTE_DETECTION_PREFIX)
+                ),
+                "noteheads_without_detection": sum(word["missing"] for word in unmatched),
+                "detections_without_notehead": spare,
+                "y_offset": round(y_offset, 2) if y_offset is not None else None,
+            }
+        )
+    return {"pages": pages, "unmatched": unmatched_all}
+
+
+def _attach_score_counts(detail: dict, notes_by_page: dict[int, int]) -> None:
+    """Add each page's score note count, so a loss between detection and MusicXML is visible."""
+    for row in detail["pages"]:
+        score = notes_by_page.get(row["page"])
+        row["score_notes"] = score
+        if score is not None:
+            row["lost_after_detection"] = row["note_detections"] - score
+
+
 def _count_musicxml_notes(
     musicxml_path: str | Path, *, pages_dir: str | Path | None = None
 ) -> tuple[dict[int, int], dict[int, int], int]:
@@ -120,8 +305,14 @@ def audit_pdf_noteheads(
     musicxml_path: str | Path | None = None,
     pages_dir: str | Path | None = None,
     pdftotext: str | None = None,
+    dets_dir: str | Path | None = None,
 ) -> dict:
-    """Run ``pdftotext -bbox`` on ``pdf_path`` and optionally compare against MusicXML counts."""
+    """Run ``pdftotext -bbox`` on ``pdf_path`` and optionally compare against MusicXML counts.
+
+    With ``dets_dir`` (the OMR detection JSON files) the audit also pairs every printed notehead
+    with a detection and reports, under ``detail``, the ones the OMR has no detection for and
+    where they sit in the score (see :func:`locate_unmatched_noteheads`).
+    """
     exe = pdftotext or shutil.which("pdftotext")
     if not exe:
         raise RuntimeError("pdftotext not found; install poppler or pass --pdftotext")
@@ -135,6 +326,10 @@ def audit_pdf_noteheads(
 
     report = parse_bbox_noteheads(result.stdout)
     report["pdf"] = str(pdf)
+    if dets_dir:
+        report["detail"] = locate_unmatched_noteheads(
+            result.stdout, dets_dir, musicxml_dir=pages_dir
+        )
 
     if musicxml_path is not None:
         notes_by_page, tie_stops_by_page, total_omr = _count_musicxml_notes(
@@ -162,4 +357,6 @@ def audit_pdf_noteheads(
                     if row["possible_dropped_notes"]:
                         possible_drop_pages.append(p)
             report["pages_with_possible_drops"] = possible_drop_pages
+        if "detail" in report:
+            _attach_score_counts(report["detail"], notes_by_page)
     return report

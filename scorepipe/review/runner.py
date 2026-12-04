@@ -275,12 +275,21 @@ def run_review(
         report["notehead_audit"] = audit
         if audit.get("available") and audit.get("total_diff"):
             dropped = audit.get("pages_with_possible_drops") or []
+            missing = _missing_notehead_labels(audit)
+            located = (
+                f"; {len(missing)} printed notehead(s) have no OMR detection and are missing from "
+                f"the score at {', '.join(missing)} -- confirm with a crop and add them with "
+                "accepted corrections"
+                if missing
+                else ""
+            )
             report["findings"].append(
                 "notehead audit: the PDF has "
                 f"{audit['total_pdf_noteheads']} printed notehead(s) against {audit['total_omr_notes']} "
                 f"score note(s) (diff {audit['total_diff']:+d})"
-                + (f"; page(s) {', '.join(str(page) for page in dropped)} may have lost notes" if dropped else "")
-                + " -- advisory only, compare those pages in the review sheets"
+                + (f"; page(s) {', '.join(str(page) for page in dropped)} may have lost notes" if dropped and not missing else "")
+                + located
+                + ("" if missing else " -- advisory only, compare those pages in the review sheets")
             )
 
     root_musicxml = report["artifacts"].get("musicxml")
@@ -389,16 +398,44 @@ def _notehead_audit(report: dict, args) -> dict | None:
     if getattr(args, "no_notehead_audit", False) or not source or not musicxml:
         return None
     try:
+        from ..bbox_probe import discover_detection_paths
         from ..notehead_audit import audit_pdf_noteheads
 
+        # The detections sit beside the per-page MusicXML (``work/copisteria`` + ``work/pages``).
+        page_dir = Path(getattr(args, "pages", ""))
+        dets_dir = next(
+            (
+                candidate
+                for candidate in (page_dir.parent / "pages", page_dir)
+                if candidate.is_dir() and discover_detection_paths(candidate)
+            ),
+            None,
+        )
         audit = audit_pdf_noteheads(
-            source, musicxml_path=musicxml, pages_dir=getattr(args, "pages", None)
+            source,
+            musicxml_path=musicxml,
+            pages_dir=getattr(args, "pages", None),
+            dets_dir=dets_dir,
         )
     except (OSError, RuntimeError, ValueError) as error:
         return {"available": False, "reason": str(error)}
     if not audit.get("vector_layer"):
         return {"available": False, "reason": audit.get("note") or "no vector music-font noteheads"}
     return {"available": True, **audit}
+
+
+def _missing_notehead_labels(audit: dict) -> list[str]:
+    """``m31``-style labels of the printed noteheads the OMR has no detection for."""
+    labels: list[str] = []
+    for item in ((audit.get("detail") or {}).get("unmatched") or []):
+        measure = item.get("measure")
+        if measure is None:
+            continue
+        label = f"m{measure}"
+        if item.get("staff") is not None:
+            label += f" staff {item['staff']}"
+        labels.extend([label] * int(item.get("missing") or 1))
+    return labels
 
 
 def _print_accepted_findings(accepted_findings: list[dict]) -> None:

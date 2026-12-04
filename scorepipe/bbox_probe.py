@@ -302,6 +302,24 @@ def load_detections(dets_path: str | Path) -> list[dict]:
     return [item for item in data if isinstance(item, dict) and len(item.get("xyxy") or ()) == 4]
 
 
+def detection_image(dets_path: str | Path) -> Path | None:
+    """The OMR raster a ``*_pNN.dets*.json`` file was made from, or ``None``.
+
+    It is the PNG of the same stem beside the detections, or beside them in the sibling
+    ``pages`` directory (copisteria writes the detections to ``work/copisteria`` and the rasters
+    to ``work/pages``).  The detection boxes are pixels of that raster.
+    """
+    dets = Path(dets_path)
+    match = _DETS_PATTERN.match(dets.name)
+    if not match:
+        return None
+    stem = match.group("stem")
+    candidates = [dets.parent / f"{stem}.png"]
+    if dets.parent.name.lower() == "copisteria":
+        candidates.append(dets.parent.parent / "pages" / f"{stem}.png")
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
 def detection_dpi(
     dets_path: str | Path,
     *,
@@ -313,16 +331,9 @@ def detection_dpi(
         return float(dpi)
     if image_path is not None:
         return image_dpi(image_path, fallback=300.0)
-    dets = Path(dets_path)
-    match = _DETS_PATTERN.match(dets.name)
-    if match:
-        stem = match.group("stem")
-        candidates = [dets.parent / f"{stem}.png"]
-        if dets.parent.name.lower() == "copisteria":
-            candidates.append(dets.parent.parent / "pages" / f"{stem}.png")
-        for cand in candidates:
-            if cand.is_file():
-                return image_dpi(cand, fallback=300.0)
+    raster = detection_image(dets_path)
+    if raster is not None:
+        return image_dpi(raster, fallback=300.0)
     return 300.0
 
 

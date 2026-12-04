@@ -638,6 +638,7 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
         musicxml_path=args.musicxml,
         pages_dir=args.pages_dir,
         pdftotext=args.pdftotext,
+        dets_dir=args.dets_dir,
     )
     if args.json:
         text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
@@ -665,6 +666,7 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
                 f"total: pdf={report['total_pdf_noteheads']} omr={report['total_omr_notes']} "
                 f"ties={report['total_omr_tie_stops']} diff={report.get('total_diff', 0):+d}"
             )
+        lines.extend(_detail_lines(report.get("detail")))
         text = "\n".join(lines) + "\n"
     if args.output:
         out = Path(args.output)
@@ -674,6 +676,48 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
     else:
         print(text, end="")
     return 0
+
+
+def _detail_lines(detail: dict | None) -> list[str]:
+    """The text form of a notehead audit's ``detail``: printed noteheads without a detection."""
+    if not detail:
+        return []
+    lines = []
+    for row in detail["pages"]:
+        if row.get("layout_error"):
+            lines.append(f"  p{row['page']:02d}: layout unavailable ({row['layout_error']})")
+        else:
+            counts = f"printed {row['printed_noteheads']} / detections {row['note_detections']}"
+            if row.get("score_notes") is not None:
+                counts += f" / score {row['score_notes']}"
+                if row.get("lost_after_detection"):
+                    counts += f" ({row['lost_after_detection']} lost after detection)"
+            lines.append(
+                f"  p{row['page']:02d}: {row['noteheads_without_detection']} printed notehead(s) "
+                f"without a detection, {row['detections_without_notehead']} detection(s) without "
+                f"a notehead ({counts})"
+            )
+    for item in detail["unmatched"]:
+        if item.get("measure") is not None:
+            where = (
+                f"m{item['measure']}@~{item['beat_estimate']:g} staff {item['staff']} "
+                f"({item['staff_position']})"
+                if item.get("beat_estimate") is not None
+                else f"m{item['measure']}"
+            )
+        else:
+            where = "measure unknown"
+        missing = f" ({item['missing']} missing)" if item["missing"] > 1 else ""
+        lines.append(
+            f"    p{item['page']:02d} x={item['x']} y={item['y']} {' '.join(item['codepoints'])}"
+            f"{missing}  {where}  bbox {item['bbox']}"
+        )
+    if detail["unmatched"]:
+        lines.append(
+            "  each line above is printed on the page but absent from the OMR output: confirm it "
+            "with a crop, then add it with an accepted correction"
+        )
+    return lines
 
 
 def _cmd_survey(args: argparse.Namespace) -> int:
@@ -1157,6 +1201,11 @@ def main(argv: list[str] | None = None) -> int:
     p_nh.add_argument("--pdf", required=True, help="source PDF")
     p_nh.add_argument("--musicxml", help="optional MusicXML to compare pitched note counts")
     p_nh.add_argument("--pages-dir", help="optional per-page OMR XML directory for per-page mapping")
+    p_nh.add_argument(
+        "--dets-dir",
+        help="optional directory with the OMR detection JSON (*_pNN.dets_*.json): pairs every "
+        "printed notehead with a detection and places the ones without one in the score",
+    )
     p_nh.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
     p_nh.add_argument("--json", action="store_true", help="print report as JSON")
     p_nh.add_argument("-o", "--output", help="write output to file instead of stdout")
