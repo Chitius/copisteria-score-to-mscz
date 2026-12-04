@@ -78,6 +78,11 @@ def run_review(
     artifacts_missing = gated["artifacts_missing"]
     facts = gated["facts"]
     numbering = gated.get("numbering") or {}
+    # Provenance notes that describe no defect of the score.  ``findings`` is the list a reader
+    # scans for things to act on, and a hash that is *expected* to differ (a patch file binds the
+    # draft it was written against; the facts then change the tree) read like an open problem on
+    # every visit.
+    notices: list[str] = []
 
     mechanical = run_mechanical_baseline(
         args,
@@ -99,7 +104,7 @@ def run_review(
             gated["patch_payload"],
             musicxml_sha256=sha256_file(mechanical["musicxml"]),
         ):
-            findings.append(f"patch hash notice (vs mechanical baseline): {hash_err}")
+            notices.append(f"patch hash notice (vs mechanical baseline): {hash_err}")
 
     report = {
         "ready": not blockers,
@@ -107,6 +112,7 @@ def run_review(
         "semantic_authority": True,
         "overrides": overrides,
         "findings": findings,
+        "notices": notices,
         "accepted_verifier_specs": [f"{measure}:{code}" for measure, code in accepted_specs],
         "accepted_findings": [],
         "artifacts_missing": artifacts_missing,
@@ -322,6 +328,7 @@ def run_review(
             "accepted_findings": report.get("accepted_findings") or [],
             "blockers": report.get("blockers") or [],
             "findings": report.get("findings") or [],
+            "notices": report.get("notices") or [],
         },
     )
     if getattr(args, "brief", False):
@@ -337,6 +344,8 @@ def run_review(
             for operation in loss.get("operations") or []:
                 print(f"  {operation}")
         _print_accepted_findings(accepted_findings)
+        for notice in report.get("notices") or []:
+            print(f"notice: {notice}")
         if report.get("numbering"):
             print(f"numbering: delivered measure = printed measure + {report['numbering'].get('printed_offset')}")
         note = _exit_note(report)

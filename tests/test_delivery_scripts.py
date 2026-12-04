@@ -527,6 +527,62 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         self.assertIn("--score", sheet_call)
         self.assertEqual(Path(sheet_call[sheet_call.index("--score") + 1]).name, "score.mscz")
 
+    def test_a_patch_bound_to_another_draft_is_a_notice_not_a_finding(self):
+        # A patch file records the draft it was written against; after the facts are injected the
+        # tree legitimately differs, so the digest mismatch describes no defect of the score.
+        work = self._work("review_patch_hash")
+        pages = work / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE, pages / "page1.musicxml")
+        facts = work / "facts"
+        facts.mkdir(parents=True, exist_ok=True)
+        (facts / "agent-page1.json").write_text(
+            json.dumps({"producer": {"name": "agent-visual", "pages": [1]}}),
+            encoding="utf-8",
+        )
+        patches = work / "patches.json"
+        patches.write_text(
+            json.dumps({"musicxml_sha256": "0" * 64, "patches": []}), encoding="utf-8"
+        )
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+        outdir = work / "out"
+
+        def fake_run(command, cwd):
+            if "scorepipe.cli" in command:
+                musicxml = Path(command[command.index("-o") + 1])
+                musicxml.parent.mkdir(parents=True, exist_ok=True)
+                musicxml.write_text("musicxml", encoding="utf-8")
+                Path(command[command.index("--report") + 1]).write_text(
+                    json.dumps({"verifier": []}), encoding="utf-8"
+                )
+                if "--mscz-out" in command:
+                    Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
+                return 0
+            Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+            return 0
+
+        with (
+            patch.object(review_script, "_pdf_pages", return_value=1),
+            patch.object(review_script, "_render_pages", return_value=1),
+            patch.object(review_script, "find_musescore", return_value="musescore"),
+            patch.object(review_script, "_run", side_effect=fake_run),
+        ):
+            code = review_script.main(
+                [
+                    str(source), "--pages", str(pages), "--facts-dir", str(facts),
+                    "--outdir", str(outdir), "--musescore", "musescore",
+                    "--patches", str(patches), "--no-confidence", "--no-sheets",
+                ]
+            )
+
+        report = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+        delivery = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertTrue(any("patch hash notice" in text for text in report["notices"]))
+        self.assertFalse(any("patch hash notice" in text for text in report["findings"]))
+        self.assertEqual(delivery["notices"], report["notices"])
+
     def test_fast_flag_skips_heavy_stages_and_marks_interim(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
