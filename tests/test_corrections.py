@@ -489,5 +489,90 @@ class CorrectionsScriptsAndReviewTest(unittest.TestCase):
         self.assertTrue(any("must not specify to" in p for p in validate_corrections(bad_del, doc_member)))
 
 
+class AddCorrectionTest(unittest.TestCase):
+    """``add``: a printed notehead the OMR never wrote, restored without moving the bar."""
+
+    def _doc(self) -> Document:
+        return _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("C", 4)
+            + '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>'
+            + _note("E", 4)
+            + _note("G", 4, chord=True)
+            + '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>'
+            + "</measure>"
+        )
+
+    @staticmethod
+    def _add(**overrides) -> dict:
+        item = {
+            "kind": "add", "measure": 1, "beat": 1, "staff": 1, "voice": "1",
+            "pitch": "D4", "duration": "quarter", "status": "accepted",
+            "page": 1, "bbox": [10, 20, 30, 40], "evidence": "printed notehead without an OMR detection",
+        }
+        item.update(overrides)
+        return item
+
+    def _pitches_at(self, doc: Document, beat: float) -> list[str]:
+        return [
+            f"{event.element.findtext('pitch/step')}{event.element.findtext('pitch/octave')}"
+            for event in doc.events(doc.measures()[0], 4)
+            if not event.rest and abs(event.onset - beat) <= 1e-6
+        ]
+
+    def test_a_rest_becomes_the_printed_note_of_the_same_duration(self):
+        doc = self._doc()
+        correction = self._add()
+        self.assertEqual(validate_corrections([correction], doc, require_acceptance=True), [])
+        self.assertEqual(apply_corrections(doc, [correction]), 1)
+        self.assertEqual(self._pitches_at(doc, 1), ["D4"])
+        self.assertEqual(verify_corrections(doc, [correction]), [])
+        # the bar's timing did not move: voice 1 still spans exactly four quarter beats
+        spans = [
+            (event.onset, event.onset + event.duration)
+            for event in doc.events(doc.measures()[0], 4)
+            if event.voice == "1"
+        ]
+        self.assertEqual(spans[-1][1], 4.0)
+
+    def test_a_chord_member_joins_the_note_printed_at_the_anchor(self):
+        doc = self._doc()
+        correction = self._add(beat=2, pitch="B4", chord=True, duration=None)
+        self.assertEqual(apply_corrections(doc, [correction]), 1)
+        self.assertEqual(sorted(self._pitches_at(doc, 2)), ["B4", "E4", "G4"])
+        added = [n for n in doc.measures()[0].findall("note") if n.findtext("pitch/step") == "B"][0]
+        self.assertIsNotNone(added.find("chord"))
+        self.assertEqual(added.findtext("duration"), "4")
+        self.assertEqual(verify_corrections(doc, [correction]), [])
+
+    def test_a_member_can_join_a_note_an_earlier_entry_just_wrote(self):
+        doc = self._doc()
+        base = self._add(beat=3, pitch="F4")
+        member = self._add(beat=3, pitch="A4", chord=True, duration=None)
+        self.assertEqual(apply_corrections(doc, [base, member]), 2)
+        self.assertEqual(sorted(self._pitches_at(doc, 3)), ["A4", "F4"])
+
+    def test_shapes_that_would_move_the_bar_are_refused(self):
+        doc = self._doc()
+        refused = {
+            "rest of another length": self._add(beat=3, duration="eighth"),
+            "note already stands": self._add(beat=2),
+            "nothing to join": self._add(beat=1, pitch="F4", chord=True),
+            "already in the chord": self._add(beat=2, pitch="G4", chord=True),
+            "no rest there": self._add(beat=0),
+            "voice missing": self._add(voice=None),
+            "duration missing": self._add(duration=None),
+            "from/to given": self._add(**{"from": "C4"}),
+            "bad pitch": self._add(pitch="H9"),
+        }
+        for label, correction in refused.items():
+            with self.subTest(label):
+                self.assertTrue(validate_corrections([correction], doc, require_acceptance=True), label)
+        with self.assertRaises(ValueError):
+            apply_corrections(doc, [refused["rest of another length"]])
+        self.assertEqual(self._pitches_at(doc, 1), [])
+
+
 if __name__ == "__main__":
     unittest.main()

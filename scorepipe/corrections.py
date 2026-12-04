@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -17,7 +18,7 @@ from .notation_patches.common import (
     _resolve_patch_part,
 )
 
-CORRECTION_KINDS = {"pitch", "octave", "duration", "delete"}
+CORRECTION_KINDS = {"pitch", "octave", "duration", "delete", "add"}
 _PITCH_RE = re.compile(r"^([A-Ga-g])(#{1,2}|b{1,2})?(-?\d+)$")
 _DURATION_RE = re.compile(r"^([A-Za-z0-9]+)(\.*)$")
 _ACCIDENTAL_TEXT = {
@@ -163,6 +164,116 @@ def _find_targets(
     return matches, part, divisions
 
 
+def _add_anchor(
+    correction: dict, doc: Document
+) -> tuple[list[ElementTree.Element], ElementTree.Element | None, float, list[str]]:
+    """What an ``add`` correction acts on: ``(events, part, divisions, problems)``.
+
+    Two printed shapes need a new note, and both are pinned to what the score already holds so
+    the bar's timing never moves.  ``chord: true`` adds a member to the chord printed at the
+    anchor, so a pitched note must stand there and the pitch must not be in that chord yet.
+    Otherwise the new note takes the place of a rest of the same written duration in the same
+    staff and voice (the OMR wrote a rest where the print has a note); a rest of another length
+    is refused rather than split, and a pitched note at the same onset is refused too.
+    """
+    _part_id, part, part_problems = _resolve_patch_part(correction, doc, "correction")
+    if part_problems or part is None:
+        return [], None, 0.0, list(part_problems)
+    measures = doc.part_measures(part)
+    measure_num = correction["measure"]
+    if not (1 <= measure_num <= len(measures)):
+        return [], None, 0.0, [f"measure {measure_num} exceeds {len(measures)}"]
+    measure = measures[measure_num - 1]
+    divisions = doc.effective_divisions(measure, part)
+    beat, staff = float(correction["beat"]), str(correction["staff"])
+    voice = str(correction.get("voice")) if correction.get("voice") is not None else None
+    pitch = _format_pitch(*_parse_pitch(correction["pitch"]))
+    here = [
+        event
+        for event in doc.events(measure, divisions)
+        if event.staff == staff and abs(event.onset - beat) <= 1e-6
+    ]
+    if voice is not None:
+        here = [event for event in here if event.voice == voice]
+    notes = [event for event in here if not event.rest]
+    rests = [event for event in here if event.rest]
+    problems: list[str] = []
+    duration = _parse_duration(correction.get("duration")) if correction.get("duration") else None
+    if correction.get("chord"):
+        if not notes:
+            problems.append(f"no note stands at m{measure_num} beat {beat} staff {staff} to add a chord member to")
+        elif any(_pitch_name(event.element) == pitch for event in notes):
+            problems.append(f"{pitch} is already in the chord at m{measure_num} beat {beat} staff {staff}")
+        elif duration is not None and any(
+            abs(float(event.duration) - float(duration[2])) > 1e-6 for event in notes
+        ):
+            problems.append(
+                f"chord member {pitch} must share the chord's duration; asked for {correction['duration']!r}"
+            )
+        return [event.element for event in notes], part, divisions, problems
+    if voice is None:
+        problems.append("an added note that replaces a rest must name its voice")
+    if notes:
+        problems.append(f"a note already stands at m{measure_num} beat {beat} staff {staff}; use chord: true to add a member")
+    if duration is None:
+        problems.append("an added note that replaces a rest must name its duration")
+    elif not rests:
+        problems.append(f"no rest stands at m{measure_num} beat {beat} staff {staff} to replace")
+    elif not any(abs(float(event.duration) - float(duration[2])) <= 1e-6 for event in rests):
+        written = ", ".join(f"{float(event.duration):g} beat(s)" for event in rests)
+        problems.append(
+            f"the rest at m{measure_num} beat {beat} staff {staff} lasts {written}; "
+            f"an added note must have exactly that duration"
+        )
+    if problems:
+        return [], part, divisions, problems
+    return [next(event.element for event in rests if abs(float(event.duration) - float(duration[2])) <= 1e-6)], part, divisions, []
+
+
+def _apply_add(
+    targets: list[ElementTree.Element], correction: dict, measure: ElementTree.Element
+) -> None:
+    """Turn the rest into the note, or append a chord member copied from its base note."""
+    pitch = _parse_pitch(correction["pitch"])
+    assert pitch is not None
+
+    def set_pitch(note: ElementTree.Element) -> None:
+        for tag in ("pitch", "accidental"):
+            for old in note.findall(tag):
+                note.remove(old)
+        element = ElementTree.Element("pitch")
+        ElementTree.SubElement(element, "step").text = pitch[0]
+        if pitch[1]:
+            ElementTree.SubElement(element, "alter").text = str(pitch[1])
+        ElementTree.SubElement(element, "octave").text = str(pitch[2])
+        note.insert(1 if note.find("chord") is not None else 0, element)
+
+    if correction.get("chord"):
+        base = next((note for note in targets if note.find("chord") is None), targets[0])
+        member = copy.deepcopy(base)
+        for tag in ("chord", "notations", "tie", "lyric", "grace", "stem", "accidental", "pitch"):
+            for old in member.findall(tag):
+                member.remove(old)
+        member.insert(0, ElementTree.Element("chord"))
+        set_pitch(member)
+        children = list(measure)
+        last = base
+        position = children.index(base)
+        while (
+            position + 1 < len(children)
+            and children[position + 1].tag == "note"
+            and children[position + 1].find("chord") is not None
+        ):
+            position += 1
+            last = children[position]
+        measure.insert(children.index(last) + 1, member)
+        return
+    (rest,) = targets
+    set_pitch(rest)
+    for old in rest.findall("rest"):
+        rest.remove(old)
+
+
 def validate_corrections(
     corrections: list[dict],
     doc: Document | None = None,
@@ -226,14 +337,23 @@ def validate_corrections(
 
         raw_kind = correction.get("kind")
         if raw_kind is not None and raw_kind not in CORRECTION_KINDS:
-            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete")
+            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add")
         kind = _resolve_kind(correction)
         if kind is None:
             problems.append(
                 f"{prefix}: from/to must be valid pitches (for pitch/octave) or note types (for duration)"
             )
         else:
-            if kind in ("pitch", "octave"):
+            if kind == "add":
+                if _parse_pitch(correction.get("pitch")) is None:
+                    problems.append(f"{prefix}: add correction needs pitch, e.g. D3")
+                if not correction.get("chord") and _parse_duration(correction.get("duration")) is None:
+                    problems.append(
+                        f"{prefix}: an added note that replaces a rest needs duration, e.g. quarter"
+                    )
+                if correction.get("from") is not None or correction.get("to") is not None:
+                    problems.append(f"{prefix}: add correction names pitch, not from/to")
+            elif kind in ("pitch", "octave"):
                 from_p = _parse_pitch(correction.get("from"))
                 to_p = _parse_pitch(correction.get("to"))
                 if from_p is None or to_p is None:
@@ -263,6 +383,10 @@ def validate_corrections(
             problems.append(f"{prefix}: evidence is required")
 
         if doc is not None and len(problems) == first_problem:
+            if kind == "add":
+                _matches, _part, _divisions, add_problems = _add_anchor(correction, doc)
+                problems.extend(f"{prefix}: {problem}" for problem in add_problems)
+                continue
             matches, _part, _divisions = _find_targets(
                 correction, doc, match_value=correction["from"], kind=kind, include_voice=True
             )
@@ -282,7 +406,10 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     accepted = [item for item in corrections if item.get("status") == "accepted"]
     if not accepted:
         return 0
-    problems = validate_corrections(accepted, doc, require_acceptance=True)
+    # ``add`` entries are checked one at a time below: a chord member may join a note that an
+    # earlier entry of this list writes, which the tree does not hold yet.
+    others = [item for item in accepted if _resolve_kind(item) != "add"]
+    problems = validate_corrections(others, doc, require_acceptance=True)
     if problems:
         raise ValueError("; ".join(problems))
 
@@ -290,6 +417,17 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     for correction in accepted:
         kind = _resolve_kind(correction)
         assert kind is not None
+        if kind == "add":
+            # Validated again on the tree as it is now: a chord member may be added to a note an
+            # earlier entry of this list has just written.
+            problems = validate_corrections([correction], doc, require_acceptance=True)
+            if problems:
+                raise ValueError("; ".join(problems))
+            targets, part, _divisions, _problems = _add_anchor(correction, doc)
+            measure = doc.part_measures(part)[correction["measure"] - 1]
+            _apply_add(targets, correction, measure)
+            changed += 1
+            continue
         matches, part, divisions = _find_targets(
             correction, doc, match_value=correction["from"], kind=kind, include_voice=True
         )
@@ -328,6 +466,15 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
                 problems.append(
                     f"{prefix}: deleted note {correction['from']!r} still present at "
                     f"m{correction['measure']} beat {correction['beat']} staff {correction['staff']}"
+                )
+            continue
+        if kind == "add":
+            matches, _part, _divisions = _find_targets(
+                correction, doc, match_value=correction["pitch"], kind="delete", include_voice=False
+            )
+            if not matches:
+                problems.append(
+                    f"{prefix}: added note {correction['pitch']!r} missing at m{correction['measure']} beat {correction['beat']} staff {correction['staff']}"
                 )
             continue
         matches, _part, _divisions = _find_targets(

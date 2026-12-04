@@ -42,6 +42,9 @@ NOTE_DETECTION_PREFIX = "note"
 #: A printed notehead counts as paired with a detection when their boxes overlap this far in x.
 NOTEHEAD_X_TOLERANCE = 1.5
 
+#: ... and the detection's centre lies this far inside or beside the word's own font box.
+NOTEHEAD_Y_TOLERANCE = 6.0
+
 
 def parse_bbox_noteheads(bbox_html: str) -> dict:
     """Count SMuFL and MuseScore 2 notehead codepoints per page from ``pdftotext -bbox`` output."""
@@ -138,12 +141,15 @@ def match_printed_noteheads(
     """Pair printed noteheads with note detections; returns ``(unmatched, spare, y_offset)``.
 
     ``detections`` are ``xyxy`` boxes in raster pixels and ``scale`` the raster's pixels per
-    point.  Each word needs as many detections as it carries noteheads: a detection pairs when
-    its box overlaps the word's in x and, among those still free, its centre is nearest in y, so
-    the members of a chord pair one to one.  ``unmatched`` lists the words short of detections
-    with ``missing`` set to how many; ``spare`` counts detections no word claimed; ``y_offset``
-    is the median ``detection centre y - word box centre y`` over the pairs (``None`` without
-    pairs), the calibration that turns a word box into the notehead's place on the staff.
+    point.  Each word needs as many detections as it carries noteheads.  A detection pairs when
+    its box overlaps the word's in x *and* its centre lies inside the word's own vertical extent
+    (the font box, taller than a staff but far shorter than the distance between systems): every
+    system repeats its noteheads at the same x, and without that limit a system with a missing
+    detection took its neighbour's and the loss was reported one system away from the paper.
+    Among the candidates still free, the one nearest in y pairs, so the members of a chord pair
+    one to one.  ``unmatched`` lists the words short of detections with ``missing`` set to how
+    many; ``spare`` counts detections no word claimed; ``y_offset`` is the median
+    ``detection centre y - word box centre y`` over the pairs (``None`` without pairs).
     """
     boxes = [
         (
@@ -159,12 +165,13 @@ def match_printed_noteheads(
     unmatched: list[dict] = []
     for word in sorted(words, key=lambda row: (row["page"], row["y0"], row["x0"])):
         x0, x1 = float(word["x0"]) - NOTEHEAD_X_TOLERANCE, float(word["x1"]) + NOTEHEAD_X_TOLERANCE
+        low, high = float(word["y0"]) - NOTEHEAD_Y_TOLERANCE, float(word["y1"]) + NOTEHEAD_Y_TOLERANCE
         centre_y = (float(word["y0"]) + float(word["y1"])) / 2
         paired = 0
         for _ in word["codepoints"]:
             best, best_distance = None, None
             for index, (bx0, bx1, by) in enumerate(boxes):
-                if used[index] or bx0 >= x1 or bx1 <= x0:
+                if used[index] or bx0 >= x1 or bx1 <= x0 or not low <= by <= high:
                     continue
                 distance = abs(by - centre_y)
                 if best_distance is None or distance < best_distance:

@@ -227,10 +227,14 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["measure", "beat", "staff", "from", "page", "evidence"],
-        "anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}],
+        "required": ["measure", "beat", "staff", "page", "evidence"],
+        "anyOf": [
+          {"required": ["from"]},
+          {"required": ["kind", "pitch"]}
+        ],
+        "allOf": [{"anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}]}],
         "if": {
-          "properties": {"kind": {"const": "delete"}},
+          "properties": {"kind": {"enum": ["delete", "add"]}},
           "required": ["kind"]
         },
         "then": {"not": {"required": ["to"]}},
@@ -249,7 +253,10 @@
           },
           "from": {"type": "string", "minLength": 1},
           "to": {"type": "string", "minLength": 1},
-          "kind": {"type": "string", "enum": ["pitch", "octave", "duration", "delete"]},
+          "kind": {"type": "string", "enum": ["pitch", "octave", "duration", "delete", "add"]},
+          "pitch": {"type": "string", "minLength": 1},
+          "duration": {"type": "string", "minLength": 1},
+          "chord": {"type": "boolean"},
           "status": {"type": "string", "enum": ["proposed", "accepted", "rejected"]},
           "accepted_by": {"type": "string", "minLength": 1},
           "page": {"type": "integer", "minimum": 1},
