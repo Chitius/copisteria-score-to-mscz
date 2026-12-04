@@ -1,0 +1,161 @@
+"""Tests for the zero-dependency interactive HTML proof viewer."""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+from scorepipe.proof_sheet.html_viewer import write_html_viewer
+
+
+def _extract_embedded_json(html_text: str) -> dict:
+    match = re.search(
+        r'<script id="scorepipe-viewer-data" type="application/json">(.*?)</script>',
+        html_text,
+        re.DOTALL,
+    )
+    assert match is not None, "embedded viewer JSON script tag not found"
+    raw = match.group(1).replace("<\\/", "</")
+    return json.loads(raw)
+
+
+def _sample_report(out_dir: Path, *, stem: str = "score_p01", title_xss: bool = False) -> dict:
+    panels = out_dir / "_panels"
+    panels.mkdir(parents=True, exist_ok=True)
+    render_img = panels / f"{stem}.render.png"
+    scan_img = panels / f"{stem}.scan.png"
+    Image.new("RGB", (400, 300), "white").save(render_img)
+    Image.new("RGB", (400, 300), (245, 245, 240)).save(scan_img)
+    compare_img = out_dir / f"{stem}.compare.png"
+    Image.new("RGB", (820, 340), "white").save(compare_img)
+    return {
+        "page": stem,
+        "offset": 0,
+        "measures": 3,
+        "aligned": True,
+        "partial": False,
+        "render_available": True,
+        "red": [2],
+        "yellow": [3],
+        "length_issues": [1],
+        "measure_scores": [
+            {"measure": 1, "score": 0.5, "content_score": 0.5, "symbols": 1},
+            {"measure": 2, "score": 4.2, "content_score": 4.2, "symbols": 3},
+            {"measure": 3, "score": 2.0, "content_score": 2.0, "symbols": 1},
+        ],
+        "warnings": ["</script><img onerror=alert(1)>"] if title_xss else [],
+        "outputs": {"image": str(compare_img), "json": str(out_dir / f"{stem}.compare.json")},
+        "viewer": {
+            "render_image": f"_panels/{stem}.render.png",
+            "scan_image": f"_panels/{stem}.scan.png",
+            "render_size": [400, 300],
+            "scan_size": [400, 300],
+            "tinted": 3,
+            "cells": [
+                {
+                    "measure": 1,
+                    "printed": 1,
+                    "label": "1",
+                    "tier": "none",
+                    "length_issue": True,
+                    "score": 0.5,
+                    "content_score": 0.5,
+                    "symbols": 1,
+                    "render_box": [10, 20, 130, 120],
+                    "scan_box": [12, 22, 132, 122],
+                },
+                {
+                    "measure": 2,
+                    "printed": 2,
+                    "label": "2",
+                    "tier": "red",
+                    "length_issue": False,
+                    "score": 4.2,
+                    "content_score": 4.2,
+                    "symbols": 3,
+                    "render_box": [130, 20, 260, 120],
+                    "scan_box": [132, 22, 262, 122],
+                },
+                {
+                    "measure": 3,
+                    "printed": 3,
+                    "label": "3",
+                    "tier": "yellow",
+                    "length_issue": False,
+                    "score": 2.0,
+                    "content_score": 2.0,
+                    "symbols": 1,
+                    "render_box": [260, 20, 390, 120],
+                    "scan_box": [262, 22, 392, 122],
+                },
+            ],
+        },
+    }
+
+
+def test_write_html_viewer_relative_and_root_prefix():
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp) / "review" / "sheets"
+        out_dir.mkdir(parents=True)
+        report = _sample_report(out_dir)
+
+        local_html = write_html_viewer(
+            [report],
+            out_dir,
+            title="Test Sonata",
+            source_name="sonata.pdf",
+            render_mode="score-mscz",
+        )
+        assert local_html is not None and local_html.is_file()
+        payload = _extract_embedded_json(local_html.read_text(encoding="utf-8"))
+        assert payload["schema"] == "scorepipe-review-viewer/v1"
+        assert payload["issue_count"] == 3
+        assert payload["red_count"] == 1
+        assert payload["yellow_count"] == 1
+        assert payload["length_count"] == 1
+        # Length issues sort before red, red before yellow.
+        assert [item["measure"] for item in payload["issues"]] == [1, 2, 3]
+        assert payload["pages"][0]["render_src"] == "_panels/score_p01.render.png"
+        assert payload["pages"][0]["scan_src"] == "_panels/score_p01.scan.png"
+
+        root_html = write_html_viewer(
+            [report],
+            out_dir,
+            output_path=Path(tmp) / "review-viewer.html",
+            title="Test Sonata",
+            source_name="sonata.pdf",
+            asset_prefix="review/sheets",
+        )
+        assert root_html is not None and root_html.is_file()
+        root_payload = _extract_embedded_json(root_html.read_text(encoding="utf-8"))
+        assert root_payload["pages"][0]["render_src"] == "review/sheets/_panels/score_p01.render.png"
+        assert root_payload["pages"][0]["scan_src"] == "review/sheets/_panels/score_p01.scan.png"
+
+
+def test_write_html_viewer_embed_images_and_script_escape():
+    with tempfile.TemporaryDirectory() as tmp:
+        out_dir = Path(tmp)
+        report = _sample_report(out_dir, title_xss=True)
+        html_path = write_html_viewer(
+            [report],
+            out_dir,
+            title="</script><b>Title</b>",
+            embed_images=True,
+        )
+        assert html_path is not None
+        text = html_path.read_text(encoding="utf-8")
+        assert "&lt;/script&gt;&lt;b&gt;Title&lt;/b&gt;" in text
+        # No raw closing script tag inside the embedded JSON block.
+        assert text.count("</script>") == 2
+        payload = _extract_embedded_json(text)
+        assert payload["pages"][0]["render_src"].startswith("data:image/png;base64,")
+        assert payload["pages"][0]["scan_src"].startswith("data:image/png;base64,")
+
+
+def test_write_html_viewer_handles_empty_reports():
+    with tempfile.TemporaryDirectory() as tmp:
+        assert write_html_viewer([], Path(tmp)) is None

@@ -118,6 +118,100 @@ def staff_bands(ink, width: int) -> list[tuple[int, int]]:
     return sorted(bands)
 
 
+def _fit_five_staff_lines(lines: list[float], typical: float) -> list[float] | None:
+    """Normalize a staff's detected horizontal line centers to 5 ordered lines (top to bottom).
+
+    Returns ``None`` when the candidate group does not match regular five-line staff spacing.
+    """
+    ordered = sorted(float(y) for y in lines)
+    if len(ordered) == 5:
+        gaps = [b - a for a, b in zip(ordered, ordered[1:])]
+        if min(gaps) > 0 and max(gaps) / min(gaps) <= 1.75:
+            return ordered
+        return None
+    if len(ordered) > 5:
+        best: list[float] | None = None
+        best_var = float("inf")
+        for start in range(len(ordered) - 4):
+            window = ordered[start : start + 5]
+            gaps = [b - a for a, b in zip(window, window[1:])]
+            if min(gaps) <= 0 or max(gaps) / min(gaps) > 1.75:
+                continue
+            mean_gap = sum(gaps) / 4.0
+            variance = sum((g - mean_gap) ** 2 for g in gaps) + (mean_gap - typical) ** 2
+            if variance < best_var:
+                best_var = variance
+                best = window
+        return best
+    if len(ordered) == 4:
+        gaps = [b - a for a, b in zip(ordered, ordered[1:])]
+        if min(gaps) <= 0:
+            return None
+        # Recover a single missing inner line when one gap is ~2x the typical spacing.
+        double_idxs = [i for i, g in enumerate(gaps) if 1.65 * typical <= g <= 2.35 * typical]
+        normal_idxs = [i for i, g in enumerate(gaps) if 0.65 * typical <= g <= 1.35 * typical]
+        if len(double_idxs) == 1 and len(normal_idxs) == 2:
+            idx = double_idxs[0]
+            mid = (ordered[idx] + ordered[idx + 1]) / 2.0
+            return ordered[: idx + 1] + [mid] + ordered[idx + 1 :]
+    return None
+
+
+def staff_line_positions(ink, width: int, *, min_coverage: float = 0.35) -> list[list[float]]:
+    """Detect the 5 individual staff-line y-coordinates (top to bottom) for each staff in ``ink``.
+
+    Read-only geometry helper used for visual staff-line guide overlays; does not modify
+    :func:`staff_bands` or page measure-cell slicing.
+    """
+    numpy = _numpy()
+    if ink.size == 0 or width <= 0:
+        return []
+    row_sums = ink.sum(axis=1)
+    groups = _group_consecutive_rows(numpy.nonzero(row_sums > width * min_coverage)[0])
+    if len(groups) < 4:
+        min_run = width * max(0.16, min_coverage * 0.5)
+        cand_groups = _group_consecutive_rows(numpy.nonzero(row_sums > width * 0.20)[0])
+        groups = [
+            g
+            for g in cand_groups
+            if any(_longest_horizontal_run(ink[r]) >= min_run for r in range(g[0], g[-1] + 1))
+        ]
+    if len(groups) < 4:
+        return []
+
+    raw_centers = [(g[0] + g[-1]) / 2.0 for g in groups]
+    raw_gaps = sorted(b - a for a, b in zip(raw_centers, raw_centers[1:]) if b > a)
+    if not raw_gaps:
+        return []
+    # Staff spacing is the dense cluster of small gaps, not inter-staff gaps.
+    small_gaps = [g for g in raw_gaps if g <= max(60.0, ink.shape[0] * 0.08)] or raw_gaps
+    typical = float(small_gaps[len(small_gaps) // 2])
+    if typical < 2.0:
+        return []
+
+    max_thick = max(4.0, typical * 0.55)
+    thin_centers: list[float] = []
+    for g in groups:
+        if (g[-1] - g[0] + 1) <= max_thick:
+            thin_centers.append((g[0] + g[-1]) / 2.0)
+    if len(thin_centers) < 4:
+        return []
+
+    staves: list[list[float]] = [[thin_centers[0]]]
+    for prev, curr in zip(thin_centers, thin_centers[1:]):
+        if curr - prev > typical * 2.2:
+            staves.append([curr])
+        else:
+            staves[-1].append(curr)
+
+    result: list[list[float]] = []
+    for staff in staves:
+        fitted = _fit_five_staff_lines(staff, typical)
+        if fitted is not None:
+            result.append(fitted)
+    return result
+
+
 def longest_run(columns):
     """Longest vertical run of ink per column; a barline spans a system, a stem does not."""
     numpy = _numpy()

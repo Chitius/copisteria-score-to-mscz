@@ -382,9 +382,77 @@ def build_sheet(
         )
         warnings.append(message)
         failures.append({"code": "scan_layout_mismatch", "message": message})
+    left_raw = left if render_cells else None
+    right_raw = scan_crop
     if render_cells and tint:
         left = annotate(left, render_cells[:tint], colours, labels)
     right = annotate(scan_crop, scan_cells[:tint], colours, labels) if tint else scan_crop
+
+    # Persist unannotated panels and exact cell geometry for the interactive HTML proof viewer.
+    panels_dir = out_dir / "_panels"
+    panels_dir.mkdir(parents=True, exist_ok=True)
+
+    def _save_viewer_panel(image, dest: Path, max_w: int) -> tuple[str, tuple[int, int], float]:
+        from PIL import Image
+
+        scale = 1.0
+        out_im = image
+        if max_w > 0 and image.width > max_w:
+            scale = max_w / float(image.width)
+            out_im = image.resize(
+                (max_w, max(1, round(image.height * scale))),
+                Image.LANCZOS,
+            )
+        out_im.save(dest)
+        return f"_panels/{dest.name}", (out_im.width, out_im.height), scale
+
+    scan_panel_rel, scan_panel_size, scan_scale = _save_viewer_panel(
+        right_raw, panels_dir / f"{page.stem}.scan.png", width
+    )
+    render_panel_rel: str | None = None
+    render_panel_size: tuple[int, int] | None = None
+    render_scale = 1.0
+    if left_raw is not None:
+        render_panel_rel, render_panel_size, render_scale = _save_viewer_panel(
+            left_raw, panels_dir / f"{page.stem}.render.png", width
+        )
+
+    def _scale_box(box: Sequence[float] | None, scale: float) -> list[float] | None:
+        if box is None:
+            return None
+        return [round(float(v) * scale, 1) for v in box]
+
+    red_local = set(red)
+    yellow_local = set(yellow)
+    lengths_global = set(lengths)
+    viewer_cells: list[dict] = []
+    for idx in range(max(expected, expected_render)):
+        local_m = idx + 1
+        global_m = page.offset + local_m
+        bucket = scores.get(local_m) or {}
+        tier = "red" if local_m in red_local else ("yellow" if local_m in yellow_local else "none")
+        viewer_cells.append(
+            {
+                "measure": global_m,
+                "printed": global_m - printed_offset if printed_offset else global_m,
+                "label": badge_label(global_m, printed_offset),
+                "tier": tier,
+                "length_issue": global_m in lengths_global,
+                "score": float(bucket.get("score") or 0.0),
+                "content_score": float(bucket.get("content_score") or 0.0),
+                "symbols": int(bucket.get("symbols") or 0),
+                "render_box": _scale_box(render_cells[idx], render_scale) if idx < tint and idx < len(render_cells) else None,
+                "scan_box": _scale_box(scan_cells[idx], scan_scale) if idx < tint and idx < len(scan_cells) else None,
+            }
+        )
+    report["viewer"] = {
+        "render_image": render_panel_rel,
+        "scan_image": scan_panel_rel,
+        "render_size": list(render_panel_size) if render_panel_size else None,
+        "scan_size": list(scan_panel_size),
+        "tinted": tint,
+        "cells": viewer_cells,
+    }
 
     if prerendered is not None:
         if prerendered["render_mode"] == "score-mscz":
@@ -432,6 +500,8 @@ def review_sheets(
     source_name: str | None = None,
     score_path: Path | None = None,
     printed_offset: int = 0,
+    write_html: bool = True,
+    embed_images: bool = False,
 ) -> dict:
     """Analyze every page first, then build the sheets; the ranking is score-wide.
 
@@ -592,6 +662,18 @@ def review_sheets(
             "render_mode": active_render_mode,
         }
     pkg.write_priority_list(reports, out_dir, summary)
+    if write_html and reports:
+        html_path = pkg.write_html_viewer(
+            reports,
+            out_dir,
+            title=resolved_title,
+            source_name=source_name,
+            render_mode=active_render_mode,
+            printed_offset=printed_offset,
+            embed_images=embed_images,
+        )
+        if html_path is not None:
+            summary["outputs"]["html"] = str(html_path)
     (out_dir / "review_sheet_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8"
     )

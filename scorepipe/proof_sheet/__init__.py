@@ -50,6 +50,7 @@ from .geometry import (
     longest_run,
     measure_cells,
     staff_bands,
+    staff_line_positions,
     systems_from_ink,
 )
 from .models import (
@@ -90,6 +91,7 @@ from .models import (
     YELLOW_MIN,
     SheetPage,
 )
+from .html_viewer import write_html_viewer
 from .pdf import build_cover_page, build_cover_pages, status, write_priority_list, write_sheet_pdf
 from .pipeline import analyze_page, build_sheet, review_sheets
 from .render import (
@@ -200,11 +202,13 @@ __all__ = [
     "review_sheets",
     "score_measure_count",
     "staff_bands",
+    "staff_line_positions",
     "stack",
     "status",
     "svg_cells_to_panel",
     "system_counts",
     "systems_from_ink",
+    "write_html_viewer",
     "write_priority_list",
     "write_sheet_pdf",
 ]

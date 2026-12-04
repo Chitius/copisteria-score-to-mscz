@@ -144,6 +144,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="number measures from 1 on every page instead of continuing across the score",
     )
+    parser.add_argument(
+        "--no-html",
+        action="store_true",
+        help="skip generating the interactive review-viewer.html proof viewer",
+    )
+    parser.add_argument(
+        "--embed-images",
+        action="store_true",
+        help="embed panel PNGs as base64 data URIs inside review-viewer.html for single-file sharing",
+    )
     args = parser.parse_args(argv)
 
     if args.env and not Path(args.env).is_file():
@@ -221,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         source_name=args.source_name,
         score_path=score_path,
         printed_offset=args.printed_offset,
+        write_html=not args.no_html,
+        embed_images=args.embed_images,
     )
     for page in summary["outputs"]["pages"]:
         report = json.loads(Path(page["json"]).read_text(encoding="utf-8"))
@@ -238,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"priority list: {summary['outputs']['markdown']}")
     if summary["outputs"].get("pdf"):
         print(f"combined PDF:  {summary['outputs']['pdf']}")
+    if summary["outputs"].get("html"):
+        print(f"html viewer:   {summary['outputs']['html']}")
     return 1 if summary["status"] == "incomplete" else 0
 
 

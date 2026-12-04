@@ -100,6 +100,84 @@ def clamp_box(box: tuple[int, int, int, int], width: int, height: int) -> tuple[
     return (x0, y0, x1, y1)
 
 
+STAFF_GUIDE_COLORS: tuple[tuple[int, int, int], ...] = (
+    (220, 38, 38),   # Line 5 (top): red
+    (22, 163, 74),   # Line 4: green
+    (37, 99, 235),   # Line 3 (middle): blue
+    (234, 88, 12),   # Line 2: orange
+    (147, 51, 234),  # Line 1 (bottom): purple
+)
+
+
+def detect_crop_staff_lines(image) -> list[list[float]]:
+    """Detect 5-line staff y-coordinates in pixel space on an RGB/grayscale crop image."""
+    import numpy as np
+
+    from .proof_sheet.geometry import staff_line_positions
+
+    gray = np.asarray(image.convert("L"))
+    if gray.size == 0:
+        return []
+    ink = gray < 175
+    return staff_line_positions(ink, int(gray.shape[1]))
+
+
+def overlay_staff_guides(
+    image,
+    *,
+    staff_lines: Sequence[Sequence[float]] | None = None,
+    alpha: int = 130,
+    ledger_ticks: int = 2,
+    line_width: int = 1,
+):
+    """Return a copy of ``image`` with color-coded 5-line staff guides and edge ledger ticks.
+
+    Top line (L5) to bottom line (L1) are tinted red, green, blue, orange, purple at low alpha
+    so noteheads and accidentals remain unobstructed while line/space pitch reading is unambiguous.
+    """
+    from PIL import Image, ImageDraw
+
+    base = image.convert("RGBA")
+    staves = list(staff_lines) if staff_lines is not None else detect_crop_staff_lines(base)
+    if not staves:
+        return base.convert("RGB")
+
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    width, height = base.size
+    stroke = max(1, int(line_width))
+    tick_len = max(10, min(28, width // 22))
+    ledger_color = (90, 96, 108, min(140, max(50, alpha + 20)))
+
+    for lines in staves:
+        if len(lines) != 5:
+            continue
+        spacings = [b - a for a, b in zip(lines, lines[1:]) if b > a]
+        sp = sum(spacings) / len(spacings) if spacings else 0.0
+        for idx, y_val in enumerate(lines):
+            y = round(float(y_val))
+            if not (0 <= y < height):
+                continue
+            r, g, b = STAFF_GUIDE_COLORS[idx]
+            draw.line([(0, y), (width - 1, y)], fill=(r, g, b, alpha), width=stroke)
+            label = f"L{5 - idx}"
+            # Small edge marker at left margin only when the crop is wide enough not to crowd notes.
+            if width >= 140:
+                draw.text((2, max(0, y - 5)), label, fill=(r, g, b, min(220, alpha + 90)))
+        if sp >= 3.0 and ledger_ticks > 0:
+            for k in range(1, ledger_ticks + 1):
+                for y_ledger in (round(lines[0] - k * sp), round(lines[-1] + k * sp)):
+                    if 0 <= y_ledger < height:
+                        draw.line([(0, y_ledger), (tick_len, y_ledger)], fill=ledger_color, width=stroke)
+                        draw.line(
+                            [(max(0, width - tick_len), y_ledger), (width - 1, y_ledger)],
+                            fill=ledger_color,
+                            width=stroke,
+                        )
+
+    return Image.alpha_composite(base, overlay).convert("RGB")
+
+
 def crop_page(
     image_path: str | Path,
     bbox: Sequence[float],
@@ -107,6 +185,7 @@ def crop_page(
     bbox_space: str = "pdf-points",
     dpi: float | None = None,
     zoom: float = 1.0,
+    staff_guides: bool = False,
 ):
     from PIL import Image
 
@@ -117,10 +196,19 @@ def crop_page(
     if box[2] <= box[0] or box[3] <= box[1]:
         raise ValueError(f"empty crop box {bbox} on {image_path}")
     crop = im.crop(box)
+    detected_lines = detect_crop_staff_lines(crop) if staff_guides else None
     if abs(zoom - 1.0) > 1e-6:
         crop = crop.resize(
             (max(1, round(crop.width * zoom)), max(1, round(crop.height * zoom))),
             Image.LANCZOS,
+        )
+        if detected_lines:
+            detected_lines = [[y * zoom for y in staff] for staff in detected_lines]
+    if staff_guides:
+        crop = overlay_staff_guides(
+            crop,
+            staff_lines=detected_lines,
+            line_width=max(1, round(zoom * 0.85)),
         )
     return crop
 
