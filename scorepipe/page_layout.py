@@ -78,7 +78,14 @@ def measure_lengths_in_quarters(path) -> list[float]:
 
 
 def _scaled_detections(dets_path, origin, factor: float) -> list[dict]:
-    """Detection boxes moved into the cropped working image's pixel space."""
+    """Detection boxes moved into the cropped working image's pixel space.
+
+    The boxes are pixels of the OMR raster and ``origin`` is the working image's crop origin in
+    *page* pixels, so the boxes are scaled first and the origin is subtracted afterwards.  When
+    the raster is not the page image (300 dpi detections read on a 150 dpi ``page-N.png``) the
+    other order shifts every box by ``origin * (1 - factor)``: measured on a real page, every
+    barline landed 15.6 pt right of the paper and the mark placed from it went to the wrong bar.
+    """
     scaled = []
     for item in load_detections(dets_path):
         x0, y0, x1, y1 = (float(value) for value in item["xyxy"])
@@ -86,10 +93,10 @@ def _scaled_detections(dets_path, origin, factor: float) -> list[dict]:
             {
                 **item,
                 "xyxy": [
-                    (x0 - origin[0]) * factor,
-                    (y0 - origin[1]) * factor,
-                    (x1 - origin[0]) * factor,
-                    (y1 - origin[1]) * factor,
+                    x0 * factor - origin[0],
+                    y0 * factor - origin[1],
+                    x1 * factor - origin[0],
+                    y1 * factor - origin[1],
                 ],
             }
         )

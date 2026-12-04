@@ -84,6 +84,27 @@ class PageCellsTest(unittest.TestCase):
         )
         self.assertEqual(measure_lengths_in_quarters(xml), [3.0, 3.0, 3.0])
 
+    def test_detections_from_a_larger_raster_land_on_the_page_pixels(self):
+        # OMR detections are boxes on the 300 dpi raster; the page image probed by hand is the
+        # 150 dpi ``page-N.png``.  The raster's origin is offset from the cropped working image
+        # in *page* pixels, so it has to be applied after the boxes are scaled, not before.
+        import json
+
+        scale = 2
+        raster = [
+            {"cls": "barLine_single", "conf": 0.9, "xyxy": [x * scale - 3, top * scale, x * scale + 3, (top + 112) * scale]}
+            for top in (200, 600)
+            for x in (100, 300, 500, 700)
+        ]
+        dets = self.dir / "score_p01.dets_v7_1760.json"
+        dets.write_text(json.dumps(raster), encoding="utf-8")
+        layout = page_cells(self.image, dpi=DPI, dets_path=dets, detection_size=(2480, 2000))
+        self.assertEqual(layout["count"], 6)
+        edges = [cell["bbox_px"][0] for cell in layout["systems"][0]["cells"]]
+        self.assertEqual(edges, [100, 300, 500])
+        self.assertEqual(layout["systems"][0]["cells"][-1]["bbox_px"][2], 700)
+        self.assertEqual(layout["systems"][0]["cells"][0]["bbox_px"][1], 200)
+
 
 class LocateTest(unittest.TestCase):
     def setUp(self):
