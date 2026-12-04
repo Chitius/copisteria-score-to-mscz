@@ -17,7 +17,7 @@ from .core.mscx_invariants import MSCX_VERIFIERS
 from .core.pass_base import Context, Phase
 from .core.pipeline import RunReport, run_display, run_pipeline
 from .core.registry import validate_all
-from .corrections import apply_corrections, validate_corrections, verify_corrections
+from .corrections import apply_corrections, check_corrections_in_order, verify_corrections
 from .facts import load_facts, validate_fact_targets, validate_facts
 from .loader import MergedPages, load_pages, merge_pages
 from .mscz_export import export_and_display
@@ -290,9 +290,7 @@ def _run(argv: list[str] | None = None) -> int:
     if target_problems:
         return 1
     if accepted_corrections:
-        correction_problems = validate_corrections(
-            accepted_corrections, doc, require_acceptance=True
-        )
+        correction_problems = check_corrections_in_order(accepted_corrections, doc)
         if correction_problems:
             for problem in correction_problems:
                 print(f"corrections: {problem}")

@@ -447,6 +447,31 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     return changed
 
 
+def check_corrections_in_order(corrections: list[dict], doc: Document) -> list[str]:
+    """Validate the accepted corrections the way they will apply: one at a time, in order.
+
+    Entries may depend on each other -- a chord is deleted so that a printed note can take its
+    beats, members are then added to a note an earlier entry wrote -- so checking every entry
+    against the untouched score reports the later ones as broken.  Each entry is validated
+    against a working copy that already carries the entries before it.
+    """
+    accepted = [item for item in corrections if item.get("status") == "accepted"]
+    if not accepted:
+        return []
+    working = Document(copy.deepcopy(doc.root))
+    problems: list[str] = []
+    for index, correction in enumerate(accepted):
+        found = validate_corrections([correction], working, require_acceptance=True)
+        if found:
+            problems.extend(f"corrections[{index}]: {problem}" for problem in found)
+            continue
+        try:
+            apply_corrections(working, [correction])
+        except ValueError as error:
+            problems.append(f"corrections[{index}]: {error}")
+    return problems
+
+
 def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
     """Verify that accepted corrections are present at their anchors after the pipeline."""
     problems: list[str] = []

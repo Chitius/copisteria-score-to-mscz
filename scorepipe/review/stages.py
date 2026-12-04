@@ -15,7 +15,7 @@ from ..agent_facts import (
 )
 from ..bbox_probe import discover_detection_image_sizes, discover_detections, discover_page_images
 from ..core.invariants import LENGTH_CODES
-from ..corrections import load_corrections, validate_corrections
+from ..corrections import check_corrections_in_order, load_corrections
 from ..facts import validate_fact_targets
 from ..notation_patches import load_patches, validate_patch_bboxes, validate_patches
 from ..review_excerpt import check_source_hashes, sha256_file
@@ -170,9 +170,7 @@ def prepare_facts_and_gates(
         else:
             blockers.append(f"{len(proposed_corrections)} proposed correction(s)")
     if accepted_corrections:
-        correction_problems = validate_corrections(
-            accepted_corrections, merged.document, require_acceptance=True
-        )
+        correction_problems = check_corrections_in_order(accepted_corrections, merged.document)
         if correction_problems:
             blockers.extend(f"correction: {problem}" for problem in correction_problems)
         else:

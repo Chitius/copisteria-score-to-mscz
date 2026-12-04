@@ -26,9 +26,9 @@ from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.review_excerpt import check_source_hashes, sha256_file  # noqa: E402
 from scorepipe.corrections import (  # noqa: E402
     apply_corrections,
+    check_corrections_in_order,
     load_corrections,
     save_corrections,
-    validate_corrections,
     verify_corrections,
 )
 from scorepipe.notation_patches import (  # noqa: E402
@@ -167,7 +167,7 @@ def _main(argv: list[str] | None = None) -> int:
                 items[index]["status"] = "accepted"
                 items[index]["accepted_by"] = args.reviewer
             accepted_subset = [items[index] for index in args.indices]
-            problems = validate_corrections(accepted_subset, doc, require_acceptance=True)
+            problems = check_corrections_in_order(accepted_subset, doc)
             if problems:
                 for problem in problems:
                     print(problem)
@@ -248,7 +248,7 @@ def _main(argv: list[str] | None = None) -> int:
                     print(err)
                 return 1
         accepted = [item for item in items if item.get("status") == "accepted"]
-        problems = validate_corrections(accepted, doc, require_acceptance=True)
+        problems = check_corrections_in_order(accepted, doc)
         if problems:
             for problem in problems:
                 print(problem)

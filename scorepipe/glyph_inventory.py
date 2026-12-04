@@ -102,10 +102,14 @@ def is_music_glyph(text: str) -> bool:
     return any(PUA_MIN <= ord(ch) <= PUA_MAX for ch in text or "")
 
 
-def parse_words(bbox_html: str) -> list[dict]:
-    """Music-font words of ``pdftotext -bbox`` output: ``{page, codepoints, x0, y0, x1, y1}``."""
+def parse_words(bbox_html: str, *, first_page: int = 1) -> list[dict]:
+    """Music-font words of ``pdftotext -bbox`` output: ``{page, codepoints, x0, y0, x1, y1}``.
+
+    ``first_page`` is the number of the page the output starts with: a single-page ``pdftotext``
+    run numbers its only ``<page>`` 1 whatever page of the PDF it was.
+    """
     words: list[dict] = []
-    for page, chunk in enumerate(_PAGE.findall(bbox_html), start=1):
+    for page, chunk in enumerate(_PAGE.findall(bbox_html), start=int(first_page)):
         for raw in _WORD.findall(chunk):
             text = html.unescape(raw[4])
             codepoints = [ch for ch in text if PUA_MIN <= ord(ch) <= PUA_MAX]
@@ -181,7 +185,7 @@ def page_words(pdf, page: int | None = None, *, pdftotext: str | None = None) ->
         )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")
-    return completed.stdout, parse_words(completed.stdout)
+    return completed.stdout, parse_words(completed.stdout, first_page=page or 1)
 
 
 def glyph_report(
