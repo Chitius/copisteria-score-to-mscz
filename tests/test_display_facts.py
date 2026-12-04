@@ -138,7 +138,7 @@ class UpgradeTempoTest(unittest.TestCase):
         run_phase(doc, DISPLAY_PASSES, Context(facts=TEMPO_FACTS), Phase.DISPLAY)
         tempo = doc.root.find(".//Tempo")
         self.assertIsNotNone(tempo)
-        self.assertEqual((tempo.findtext("text") or "").strip(), "♩ = 72")
+        self.assertEqual((tempo.findtext("text") or "").strip(), "\ue1d5 = 72")
         self.assertIsNone(tempo.find("text/sym"))
 
     def test_pickup_padding_rest_is_hidden_once(self):

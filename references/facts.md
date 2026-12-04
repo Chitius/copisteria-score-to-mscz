@@ -84,11 +84,13 @@ looks like an ottava bracket (`8va`/`8vb`/`15ma`/`15mb`/`loco`), pedal mark (`Pe
 `accel.`). Use the corresponding `notation_patches` op (`ottava`, `pedal`, `dynamic`) or `gradual`
 field instead; only if a reviewer intentionally wants non-functional literal text may they pass
 `"literal_text": true`. Tempo-notation text such as `q = 72` is injected once with a `<sound tempo>`,
-not duplicated as a metronome glyph. The beat-unit shorthand is expanded to the printed glyph
-before the text is written (`q = 72` → `♩ = 72`, `q. = 72` → `♩. = 72`; also `e`, `h`, `w`),
-because MuseScore prints a `<words>` text verbatim and a delivery would otherwise show a literal
-`q`. Text that already carries the glyph is left alone, and a tempo word beside the number
-(`Allegro q = 72`) keeps its words.
+not duplicated as a metronome glyph. The beat-unit shorthand is expanded before the text is
+written (`q = 72`, `q. = 72`; also `e`, `h`, `w`), because MuseScore prints a `<words>` text
+verbatim and a delivery would otherwise show a literal `q`. The glyph is written with the music
+font's own codepoint (SMuFL `noteQuarterUp`, `U+E1D5`), not the Unicode symbol `♩`: MuseScore
+4.6.5 prints `♩` in a `<words>` text as the letter `J`. Text that already spells the unit as
+`♩`/`♪` is rewritten the same way, and a tempo word beside the number (`Allegro q = 72`) keeps
+its words. Check the render, not a re-exported MusicXML: MuseScore writes `♩` again on export.
 
 `tempo_word` declares a printed Italian tempo word that has **no metronome number** (`Vivace`,
 `Andante`, …). Without it the word is plain `<words>`, which MuseScore imports as staff text — no

@@ -10,6 +10,7 @@ from scorepipe.core.pass_base import Context
 from scorepipe.core.pipeline import run_pipeline
 from scorepipe.facts import validate_fact_targets
 from scorepipe.passes import INJECT_PASSES, STRUCTURAL_PASSES
+from scorepipe.passes.tempo_text import normalize_tempo_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 
@@ -129,8 +130,10 @@ class ApplyFactsTest(unittest.TestCase):
             }
         )
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
-        words = next(w for w in doc.root.iter("words") if w.text == "♩ = 72")
-        self.assertEqual(words.text, "♩ = 72")
+        quarter = "\ue1d5"  # SMuFL noteQuarterUp: MuseScore prints U+2669 as a letter J (4.6.5)
+        words = next(w for w in doc.root.iter("words") if w.text == f"{quarter} = 72")
+        self.assertEqual(words.text, f"{quarter} = 72")
+        self.assertNotIn("\u2669", words.text)
         direction = next(d for d in doc.measures()[0].findall("direction") if d.find(".//words") is not None)
         self.assertIsNotNone(direction.find("sound"))
         self.assertEqual(direction.find("sound").get("tempo"), "72")
@@ -140,19 +143,35 @@ class ApplyFactsTest(unittest.TestCase):
         doc = Document.load(FIXTURE)
         ctx = Context(facts={"marks": [{"measure": 1, "text": "q. = 72", "tempo": 72}]})
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
-        self.assertEqual([w.text for w in doc.root.iter("words")], ["♩. = 72"])
+        self.assertEqual([w.text for w in doc.root.iter("words")], ["\ue1d5. = 72"])
 
-    def test_text_that_already_carries_the_glyph_is_untouched(self):
+    def test_unicode_beat_symbols_are_rewritten_for_the_music_font(self):
+        # A facts file may spell the unit the way the print does; that character is the one
+        # MuseScore 4.6.5 prints as "J", so it is written with the music font's codepoint instead.
         doc = Document.load(FIXTURE)
-        ctx = Context(facts={"marks": [{"measure": 1, "text": "♩ = 72", "tempo": 72}]})
+        ctx = Context(facts={"marks": [
+            {"measure": 1, "text": "\u2669 = 72", "tempo": 72},
+            {"measure": 2, "text": "\u266a. = 96", "tempo": 96},
+        ]})
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
-        self.assertEqual([w.text for w in doc.root.iter("words")], ["♩ = 72"])
+        self.assertEqual(
+            [w.text for w in doc.root.iter("words")],
+            ["\ue1d5 = 72", "\ue1d7. = 96"],
+        )
+        self.assertEqual(normalize_tempo_text("\U0001d15d = 48"), "\ue1d9 = 48")
+        self.assertEqual(normalize_tempo_text("\U0001d15c = 48"), "\ue1db = 48")
+
+    def test_text_that_already_carries_the_music_font_glyph_is_untouched(self):
+        doc = Document.load(FIXTURE)
+        ctx = Context(facts={"marks": [{"measure": 1, "text": "\ue1d5 = 72", "tempo": 72}]})
+        run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
+        self.assertEqual([w.text for w in doc.root.iter("words")], ["\ue1d5 = 72"])
 
     def test_a_tempo_word_beside_the_number_keeps_its_text(self):
         doc = Document.load(FIXTURE)
         ctx = Context(facts={"marks": [{"measure": 1, "text": "Allegro q = 72", "tempo": 72}]})
         run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, inject=INJECT_PASSES, verifiers=[])
-        self.assertEqual([w.text for w in doc.root.iter("words")], ["Allegro ♩ = 72"])
+        self.assertEqual([w.text for w in doc.root.iter("words")], ["Allegro \ue1d5 = 72"])
 
 
 class FactTargetValidationTest(unittest.TestCase):
