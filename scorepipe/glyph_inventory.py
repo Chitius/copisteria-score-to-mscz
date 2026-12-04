@@ -102,6 +102,41 @@ def is_music_glyph(text: str) -> bool:
     return any(PUA_MIN <= ord(ch) <= PUA_MAX for ch in text or "")
 
 
+STEPS = "CDEFGAB"
+#: The pitch of a staff's bottom line for each clef sign (``C`` is read as alto clef).
+BOTTOM_LINE = {"G": ("E", 4), "F": ("G", 2), "C": ("C", 4)}
+FLAT_ORDER, SHARP_ORDER = "BEADGCF", "FCGDAEB"
+
+
+def key_alterations(fifths: int) -> dict[str, int]:
+    """The accidentals a key signature adds to each step: ``-3`` -> ``{B: -1, E: -1, A: -1}``."""
+    if fifths < 0:
+        return {step: -1 for step in FLAT_ORDER[:-fifths]}
+    if fifths > 0:
+        return {step: 1 for step in SHARP_ORDER[:fifths]}
+    return {}
+
+
+def pitch_on_staff(y: float, staff: tuple[float, float], clef_sign: str, fifths: int = 0) -> str | None:
+    """The note a glyph at baseline ``y`` sits on, for a staff whose lines are at ``staff``.
+
+    ``staff`` is the ``(top line y, bottom line y)`` pair the SVG gives; a baseline half a line
+    spacing apart is the next diatonic step.  The key signature's accidentals are applied, so a
+    notehead on the ``B`` line of a three-flat key reads ``Bb``; an accidental printed before the
+    note is not read here.
+    """
+    top, bottom = staff
+    if not top < bottom:
+        return None
+    step_letter, octave = BOTTOM_LINE.get(clef_sign, ("E", 4))
+    half = (bottom - top) / 8.0
+    index = octave * 7 + STEPS.index(step_letter) + round((bottom - y) / half)
+    step = STEPS[index % 7]
+    alter = key_alterations(fifths).get(step, 0)
+    accidental = "b" * -alter if alter < 0 else "#" * alter
+    return f"{step}{accidental}{index // 7}"
+
+
 def parse_words(bbox_html: str, *, first_page: int = 1) -> list[dict]:
     """Music-font words of ``pdftotext -bbox`` output: ``{page, codepoints, x0, y0, x1, y1}``.
 

@@ -23,7 +23,9 @@ from collections import Counter
 
 from .core.line_words import has_line_word
 from .core.tempo_words import leading_tempo_word
+from .notation_patches.common import _pitch_name
 from .page_layout import build_layout, locate
+from .vector_spans import page_svg
 
 #: Printed dynamic marks, matched as whole words (lower case: ``F`` is a note name, not ``f``).
 _DYNAMIC = re.compile(
@@ -61,12 +63,23 @@ _TEXT_KINDS = ("rehearsal", "metronome", "tempo-word", "gradual", "line-word", "
 #: a title block carries no role, so it is never guessed from position or size.
 CREDIT_ROLES = (
     (re.compile(r"^(?:composed|music)\s+by\b", re.IGNORECASE), "composer"),
+    (re.compile(r"^composer\s*(?::|：)?\s*$", re.IGNORECASE), "composer"),
+    (re.compile(r"^composer\s*[:：]", re.IGNORECASE), "composer"),
     (re.compile(r"^(?:arranged|transcribed\s+and\s+arranged)\s+by\b", re.IGNORECASE), "arranger"),
+    (re.compile(r"^arranger\s*(?::|：)?\s*$", re.IGNORECASE), "arranger"),
+    (re.compile(r"^arranger\s*[:：]", re.IGNORECASE), "arranger"),
     (re.compile(r"^transcribed\s+by\b", re.IGNORECASE), "transcriber"),
     (re.compile(r"^(?:lyrics|words)\s+by\b", re.IGNORECASE), "lyricist"),
+    (re.compile(r"^(?:lyricist|lyrics|words)\s*[:：]", re.IGNORECASE), "lyricist"),
     (re.compile(r"^translated\s+by\b", re.IGNORECASE), "translator"),
     (re.compile(r"^(?:copyright|©|\(c\))", re.IGNORECASE), "copyright"),
+    (re.compile(r"^作\s*曲\b|^作曲者\s*[:：]"), "composer"),
+    (re.compile(r"^作\s*詞\b|^作詞者\s*[:：]"), "lyricist"),
+    (re.compile(r"^編\s*曲\b|^编\s*曲\b|^編曲者\s*[:：]"), "arranger"),
 )
+
+#: The ``type`` of a credit line that names no role: reported so the reviewer can type it.
+UNASSIGNED_CREDIT = "unassigned"
 
 
 def credit_type(text: str) -> str | None:
@@ -78,27 +91,36 @@ def credit_type(text: str) -> str | None:
     return None
 
 
-def draft_credits(phrases: list[dict], layout: dict, *, page: int) -> list[dict]:
+def draft_credits(
+    phrases: list[dict], layout: dict, *, page: int, mark_texts: set[str] | None = None
+) -> list[dict]:
     """Credit lines printed above the page's first system, as proposed ``credits`` facts.
 
-    Only a line whose own wording names a role is proposed: a title or a subtitle carries no role,
-    and guessing one from height or alignment is how the wrong slot ends up in a delivery.
+    A line whose own wording names a role is proposed with that role.  A line that names none
+    (a title, a subtitle) is listed too, with :data:`UNASSIGNED_CREDIT` as its type and low
+    confidence: the reviewer sees the line and its box and types it, since guessing a slot from
+    height or alignment is how the wrong credit ends up in a delivery.  Only the first system's
+    own page is considered, so a line is never proposed twice.
     """
     systems = layout.get("systems") or []
-    if not systems:
+    if not systems or page != 1:
         return []
     top = min(system["bbox_pt"][1] for system in systems)
     credits: list[dict] = []
     for phrase in phrases:
         text = (phrase.get("text") or "").strip()
-        kind = credit_type(text)
-        if kind is None:
+        if not text or _is_glyph(text):
             continue
+        kind = credit_type(text)
         if (float(phrase["y0"]) + float(phrase["y1"])) / 2 >= top:
             continue
+        if kind is None and any(0xE000 <= ord(ch) <= 0xF8FF for ch in text):
+            continue
+        if kind is None and (text in (mark_texts or set()) or text.startswith("=")):
+            continue  # a mark printed above the first system (a tempo, a rehearsal letter)
         credits.append(
             {
-                "type": kind,
+                "type": kind or UNASSIGNED_CREDIT,
                 "text": text,
                 "page": page,
                 "bbox": [
@@ -107,16 +129,60 @@ def draft_credits(phrases: list[dict], layout: dict, *, page: int) -> list[dict]
                     round(float(phrase["x1"]), 1),
                     round(float(phrase["y1"]), 1),
                 ],
-                "evidence": f"text-layer line '{text}' printed above the first system",
-                "confidence": "high",
+                "justify": _alignment(phrase, layout),
+                "evidence": (
+                    f"text-layer line '{text}' printed above the first system"
+                    if kind
+                    else f"text-layer line '{text}' printed above the first system names no role; "
+                    "set its credit type yourself (title, subtitle, composer, ...)"
+                ),
+                "confidence": "high" if kind else "low",
                 "status": "proposed",
             }
         )
     return credits
 
 
+def _alignment(phrase: dict, layout: dict) -> str:
+    """``left`` / ``center`` / ``right`` from where a line sits across the page's music width."""
+    systems = layout.get("systems") or []
+    if not systems:
+        return "left"
+    left = min(system["bbox_pt"][0] for system in systems)
+    right = max(system["bbox_pt"][2] for system in systems)
+    width = right - left or 1.0
+    start = (float(phrase["x0"]) - left) / width
+    end = (float(phrase["x1"]) - left) / width
+    if abs((start + end) / 2 - 0.5) <= 0.12:
+        return "center"
+    return "right" if end > 0.9 and start > 0.4 else "left"
+
+
+#: Scripts the music font never maps its glyphs onto; a token written in one of them is a word
+#: (a Japanese title, a Cyrillic composer).  Latin-1 letters such as ``œ`` are not: the music
+#: font leaks glyphs under those.
+_WORD_SCRIPTS = (
+    (0x0370, 0x04FF),  # Greek, Cyrillic
+    (0x0590, 0x08FF),  # Hebrew, Arabic
+    (0x3000, 0x9FFF),  # CJK, kana
+    (0xAC00, 0xD7AF),  # Hangul
+    (0xF900, 0xFAFF),  # CJK compatibility ideographs
+    (0xFF00, 0xFFEF),  # fullwidth forms
+)
+
+
+def _in_word_script(token: str) -> bool:
+    return any(low <= ord(ch) <= high for ch in token for low, high in _WORD_SCRIPTS)
+
+
 def _is_glyph(token: str) -> bool:
-    """Whether a token is a music glyph the font mapped onto a letter (a notehead, a rest)."""
+    """Whether a token is a music glyph the font mapped onto a letter (a notehead, a rest).
+
+    A word written in another script (a Japanese title, a Cyrillic composer) has no ASCII letter
+    either; it is a word, and is kept.
+    """
+    if _in_word_script(token):
+        return False
     return bool(_GLYPH_JUNK.match(token)) and token not in ("p", "f")
 
 
@@ -507,6 +573,207 @@ def _suggestion(kind: dict, entry: dict) -> dict:
     return fact
 
 
+def draft_parentheses(
+    words: list[dict],
+    layout: dict,
+    doc,
+    *,
+    page: int,
+    svg: str,
+    printed_offset: int = 0,
+) -> list[dict]:
+    """Parenthesised noteheads the page prints, as proposed ``parentheses`` patches.
+
+    The OMR does not write notehead parentheses, so every pair printed on the page is a
+    candidate.  A left parenthesis glyph (``U+E0F5``) pairs with the next right one
+    (``U+E0F6``) on its text row; the notehead between them is read from the SVG: its baseline
+    against the staff lines gives the pitch, and the page layout gives the measure and staff.
+    The beat then comes from the score itself -- the one note of that pitch in that bar and
+    staff -- and only an unambiguous match is proposed with medium confidence; everything else
+    stays low and asks for a crop.
+    """
+    from .bbox_probe import px_per_pt
+    from .glyph_inventory import attach_baselines, pitch_on_staff
+    from .notation_patches.common import _pitch_name
+    from .page_layout import locate
+    from .vector_spans import parse_geometry
+
+    geometry = parse_geometry(svg)
+    if not geometry.staves:
+        return []
+    points = px_per_pt(layout.get("dpi") or 150.0)
+    lefts = [word for word in words if "\ue0f5" in word.get("text", "")]
+    heads = [
+        {**word, "codepoints": [ch for ch in word["text"] if ch in "\ue0a2\ue0a3\ue0a4\ue0a9\ue0aa\ue0ab"]}
+        for word in words
+    ]
+    heads = attach_baselines([word for word in heads if word["codepoints"]], svg)
+    clefs, keys = _clefs_and_keys(doc)
+    entries: list[dict] = []
+    for left in sorted(lefts, key=lambda word: (word["y0"], word["x0"])):
+        row = (float(left["y0"]) + float(left["y1"])) / 2
+        right = next(
+            (
+                word
+                for word in words
+                if "\ue0f6" in word.get("text", "")
+                and float(word["x0"]) > float(left["x1"])
+                and abs((float(word["y0"]) + float(word["y1"])) / 2 - row) <= 3.0
+            ),
+            None,
+        )
+        if right is None:
+            continue
+        between = [
+            word
+            for word in heads
+            if float(left["x0"]) - 1.0 <= float(word["x0"]) <= float(right["x1"]) + 1.0
+            and abs((float(word["y0"]) + float(word["y1"])) / 2 - row) <= 6.0
+            and word["baselines"]
+        ]
+        # The parenthesis glyph's own baseline is the centre of the notehead it wraps; the
+        # text-layer box around it is the 81.7 pt font box and says nothing about the height.
+        (paren,) = attach_baselines([dict(left)], svg)
+        heights = sorted(
+            {round(value, 2) for value in paren["baselines"]}
+            | {value for word in between for value in word["baselines"]}
+        ) or [row]
+        x = (float(left["x1"]) + float(right["x0"])) / 2
+        best = None
+        for y in heights:
+            placed = locate(x, y, layout)
+            measure = placed.get("measure")
+            staff_index, staff_lines = _nearest_svg_staff(y, placed, layout, geometry)
+            pitch = None
+            if staff_lines is not None and measure is not None:
+                signs = clefs.get(measure) or {}
+                pitch = pitch_on_staff(
+                    y, staff_lines, signs.get(str(staff_index), signs.get("1", "G")), keys.get(measure, 0)
+                )
+            matches = _notes_of_pitch(doc, measure, staff_index, pitch) if measure and pitch else []
+            option = (placed, staff_index, pitch, matches)
+            if len(matches) == 1:
+                best = option
+                break
+            if best is None:
+                best = option
+        if best is None:
+            continue
+        placed, staff_index, pitch, matches = best
+        measure = placed.get("measure")
+        certain = len(matches) == 1
+        printed = measure - printed_offset if measure is not None and printed_offset else measure
+        entry = {
+            "kind": "parentheses",
+            "text": "( )",
+            "page": page,
+            "bbox": [
+                round(float(left["x0"]), 1), round(float(left["y0"]), 1),
+                round(float(right["x1"]), 1), round(float(right["y1"]), 1),
+            ],
+            "bbox_space": "pdf-points",
+            "source": "text-layer",
+            "status": "proposed",
+            "measure": measure,
+            "printed_measure": printed if printed is None or printed >= 1 else None,
+            "pitch": pitch,
+            "beat_hint": matches[0] if certain else placed.get("beat_estimate"),
+            "system": placed.get("system"),
+            "staff": staff_index,
+            "state": "missing",
+            "confidence": "medium" if certain else "low",
+            "action": "add-patch" if certain else "confirm-then-add-patch",
+        }
+        if measure is not None and pitch is not None and certain:
+            entry["suggested"] = {
+                "op": "parentheses",
+                "mode": "add",
+                "target": "notehead",
+                "measure": measure,
+                "beat": matches[0],
+                "staff": staff_index or 1,
+                "pitch": pitch,
+                "page": page,
+                "bbox": entry["bbox"],
+                "evidence": (
+                    f"notehead parentheses printed around {pitch} on staff {staff_index} "
+                    f"(system {placed.get('system')})"
+                ),
+                "status": "proposed",
+            }
+        entries.append(entry)
+    entries.sort(key=lambda entry: (entry["measure"] or 0, entry["bbox"][1]))
+    return entries
+
+
+def _nearest_svg_staff(
+    y: float, placed: dict, layout: dict, geometry
+) -> tuple[int | None, tuple[float, float] | None]:
+    """The staff of the system a glyph at ``y`` belongs to, with its SVG line positions.
+
+    A ledger note above the bass staff is closer to that staff than to the treble staff above
+    it, although the page layout files the gap between two staves under the upper one; and the
+    SVG staff lines are exact, where the ink bands are a point off.  The staff's index counts
+    the SVG staves inside the system from the top.
+    """
+    system = (
+        next((item for item in layout["systems"] if item["system"] == placed.get("system")), None)
+        if placed.get("system") is not None
+        else None
+    )
+    if system is None or not geometry.staves:
+        return None, None
+    top, bottom = system["bbox_pt"][1] - 4.0, system["bbox_pt"][3] + 4.0
+    inside = [staff for staff in geometry.staves if top <= staff[0] and staff[1] <= bottom]
+    if not inside:
+        return None, None
+    nearest = min(
+        inside,
+        key=lambda staff: 0.0 if staff[0] <= y <= staff[1] else min(abs(y - staff[0]), abs(y - staff[1])),
+    )
+    return inside.index(nearest) + 1, nearest
+
+
+def _clefs_and_keys(doc) -> tuple[dict[int, dict[str, str]], dict[int, int]]:
+    """The clef signs (per staff number) and key signature in force at each measure (first part)."""
+    clefs: dict[int, dict[str, str]] = {}
+    keys: dict[int, int] = {}
+    signs: dict[str, str] = {"1": "G"}
+    fifths = 0
+    for _part_id, part, number, measure in doc.iter_part_measures():
+        for clef in measure.findall("attributes/clef"):
+            if clef.findtext("sign"):
+                signs[clef.get("number") or "1"] = clef.findtext("sign")
+        key = measure.find("attributes/key")
+        if key is not None and key.findtext("fifths") is not None:
+            try:
+                fifths = int(key.findtext("fifths"))
+            except ValueError:
+                pass
+        clefs[int(number)] = dict(signs)
+        keys[int(number)] = fifths
+    return clefs, keys
+
+
+def _notes_of_pitch(doc, measure, staff, pitch) -> list[float]:
+    """The onsets (in beats) of the notes of ``pitch`` in one measure and staff."""
+    if not (isinstance(measure, int) and pitch):
+        return []
+    for _part_id, part, number, element in doc.iter_part_measures():
+        if int(number) != measure:
+            continue
+        divisions = doc.effective_divisions(element, part) or 1
+        onsets = []
+        for event in doc.events(element, divisions):
+            if event.rest or str(event.staff) != str(staff):
+                continue
+            note = event.element
+            if _pitch_name(note) == pitch:
+                onsets.append(float(event.onset))
+        return sorted(set(onsets))
+    return []
+
+
 def summarize(entries: list[dict]) -> dict:
     """Counts by state and kind, and the measures that need work."""
     states = Counter(entry["state"] for entry in entries)
@@ -542,6 +809,7 @@ def draft_pages(
     printed_offset: int = 0,
     pages=None,
     pdftotext=None,
+    pdftocairo=None,
 ) -> dict:
     """Draft the marks of every requested page of a vector PDF against one merged score."""
     from .bbox_probe import discover_page_images
@@ -549,7 +817,8 @@ def draft_pages(
     from .producers.pdf import extract_words
 
     images = discover_page_images(pages_dir)
-    index = omr_index(Document.load(musicxml))
+    doc = Document.load(musicxml)
+    index = omr_index(doc)
     entries: list[dict] = []
     credits: list[dict] = []
     warnings: list[str] = []
@@ -572,7 +841,21 @@ def draft_pages(
         entries.extend(
             draft_page(words, layout, index, page=page_number, printed_offset=printed_offset)
         )
-        credits.extend(draft_credits(phrases, layout, page=page_number))
+        credits.extend(
+            draft_credits(
+                phrases, layout, page=page_number,
+                mark_texts={entry["text"] for entry in entries if entry["page"] == page_number},
+            )
+        )
+        try:
+            entries.extend(
+                draft_parentheses(
+                    words, layout, doc, page=page_number, svg=page_svg(pdf, page_number, pdftocairo),
+                    printed_offset=printed_offset,
+                )
+            )
+        except RuntimeError as error:
+            warnings.append(f"page {page_number}: notehead parentheses not drafted ({error})")
     return {
         "entries": entries,
         "credits": credits,

@@ -375,7 +375,7 @@ def merge(args: argparse.Namespace) -> int:
 
 def draft_marks(args: argparse.Namespace) -> int:
     """List the printed marks of a vector PDF and what the OMR did with each (a draft, never applied)."""
-    from scorepipe.marks_draft import draft_pages
+    from scorepipe.marks_draft import UNASSIGNED_CREDIT, draft_pages
 
     pdf = Path(args.pdf)
     result = draft_pages(
@@ -387,6 +387,7 @@ def draft_marks(args: argparse.Namespace) -> int:
         printed_offset=args.printed_offset,
         pages=set(args.page) if args.page else None,
         pdftotext=args.pdftotext,
+        pdftocairo=getattr(args, "pdftocairo", None),
     )
     result["source_pdf"] = {"path": str(pdf), "sha256": sha256_file(pdf)}
     result["printed_offset"] = args.printed_offset
@@ -410,7 +411,8 @@ def draft_marks(args: argparse.Namespace) -> int:
         f"{len(summary['todo'])} to act on"
     )
     for credit in result.get("credits") or []:
-        print(f"p{credit['page']} {'credit':16s} {credit['type']:11s} {credit['text']!r}")
+        note = "  (names no role: type it yourself)" if credit["type"] == UNASSIGNED_CREDIT else ""
+        print(f"p{credit['page']} {'credit':16s} {credit['type']:11s} {credit['text']!r}{note}")
     for warning in result["warnings"]:
         print(f"warning: {warning}")
 
@@ -426,6 +428,9 @@ def draft_marks(args: argparse.Namespace) -> int:
                 by_page.setdefault(entry["page"], []).append(entry["suggested"])
         credits_by_page: dict[int, list[dict]] = {}
         for credit in result.get("credits") or []:
+            # A line that names no role is not written anywhere: its slot is the reviewer's call.
+            if credit["type"] == UNASSIGNED_CREDIT:
+                continue
             credits_by_page.setdefault(credit["page"], []).append(
                 {key: value for key, value in credit.items() if key != "status"}
             )
@@ -521,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     draft.add_argument("--page", type=int, action="append", help="only this page (repeatable)")
     draft.add_argument("--printed-offset", type=int, default=0, help="delivered measure minus printed measure")
     draft.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    draft.add_argument("--pdftocairo", help="path to poppler's pdftocairo (default: PATH)")
     draft.add_argument("-o", "--output", required=True, help="draft JSON")
     draft.add_argument(
         "--facts-out",
