@@ -290,6 +290,22 @@ def _apply_add(
     set_pitch(rest)
     for old in rest.findall("rest"):
         rest.remove(old)
+    # The rest may be an invisible padding rest of the OMR (no written value, not printed); the
+    # note that replaces it is printed, with the value the correction names.
+    rest.attrib.pop("print-object", None)
+    if rest.find("type") is None and correction.get("duration"):
+        for tag in ("type", "dot"):
+            for old in rest.findall(tag):
+                rest.remove(old)
+        _add_written_value(rest, correction["duration"])
+        # MusicXML order: pitch, duration, voice, type, dot, ..., staff
+        staff = rest.find("staff")
+        written = [child for child in rest if child.tag in ("type", "dot")]
+        for child in written:
+            rest.remove(child)
+        position = list(rest).index(staff) if staff is not None else len(rest)
+        for offset, child in enumerate(written):
+            rest.insert(position + offset, child)
 
 
 def _add_written_value(note: ElementTree.Element, duration: str) -> None:

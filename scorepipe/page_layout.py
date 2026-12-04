@@ -367,6 +367,11 @@ def locate(
     return result
 
 
+#: A printed bar number may differ from the running count by this many bars (a barline the cells
+#: missed, or one found twice); anything further is a page number or a fingering, not a bar number.
+ANCHOR_DRIFT = 4
+
+
 def anchor_system_numbers(layout: dict, words: Sequence[dict], printed_offset: int = 0) -> dict:
     """Re-number systems from the measure numbers the page itself prints.
 
@@ -395,14 +400,23 @@ def anchor_system_numbers(layout: dict, words: Sequence[dict], printed_offset: i
         _left, top, _right, bottom = system["bbox_px"]
         first = system["cells"][0]["bbox_px"][0]
         height = bottom - top
+        # A printed bar number may move the numbering by a bar or two (a barline the cells
+        # missed); one that lands far from the running count is another digit on the page.
+        sequential = system["cells"][0]["measure"]
         for word in digits:
-            cx = (float(word["x0"]) + float(word["x1"])) / 2 * points
+            right = float(word["x1"]) * points
             cy = (float(word["y0"]) + float(word["y1"])) / 2 * points
-            # A bar number is set a little left of the system's first barline, level with the top
-            # staff; a page number sits further left and a fingering further right.
-            if first - 16 * points <= cx <= first + 2 * points and top - height * 0.6 <= cy <= bottom:
-                numbers[system["system"]] = int(word["text"])
-                break
+            # A bar number is set right-aligned on the system's first barline, level with the top
+            # staff; a page number sits further left (its right edge stops short of the barline)
+            # and a fingering starts further right.
+            if not (first - 4 * points <= right <= first + 6 * points):
+                continue
+            if not (top - height * 0.6 <= cy <= bottom):
+                continue
+            if abs(int(word["text"]) + offset - sequential) > ANCHOR_DRIFT:
+                continue
+            numbers[system["system"]] = int(word["text"])
+            break
     if not numbers:
         return layout
     page_last = (

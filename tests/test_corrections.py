@@ -537,6 +537,23 @@ class AddCorrectionTest(unittest.TestCase):
         self.assertEqual(sorted({span[0] for span in spans}), [0.0, 1.0, 2.0])
         self.assertEqual({span[1] for span in spans}, {1.0})
 
+    def test_an_invisible_padding_rest_becomes_a_printed_note_with_its_written_value(self):
+        # The OMR's rest at that beat carries no <type> and is print-object="no"; the note that
+        # replaces it must be visible and say what it is.
+        doc = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>2</beats><beat-type>4</beat-type></time></attributes>"
+            + _note("C", 4)
+            + '<note print-object="no"><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>'
+            + "</measure>"
+        )
+        correction = self._add(beat=1)
+        self.assertEqual(apply_corrections(doc, [correction]), 1)
+        added = doc.measures()[0].findall("note")[1]
+        self.assertIsNone(added.get("print-object"))
+        self.assertEqual(added.findtext("type"), "quarter")
+        self.assertEqual([child.tag for child in added][:5], ["pitch", "duration", "voice", "type", "staff"])
+
     def test_a_silent_gap_of_the_same_length_becomes_the_note(self):
         # The OMR wrote <forward> (nothing sounds) where the print has a note.
         doc = self._doc()

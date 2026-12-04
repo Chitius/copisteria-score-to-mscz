@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Sequence
+
+from PIL import Image
 
 from .models import SVG_BARLINE, SVG_MIN_CELL, SVG_VIEWBOX, SVG_X_TOLERANCE
 
@@ -111,13 +114,16 @@ def render_atlas(render_dir, *, pages_dir=None) -> dict:
     file declares; a page that disagrees is reported, and its measures keep their running number
     with ``count_ok: false``.
     """
-    from ..core.page_order import page_sort_key
-    from ..core.process import _PAGE_SORT_KEY  # noqa: F401  (kept for discoverability)
+    from ..bbox_probe import image_dpi
+    from ..review_excerpt import page_measure_ranges
+    from .models import RENDER_DPI
 
     root = Path(render_dir)
     svgs = sorted(root.glob("*_svg-*.svg"), key=_page_number)
     if not svgs:
-        raise RuntimeError(f"no '*_svg-N.svg' in {root} (render the score with review_sheet.py first)")
+        raise RuntimeError(
+            f"no '*_svg-N.svg' in {root} (render the score with review_sheet.py first)"
+        )
     ranges = {entry["page"]: entry for entry in page_measure_ranges(pages_dir)} if pages_dir else {}
     measures: list[dict] = []
     pages: list[dict] = []
@@ -125,42 +131,54 @@ def render_atlas(render_dir, *, pages_dir=None) -> dict:
     for svg in svgs:
         page = _page_number(svg)
         png = svg.with_name(svg.name.replace("_svg-", "_render-")).with_suffix(".png")
+        if not png.is_file():
+            raise RuntimeError(f"{png.name} is missing beside {svg.name}")
         geometry = parse_svg_measures(svg)
         with Image.open(png) as opened:
             width, height = opened.size
+            dpi = image_dpi(opened, fallback=RENDER_DPI)
         scale = width / geometry["width"] if geometry.get("width") else 1.0
+        points = 72.0 / dpi
         cells = [
             (index, cell)
             for index, system in enumerate(geometry["systems"], start=1)
             for cell in system["cells"]
         ]
         expected = ranges.get(page, {}).get("measure_count") if ranges else None
+        count_ok = None if expected is None else len(cells) == expected
         first = number
         for system_index, (x0, y0, x1, y1) in cells:
-            box = [round(x0 * scale, 1), round(y0 * scale, 1), round(x1 * scale, 1), round(y1 * scale, 1)]
-            measures.append(
-                {
-                    "measure": number,
-                    "page": page,
-                    "system": system_index,
-                    "image": str(png),
-                    "bbox_px": box,
-                    "bbox_space": "image-px",
-                    "dpi": round(width * 72.0 / _page_width_points(png, geometry), 2) if False else None,
-                }
-            )
+            box_px = [round(value * scale, 1) for value in (x0, y0, x1, y1)]
+            row = {
+                "measure": number,
+                "page": page,
+                "system": system_index,
+                "image": str(png),
+                "bbox_px": box_px,
+                "bbox_pt": [round(value * points, 1) for value in box_px],
+                "bbox_space": "image-px",
+            }
+            if count_ok is False:
+                # A barline the SVG drew twice (or not at all) makes the running number a guess:
+                # keep it under a name that says so, as the page layout does for untrusted cells.
+                row["unverified_measure"] = number
+                row["measure"] = None
+            measures.append(row)
             number += 1
+        if count_ok is False and expected is not None:
+            number = first + expected
         pages.append(
             {
                 "page": page,
                 "image": str(png),
                 "svg": str(svg),
                 "size_px": [width, height],
+                "dpi": dpi,
                 "svg_units_to_px": round(scale, 4),
-                "measures": [first, number - 1] if cells else None,
+                "measures": [first, number - 1] if cells and count_ok is not False else None,
                 "cells": len(cells),
                 "expected": expected,
-                "count_ok": None if expected is None else len(cells) == expected,
+                "count_ok": count_ok,
             }
         )
     return {"render_dir": str(root), "pages": pages, "measures": measures}
@@ -169,10 +187,6 @@ def render_atlas(render_dir, *, pages_dir=None) -> dict:
 def _page_number(path) -> int:
     match = re.search(r"-(\d+)\.svg$", Path(path).name)
     return int(match.group(1)) if match else 0
-
-
-def _page_width_points(png, geometry) -> float:  # pragma: no cover - the PNG's pHYs is the authority
-    return 0.0
 
 
 def _collapsed_y(y: float, removed: Sequence[tuple[int, int]], margin: int = 12) -> float:

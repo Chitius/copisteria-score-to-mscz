@@ -187,11 +187,39 @@ class BarNumberAnchoringTest(unittest.TestCase):
         self.assertTrue(anchored["count_ok"])
         self.assertFalse(any("may be shifted" in warning for warning in anchored["warnings"]))
 
+    def test_a_page_number_near_the_first_barline_is_not_a_bar_number(self):
+        # The page number sits above the first system, its right edge just short of the barline;
+        # read as a bar number it numbered the page's first system "2" instead of 32.
+        with tempfile.TemporaryDirectory() as tmp:
+            image = _draw_page(
+                Path(tmp) / "page-1.png", systems=[200, 600], barlines=[100, 500, 700]
+            )
+            layout = page_cells(image, dpi=DPI, first_measure=30, expected=7)
+        self.assertEqual(layout["systems"][0]["cells"][0]["measure"], 30)
+        # right edge just inside the barline's window, as a page number above the margin can be
+        page_number = {"text": "2", "x0": 43.0, "x1": 47.0, "y0": 40, "y1": 52}
+        anchored = anchor_system_numbers(layout, [page_number])
+        self.assertEqual(anchored["systems"][0]["cells"][0]["measure"], 30)
+
+    def test_a_bar_number_right_aligned_on_the_barline_anchors_the_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = _draw_page(
+                Path(tmp) / "page-1.png", systems=[200, 600], barlines=[100, 500, 700]
+            )
+            layout = page_cells(image, dpi=DPI, first_measure=30, expected=7)
+        first_number = {"text": "30", "x0": 44, "x1": 48, "y0": 80, "y1": 88}
+        second_number = {"text": "34", "x0": 44, "x1": 48, "y0": 280, "y1": 288}
+        anchored = anchor_system_numbers(layout, [first_number, second_number])
+        measures = [cell["measure"] for system in anchored["systems"] for cell in system["cells"]]
+        self.assertEqual(measures, [30, 31, 32, 33, 34, 35, 36])
+        self.assertTrue(anchored["count_ok"])
+
     def test_printed_offset_shifts_every_number(self):
         layout = {"systems": [{"system": 1, "bbox_px": [0, 100, 700, 212], "cells": [
-            {"measure": 1, "bbox_px": [100, 100, 300, 212], "bbox_pt": [48, 48, 144, 102]}
+            {"measure": 8, "bbox_px": [100, 100, 300, 212], "bbox_pt": [48, 48, 144, 102]}
         ]}], "warnings": [], "dpi": DPI}
         words = [{"text": "9", "x0": 44, "x1": 48, "y0": 80, "y1": 88}]
+        # the cells run at 8, the print says 9 (one barline missed); delivered = printed + 1
         anchored = anchor_system_numbers(layout, words, printed_offset=1)
         cell = anchored["systems"][0]["cells"][0]
         self.assertEqual((cell["measure"], cell["printed_measure"]), (10, 9))

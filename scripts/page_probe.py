@@ -38,6 +38,8 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -140,8 +142,10 @@ def _resolve_dets(args: argparse.Namespace) -> Path:
     return dets[page]
 
 
-def _add_page_source_args(parser: argparse.ArgumentParser) -> None:
-    src = parser.add_mutually_exclusive_group(required=True)
+def _add_page_source_args(
+    parser: argparse.ArgumentParser, *, required: bool = True
+) -> None:
+    src = parser.add_mutually_exclusive_group(required=required)
     src.add_argument("--image", help="path to page PNG")
     src.add_argument("--pages-dir", help="directory containing page-N.png / source-N.png / *_pNN.png")
     parser.add_argument(
@@ -186,6 +190,12 @@ def _parse_bbox(
 
 
 def _cmd_crop(args: argparse.Namespace) -> int:
+    if getattr(args, "measure", None) is not None:
+        if not getattr(args, "render_dir", None):
+            raise ValueError("crop --measure needs --render-dir (the proof sheets' _render/_score directory)")
+        return _crop_delivered_measure(args)
+    if not (getattr(args, "image", None) or getattr(args, "pages_dir", None)):
+        raise ValueError("crop requires --measure with --render-dir, or --image or --pages-dir")
     image = _resolve_page_image(args)
     bbox = _parse_bbox(args.bbox, flag="--bbox")
     if (bbox is None) == (args.system is None):
@@ -207,6 +217,74 @@ def _cmd_crop(args: argparse.Namespace) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out_img.save(out)
     print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _crop_delivered_measure(args: argparse.Namespace) -> int:
+    """Crop one measure of the *delivered* score out of the proof sheets' paginated render.
+
+    That render (``review/sheets/_render/_score``) lays the delivered score out with the scan's
+    page and system breaks, so its measure N is the bar to compare with the page's measure N;
+    the box comes from the SVG barlines, not from a guess on a 30-inch page.
+    """
+    from scorepipe.proof_sheet.svg import render_atlas
+
+    atlas = render_atlas(args.render_dir)
+    wanted = int(args.measure)
+    entry = next((row for row in atlas["measures"] if row["measure"] == wanted), None)
+    if entry is None:
+        raise ValueError(
+            f"measure {wanted} is not in the render (it holds measures "
+            f"1-{atlas['measures'][-1]['measure'] if atlas['measures'] else 0})"
+        )
+    x0, y0, x1, y1 = entry["bbox_px"]
+    with Image.open(entry["image"]) as opened:
+        width, height = opened.size
+    pad_x, above, below = 14, 70, 26
+    box = [max(0, x0 - pad_x), max(0, y0 - above), min(width, x1 + pad_x), min(height, y1 + below)]
+    out_img = crop_page(entry["image"], box, bbox_space="image-px", dpi=None, zoom=args.zoom)
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out_img.save(out)
+    print(
+        f"wrote {out} ({out_img.width}x{out_img.height}px): measure {wanted}, "
+        f"render page {entry['page']} system {entry['system']} from {Path(entry['image']).name}"
+    )
+    return 0
+
+
+def _cmd_atlas(args: argparse.Namespace) -> int:
+    from scorepipe.proof_sheet.svg import render_atlas
+
+    atlas = render_atlas(args.render_dir, pages_dir=args.pages_dir)
+    if args.json:
+        text = json.dumps(atlas, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = []
+        for page in atlas["pages"]:
+            state = "" if page["count_ok"] is None else ("" if page["count_ok"] else "  -- COUNT MISMATCH")
+            lines.append(
+                f"render page {page['page']}: {Path(page['image']).name} {page['size_px'][0]}x{page['size_px'][1]}px "
+                f"dpi={page['dpi']} measures {page['measures']} ({page['cells']} cell(s)){state}"
+            )
+            for row in atlas["measures"]:
+                if row["page"] == page["page"]:
+                    lines.append(
+                        f"  m{row['measure']:<4} system {row['system']} bbox_px {row['bbox_px']} "
+                        f"bbox_pt {row['bbox_pt']}"
+                    )
+        lines.append(
+            "  bbox_pt is in PDF points of the render page; crop a measure with "
+            "`crop --render-dir DIR --measure N`"
+        )
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
     return 0
 
 
@@ -1161,12 +1239,24 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_crop = sub.add_parser("crop", help="crop a coordinate box or 1-based system from a page PNG")
-    _add_page_source_args(p_crop)
+    _add_page_source_args(p_crop, required=False)
     p_crop.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
     p_crop.add_argument("--system", type=int, help="1-based staff system index to crop")
     p_crop.add_argument("--zoom", type=float, default=1.0)
+    p_crop.add_argument("--measure", type=int, help="crop this measure of the delivered score (with --render-dir)")
+    p_crop.add_argument("--render-dir", help="review/sheets/_render/_score: the proof sheets' paginated render")
     p_crop.add_argument("-o", "--output", required=True)
     p_crop.set_defaults(func=_cmd_crop)
+
+    p_atlas = sub.add_parser(
+        "atlas",
+        help="measure boxes of the delivered score's paginated render (the proof sheets' _render/_score directory)",
+    )
+    p_atlas.add_argument("--render-dir", required=True, help="directory holding *_svg-N.svg and *_render-N.png")
+    p_atlas.add_argument("--pages-dir", help="optional per-page OMR MusicXML directory, to check each page's cell count")
+    p_atlas.add_argument("--json", action="store_true")
+    p_atlas.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_atlas.set_defaults(func=_cmd_atlas)
 
     p_sys = sub.add_parser("systems", help="detect staff system bands and crop boxes on a page PNG")
     _add_page_source_args(p_sys)
