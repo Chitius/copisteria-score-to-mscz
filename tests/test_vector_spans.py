@@ -278,6 +278,18 @@ class ColumnPairingTest(unittest.TestCase):
         self.assertEqual(len(unresolved), 1)
         self.assertIn("1 anchor(s) vs 0 dashed line start(s)", unresolved[0]["reason"])
 
+    def test_a_numeral_without_a_line_is_offered_as_a_single_chord_ottava(self):
+        # A one-chord 8va prints the numeral and an end hook only, so no dashed line starts after
+        # it; that shape is named instead of being left as a bare count mismatch.
+        anchors = [Anchor("ottava", "8", 402.0, 410.0, 300.0)]
+        spans, unresolved = match_spans(anchors, [])
+        self.assertEqual(spans, [])
+        self.assertEqual(unresolved[0]["candidate"], "ottava-single-chord")
+        self.assertIn("start == end", unresolved[0]["hint"])
+        # A line-word or a gradual tempo word without its line is not an ottava candidate.
+        _, unresolved = match_spans([Anchor("line-word", "cresc.", 94.0, 100.0, 100.0)], [])
+        self.assertNotIn("candidate", unresolved[0])
+
 
 class NumericAndUnitParsingTest(unittest.TestCase):
     def test_negative_and_leading_dot_word_coordinates_stay_floats(self):

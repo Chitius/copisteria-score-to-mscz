@@ -387,10 +387,22 @@ def match_spans(
         else:
             for j in group:
                 b = dashed[j]
-                unresolved.append({
+                entry = {
                     "kind": b.kind, "label": b.label, "anchor": [b.x0, b.x1],
                     "reason": f"{len(group)} anchor(s) vs {len(candidates)} dashed line start(s) in this column",
-                })
+                }
+                if b.kind == "ottava" and not candidates:
+                    # A numeral with nothing after it is the printed form of a one-chord ottava
+                    # (numeral and end hook only, no dashed line); the ottava patch accepts
+                    # ``start == end`` for it.  It is still a candidate: an export that draws the
+                    # line in an unknown way looks the same, so the crop decides.
+                    entry["candidate"] = "ottava-single-chord"
+                    entry["hint"] = (
+                        "no dashed line starts after this numeral: a single-chord ottava prints only the "
+                        "numeral and an end hook (an ottava patch may set start == end), or this export draws "
+                        "the line differently -- confirm with crop"
+                    )
+                unresolved.append(entry)
     spans.sort(key=lambda s: (s.line[2], s.line[0]))
     return spans, unresolved
 

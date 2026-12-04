@@ -501,7 +501,11 @@ def _cmd_vector_spans(args: argparse.Namespace) -> int:
                 f"len {x1 - x0:5.0f}pt{where}  bbox {span['bbox']}{extra}"
             )
         for item in report["unresolved"]:
-            lines.append(f"  UNRESOLVED {item['kind']:9s} {item['label']:8s} at x={item['anchor'][0]:7.1f}: {item['reason']}")
+            candidate = item.get("candidate")
+            lines.append(
+                f"  UNRESOLVED {item['kind']:9s} {item['label']:8s} at x={item['anchor'][0]:7.1f}: {item['reason']}"
+                + (f"\n    candidate: {candidate} -- {item['hint']}" if candidate else "")
+            )
         for candidate in report.get("ottava_candidates") or []:
             x0, x1, y = candidate["line"]
             side = candidate["side"] or "?"
