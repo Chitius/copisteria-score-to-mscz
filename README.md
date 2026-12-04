@@ -1,5 +1,9 @@
 <div align="right">
 
+**中文** · [English](README_EN.md)
+
+</div>
+
 # copisteria-score-to-mscz
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](LICENSE)
@@ -131,7 +135,7 @@ python scripts/preflight.py \
 
 `env.local.json` 只保存本机工具路径，已被 Git 忽略，不要提交；后续运行 `convert.py`、`review.py`、`review_sheet.py` 会自动读取它。路径配置详见 [`references/environment.md`](references/environment.md)。
 
-### 2. 从 PDF 生成本地初稿（\$0 外部成本）
+### 2. 从 PDF 生成本地初稿（$0 外部成本）
 
 ```bash
 python scripts/convert.py "score.pdf" --outdir "out/score" \

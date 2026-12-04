@@ -1,5 +1,9 @@
 <div align="right">
 
+[中文](README.md) · **English**
+
+</div>
+
 # copisteria-score-to-mscz
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](LICENSE)
@@ -9,7 +13,7 @@
 
 **Convert printed staff-notation PDFs into editable MusicXML, MuseScore 4 (`.mscz`), PDF, and MIDI — with an offline optical-wipe proof viewer and targeted flagged-measure triage packets.**
 
-Recognition, compiler-grade structural repair, MuseScore display-layer cleanup, and rendering all run locally (**\$0 external API cost for the core pipeline**). The goal is a **reliable, auditable, directly editable score** that focuses human or AI reviewer attention exclusively on the small fraction of bars that actually need it.
+Recognition, compiler-grade structural repair, MuseScore display-layer cleanup, and rendering all run locally (**$0 external API cost for the core pipeline**). The goal is a **reliable, auditable, directly editable score** that focuses human or AI reviewer attention exclusively on the small fraction of bars that actually need it.
 
 ---
 
@@ -131,7 +135,7 @@ python scripts/preflight.py \
 
 `env.local.json` stores only local tool paths, is ignored by Git, and must not be committed; subsequent `convert.py`, `review.py`, and `review_sheet.py` runs pick it up automatically. See [`references/environment.md`](references/environment.md).
 
-### 2. Generate a local draft from a PDF (\$0 API cost)
+### 2. Generate a local draft from a PDF ($0 API cost)
 
 ```bash
 python scripts/convert.py "score.pdf" --outdir "out/score" \

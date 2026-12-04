@@ -257,7 +257,6 @@ def glyph_report(
     }
     selected = wanted or rare
     positions = [word for word in words if selected & {ord(ch) for ch in word["codepoints"]}]
-    pages = sorted({word["page"] for word in positions})
     baseline_note = None
     if with_baselines and positions:
         by_page: dict[int, list[dict]] = {}

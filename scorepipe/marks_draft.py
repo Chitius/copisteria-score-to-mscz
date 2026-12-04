@@ -592,16 +592,13 @@ def draft_parentheses(
     staff -- and only an unambiguous match is proposed with medium confidence; everything else
     stays low and asks for a crop.
     """
-    from .bbox_probe import px_per_pt
     from .glyph_inventory import attach_baselines, pitch_on_staff
-    from .notation_patches.common import _pitch_name
     from .page_layout import locate
     from .vector_spans import parse_geometry
 
     geometry = parse_geometry(svg)
     if not geometry.staves:
         return []
-    points = px_per_pt(layout.get("dpi") or 150.0)
     lefts = [word for word in words if "\ue0f5" in word.get("text", "")]
     heads = [
         {**word, "codepoints": [ch for ch in word["text"] if ch in "\ue0a2\ue0a3\ue0a4\ue0a9\ue0aa\ue0ab"]}
