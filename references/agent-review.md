@@ -70,6 +70,7 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | Which system / staff / measure a page coordinate is in | `place` | `--pages-dir review/facts --page N --dets-dir ... --musicxml-dir ... [--pdf score.pdf] (--bbox "X0,Y0,X1,Y1" \| --x X --y Y \| --points "x,y;x,y") [--placement above\|below] [--json]` |
 | Coarse X+Y coordinate lookup | `grid` | `--pages-dir ... --page N [--step 100] -o grid.png` |
 | Zoomed visual check | `crop` | `--pages-dir ... --page N (--bbox "X0,Y0,X1,Y1" \| --system N) --zoom 2 -o crop.png` |
+| One measure of the **delivered** score, from the proof sheets' paginated render | `crop` / `atlas` | `crop --render-dir review/score/review/sheets/_render/_score --measure N --zoom 2 -o m.png`; `atlas --render-dir ... [--pages-dir ...]` lists every measure's box (that render is a 30-inch page: do not guess windows on it) |
 | Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --step 50 --zoom 2 -o ruler.png` |
