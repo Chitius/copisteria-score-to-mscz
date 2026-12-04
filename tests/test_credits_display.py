@@ -103,19 +103,19 @@ class CreditsDisplayTest(unittest.TestCase):
           <Measure><voice><Chord><durationType>whole</durationType>
             <Note><pitch>60</pitch></Note></Chord></voice></Measure>
           <VBox>
-            <Text><style>title</style><text>Again</text></Text>
-            <Text><text>Performed by TheIshter</text></Text>
-            <Text><text>Sheets by Bomb &amp; Kou</text></Text>
-            <Text><style>composer</style><text>Revised by Jeremy Plott</text></Text>
+            <Text><style>title</style><text>A Song Title</text></Text>
+            <Text><text>Performed by A. Performer</text></Text>
+            <Text><text>Sheets by Studio &amp; Co.</text></Text>
+            <Text><style>composer</style><text>Revised by B. Editor</text></Text>
           </VBox>
         </Staff></Score></museScore>
         """
         facts = {
             "credits": [
-                {"type": "title", "text": "Again", "justify": "center"},
-                {"type": "composer", "text": "Performed by TheIshter", "justify": "right"},
-                {"type": "composer", "text": "Sheets by Bomb & Kou", "justify": "right"},
-                {"type": "composer", "text": "Revised by Jeremy Plott", "justify": "right"},
+                {"type": "title", "text": "A Song Title", "justify": "center"},
+                {"type": "composer", "text": "Performed by A. Performer", "justify": "right"},
+                {"type": "composer", "text": "Sheets by Studio & Co.", "justify": "right"},
+                {"type": "composer", "text": "Revised by B. Editor", "justify": "right"},
             ]
         }
         doc = MsxcDocument(ElementTree.fromstring(imported))
@@ -129,7 +129,7 @@ class CreditsDisplayTest(unittest.TestCase):
         self.assertEqual(len(composer_nodes), 1)
         self.assertEqual(
             composer_nodes[0].findtext("text"),
-            "Performed by TheIshter\nSheets by Bomb & Kou\nRevised by Jeremy Plott",
+            "Performed by A. Performer\nSheets by Studio & Co.\nRevised by B. Editor",
         )
         again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
         self.assertEqual(again.changes, 0)

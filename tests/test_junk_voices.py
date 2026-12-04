@@ -18,7 +18,7 @@ PART = """<score-partwise version="4.0">
 
 class JunkVoicesAndOrphanTupletTest(unittest.TestCase):
     def test_m29_style_orphan_tuplet_modifier_rescues_bass_note_into_primary_voice(self):
-        # Modeled on sekai m29: OMR put beat-0 F2 in voice 6 with a stray 3:2 time-modification
+        # Modelled on a real page: OMR put beat-0 F2 in voice 6 with a stray 3:2 time-modification
         # (no <tuplet> bracket) and left a forward(6) gap in voice 5.
         measure = (
             '<measure number="1"><attributes><divisions>12</divisions>'

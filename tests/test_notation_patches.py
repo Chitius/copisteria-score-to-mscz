@@ -1603,7 +1603,7 @@ class NotationPatchesTest(unittest.TestCase):
         except ImportError:
             pass
 
-    def test_mixed_duration_tuplet_patch_repairs_sekai_m61_and_m101_patterns(self):
+    def test_mixed_duration_tuplet_patch_repairs_a_missing_dot_and_a_chord_member(self):
         # m61: eighth D5 + eighth C#5 (missing dot) + chord dotted-eighth E5 + forward(2) + 16th D5
         body = (
             note_xml("B5", duration=6, note_type="eighth")
