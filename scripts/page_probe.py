@@ -74,6 +74,7 @@ from scorepipe.page_layout import dump  # noqa: E402
 from scorepipe.producers.pdf import extract_words  # noqa: E402
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
 from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
+from scorepipe.triage import build_triage_packets, parse_measure_list  # noqa: E402
 from scorepipe.vector_spans import probe_pdf  # noqa: E402
 
 harden_stdout()
@@ -212,6 +213,7 @@ def _cmd_crop(args: argparse.Namespace) -> int:
         bbox_space=bbox_space,
         dpi=args.dpi,
         zoom=args.zoom,
+        staff_guides=bool(getattr(args, "staff_guides", False)),
     )
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +244,14 @@ def _crop_delivered_measure(args: argparse.Namespace) -> int:
         width, height = opened.size
     pad_x, above, below = 14, 70, 26
     box = [max(0, x0 - pad_x), max(0, y0 - above), min(width, x1 + pad_x), min(height, y1 + below)]
-    out_img = crop_page(entry["image"], box, bbox_space="image-px", dpi=None, zoom=args.zoom)
+    out_img = crop_page(
+        entry["image"],
+        box,
+        bbox_space="image-px",
+        dpi=None,
+        zoom=args.zoom,
+        staff_guides=bool(getattr(args, "staff_guides", False)),
+    )
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out_img.save(out)
@@ -1229,6 +1238,38 @@ def _cmd_place(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_triage(args: argparse.Namespace) -> int:
+    explicit = parse_measure_list(args.measures) if args.measures else None
+    manifest = build_triage_packets(
+        args.musicxml,
+        args.outdir,
+        pages_dir=args.pages_dir,
+        musicxml_dir=args.musicxml_dir,
+        dets_dir=args.dets_dir,
+        sheets_dir=args.sheets_dir,
+        render_dir=args.render_dir,
+        report_path=args.report,
+        selection_path=args.selection,
+        explicit_measures=explicit,
+        include_yellow=bool(args.include_yellow),
+        printed_offset=int(args.printed_offset or 0),
+        zoom=float(args.zoom),
+        dpi=args.dpi,
+    )
+    if args.json:
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    else:
+        total = manifest["total_measures"]
+        flagged = manifest["flagged_count"]
+        pct = manifest["flagged_ratio"] * 100.0
+        print(f"triage: {flagged}/{total} measure(s) flagged ({pct:.1f}%) -> {Path(args.outdir) / 'manifest.json'}")
+        for pkt in manifest["packets"]:
+            reasons = ", ".join(pkt["reasons"])
+            page_str = f"p.{pkt['page']}" if pkt.get("page") else "p.?"
+            print(f"  [{pkt['priority']}] m{pkt['measure']} ({page_str}, {pkt['meter']}): {reasons} -> {pkt['dir']}/")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -1253,6 +1294,11 @@ def main(argv: list[str] | None = None) -> int:
     p_crop.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
     p_crop.add_argument("--system", type=int, help="1-based staff system index to crop")
     p_crop.add_argument("--zoom", type=float, default=1.0)
+    p_crop.add_argument(
+        "--staff-guides",
+        action="store_true",
+        help="overlay subtle color-coded 5-line staff guides (L5..L1) and margin ledger ticks",
+    )
     p_crop.add_argument("--measure", type=int, help="crop this measure of the delivered score (with --render-dir)")
     p_crop.add_argument("--render-dir", help="review/sheets/_render/_score: the proof sheets' paginated render")
     p_crop.add_argument("-o", "--output", required=True)
@@ -1517,6 +1563,27 @@ def main(argv: list[str] | None = None) -> int:
     p_place.add_argument("--json", action="store_true")
     p_place.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_place.set_defaults(func=_cmd_place)
+
+    p_triage = sub.add_parser(
+        "triage",
+        help="package zoomed clean/staff-guide crops and XML context for flagged measures only",
+    )
+    p_triage.add_argument("--musicxml", required=True, help="repaired score.musicxml")
+    p_triage.add_argument("--outdir", "-o", required=True, help="output directory for triage packets & manifest.json")
+    p_triage.add_argument("--pages-dir", help="source page PNG directory (e.g. review/facts or work/pages)")
+    p_triage.add_argument("--musicxml-dir", help="per-page OMR MusicXML directory (for global measure-to-page mapping)")
+    p_triage.add_argument("--dets-dir", help="optional OMR detection JSON directory")
+    p_triage.add_argument("--sheets-dir", help="review/sheets directory (reads red/yellow/length issues and panel crops)")
+    p_triage.add_argument("--render-dir", help="optional review/sheets/_render/_score directory for delivered measure crops")
+    p_triage.add_argument("--report", help="optional report.json or review-report.json (verifier, advisories, unresolved)")
+    p_triage.add_argument("--selection", help="optional triage-selection.json exported from review-viewer.html")
+    p_triage.add_argument("--measures", help="optional explicit measure list/ranges, e.g. '18,79,90-92'")
+    p_triage.add_argument("--include-yellow", action="store_true", help="also include yellow-tier proof-sheet measures")
+    p_triage.add_argument("--printed-offset", type=int, default=0)
+    p_triage.add_argument("--zoom", type=float, default=2.5, help="zoom factor for source crops (default 2.5)")
+    p_triage.add_argument("--dpi", type=float, default=None)
+    p_triage.add_argument("--json", action="store_true", help="print manifest.json to stdout")
+    p_triage.set_defaults(func=_cmd_triage)
 
     args = parser.parse_args(argv)
     capture = getattr(args, "capture_output", None)
