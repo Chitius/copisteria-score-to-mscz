@@ -16,6 +16,8 @@ from .common import (
 from .dynamic import _apply_dynamic, _validate_dynamic, _verify_dynamic
 from .fermata import _apply_fermata, _validate_fermata, _verify_fermata
 from .glissando import _apply_glissando, _next_glissando_number, _validate_glissando, _verify_glissando
+from .harmony import _apply_harmony, _validate_harmony, _verify_harmony
+from .lyric import _apply_lyric, _validate_lyric, _verify_lyric
 from .navigation import _apply_navigation, _validate_navigation, _verify_navigation
 from .ornament import _apply_ornament, _validate_ornament, _verify_ornament
 from .ottava import _apply_ottava, _next_octave_number, _patch_bounds, _validate_ottava, _verify_ottava
@@ -140,6 +142,12 @@ def validate_patches(
         if op == "slur":
             problems.extend(_validate_slur(patch, doc, prefix, require_acceptance))
             continue
+        if op == "lyric":
+            problems.extend(_validate_lyric(patch, doc, prefix, require_acceptance))
+            continue
+        if op == "harmony":
+            problems.extend(_validate_harmony(patch, doc, prefix, require_acceptance))
+            continue
         if op == "clef":
             problems.extend(_validate_clef(patch, doc, prefix))
             continue
@@ -208,7 +216,7 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
                 changed += _apply_tie(doc, part_id, part, patch, trace)
             else:
                 changed += _apply_slur(doc, part_id, part, patch, trace)
-        elif op in ("dynamic", "repeat", "volta", "fermata", "navigation", "ornament", "parentheses"):
+        elif op in ("dynamic", "repeat", "volta", "fermata", "navigation", "ornament", "parentheses", "lyric", "harmony"):
             part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
             assert part is not None and part_id is not None
             if op == "dynamic":
@@ -223,6 +231,10 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
                 changed += _apply_navigation(doc, part_id, part, patch)
             elif op == "ornament":
                 changed += _apply_ornament(doc, part_id, part, patch)
+            elif op == "lyric":
+                changed += _apply_lyric(doc, part_id, part, patch)
+            elif op == "harmony":
+                changed += _apply_harmony(doc, part_id, part, patch)
             else:
                 changed += _apply_parentheses(doc, part_id, part, patch)
         elif op in ("ottava", "pedal", "wedge", "glissando", "arpeggio"):
@@ -287,6 +299,10 @@ def verify_patches(doc: Document, payload: dict) -> list[str]:
             problems.extend(_verify_tie(doc, patch, prefix))
         elif op == "slur":
             problems.extend(_verify_slur(doc, patch, prefix))
+        elif op == "lyric":
+            problems.extend(_verify_lyric(doc, patch, prefix))
+        elif op == "harmony":
+            problems.extend(_verify_harmony(doc, patch, prefix))
         elif op == "clef":
             problems.extend(_verify_clef(doc, patch, prefix))
         elif op == "key":

@@ -189,6 +189,24 @@ ACCEPTED_PATCHES: dict[str, dict] = {
         "note_type": "16th",
         "dots": 0,
     },
+    "lyric": {
+        "op": "lyric",
+        "measure": 1,
+        "beat": 0,
+        "staff": 1,
+        "verse": 1,
+        "text": "La",
+        "syllabic": "single",
+    },
+    "harmony": {
+        "op": "harmony",
+        "measure": 1,
+        "beat": 0,
+        "staff": 1,
+        "root": "C",
+        "kind": "major-seventh",
+        "bass": "G",
+    },
 }
 
 #: Ops whose schema demands acceptance even for a proposal.

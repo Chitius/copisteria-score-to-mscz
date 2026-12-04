@@ -27,6 +27,8 @@
           {"$ref": "#/$defs/parentheses-patch"},
           {"$ref": "#/$defs/tie-patch"},
           {"$ref": "#/$defs/slur-patch"},
+          {"$ref": "#/$defs/lyric-patch"},
+          {"$ref": "#/$defs/harmony-patch"},
           {"$ref": "#/$defs/tuplet-patch"},
           {"$ref": "#/$defs/chord-normalize-patch"}
         ]
@@ -489,6 +491,61 @@
             "staff": {"type": "integer", "minimum": 1},
             "start": {"$ref": "#/$defs/note-anchor"},
             "end": {"$ref": "#/$defs/note-anchor"}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
+    "lyric-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "measure", "beat", "staff"],
+          "properties": {
+            "op": {"const": "lyric"},
+            "part": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["add", "replace", "remove"]},
+            "measure": {"type": "integer", "minimum": 1},
+            "beat": {"type": "number", "minimum": 0},
+            "staff": {"type": "integer", "minimum": 1},
+            "voice": {"type": "string", "minLength": 1},
+            "verse": {"type": "integer", "minimum": 1},
+            "text": {"type": "string", "minLength": 1},
+            "syllabic": {"enum": ["single", "begin", "middle", "end"]},
+            "extend": {"type": "boolean"}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
+    "harmony-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "measure", "beat"],
+          "properties": {
+            "op": {"const": "harmony"},
+            "part": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["add", "replace", "remove"]},
+            "measure": {"type": "integer", "minimum": 1},
+            "beat": {"type": "number", "minimum": 0},
+            "staff": {"type": "integer", "minimum": 1},
+            "root": {"type": "string", "minLength": 1},
+            "kind": {
+              "enum": [
+                "major", "minor", "augmented", "diminished", "dominant",
+                "major-seventh", "minor-seventh", "diminished-seventh", "augmented-seventh",
+                "half-diminished", "major-minor", "major-sixth", "minor-sixth",
+                "dominant-ninth", "major-ninth", "minor-ninth",
+                "dominant-11th", "major-11th", "minor-11th",
+                "dominant-13th", "major-13th", "minor-13th",
+                "suspended-second", "suspended-fourth", "power", "none"
+              ]
+            },
+            "bass": {"type": "string", "minLength": 1},
+            "text": {"type": "string"}
           }
         },
         {"$ref": "#/$defs/acceptance"}

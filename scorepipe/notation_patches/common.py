@@ -54,6 +54,35 @@ GLISSANDO_LINE_TYPES = ("wavy", "solid", "dashed", "dotted")
 ARPEGGIO_KINDS = ("arpeggiate", "non-arpeggiate")
 ARPEGGIO_DIRECTIONS = ("none", "up", "down")
 PARENTHESES_TARGETS = ("notehead", "accidental", "both")
+LYRIC_SYLLABICS = ("single", "begin", "middle", "end")
+HARMONY_KINDS = (
+    "major",
+    "minor",
+    "augmented",
+    "diminished",
+    "dominant",
+    "major-seventh",
+    "minor-seventh",
+    "diminished-seventh",
+    "augmented-seventh",
+    "half-diminished",
+    "major-minor",
+    "major-sixth",
+    "minor-sixth",
+    "dominant-ninth",
+    "major-ninth",
+    "minor-ninth",
+    "dominant-11th",
+    "major-11th",
+    "minor-11th",
+    "dominant-13th",
+    "major-13th",
+    "minor-13th",
+    "suspended-second",
+    "suspended-fourth",
+    "power",
+    "none",
+)
 SUPPORTED_PATCH_OPS = (
     "tuplet",
     "chord-normalize",
@@ -73,6 +102,8 @@ SUPPORTED_PATCH_OPS = (
     "parentheses",
     "tie",
     "slur",
+    "lyric",
+    "harmony",
 )
 DYNAMIC_MARKS = (
     "p",

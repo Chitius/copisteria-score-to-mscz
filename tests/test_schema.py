@@ -31,6 +31,8 @@ from scorepipe.notation_patches import (
     FERMATA_SHAPES,
     FERMATA_TYPES,
     GLISSANDO_LINE_TYPES,
+    HARMONY_KINDS,
+    LYRIC_SYLLABICS,
     NAVIGATION_MARKS,
     ORNAMENT_KINDS,
     OTTAAVA_SUBTYPES,
@@ -141,6 +143,14 @@ class JsonSchemaContractTest(unittest.TestCase):
         self.assertEqual(
             set(defs["parentheses-patch"]["allOf"][1]["properties"]["target"]["enum"]),
             set(PARENTHESES_TARGETS),
+        )
+        self.assertEqual(
+            set(defs["lyric-patch"]["allOf"][1]["properties"]["syllabic"]["enum"]),
+            set(LYRIC_SYLLABICS),
+        )
+        self.assertEqual(
+            set(defs["harmony-patch"]["allOf"][1]["properties"]["kind"]["enum"]),
+            set(HARMONY_KINDS),
         )
 
     def test_patches_schema_covers_every_supported_op(self):

@@ -29,6 +29,8 @@ from .common import (
     FERMATA_SHAPES,
     FERMATA_TYPES,
     GLISSANDO_LINE_TYPES,
+    HARMONY_KINDS,
+    LYRIC_SYLLABICS,
     NAVIGATION_MARKS,
     NOTE_TYPE_BEATS,
     ORNAMENT_KINDS,
@@ -47,6 +49,8 @@ from .compiler import apply_patches, validate_patch_bboxes, validate_patches, ve
 from .dynamic import list_dynamics
 from .fermata import list_fermatas
 from .glissando import list_glissandos, remove_glissandos
+from .harmony import list_harmonies
+from .lyric import list_lyrics
 from .navigation import list_navigations
 from .ornament import list_ornaments
 from .ottava import list_octave_shifts, remove_octave_shifts
@@ -64,6 +68,8 @@ __all__ = [
     "FERMATA_SHAPES",
     "FERMATA_TYPES",
     "GLISSANDO_LINE_TYPES",
+    "HARMONY_KINDS",
+    "LYRIC_SYLLABICS",
     "NAVIGATION_MARKS",
     "NOTE_TYPE_BEATS",
     "ORNAMENT_KINDS",
@@ -81,7 +87,9 @@ __all__ = [
     "list_dynamics",
     "list_fermatas",
     "list_glissandos",
+    "list_harmonies",
     "list_keys",
+    "list_lyrics",
     "list_navigations",
     "list_ornaments",
     "list_octave_shifts",
