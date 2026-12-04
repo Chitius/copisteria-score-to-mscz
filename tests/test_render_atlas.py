@@ -93,6 +93,20 @@ class RenderAtlasTest(unittest.TestCase):
                 )
             self.assertEqual(code, 1)
 
+    def test_a_leading_output_flag_captures_any_subcommand_as_utf8(self):
+        fixture = Path(__file__).parent / "fixtures" / "tiny.musicxml"
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "survey.json"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = probe_script.main(
+                    ["-o", str(target), "survey", "--musicxml", str(fixture), "--json"]
+                )
+            self.assertEqual(code, 0, out.getvalue())
+            text = target.read_text(encoding="utf-8")
+            self.assertIn('"measure_count"', text)
+            self.assertIn(f"wrote {target}", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

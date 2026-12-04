@@ -159,11 +159,39 @@ def _build_parser() -> argparse.ArgumentParser:
         "and proof sheets (implies --allow-incomplete-delivery; not a final delivery)",
     )
     parser.add_argument(
+        "--log-file",
+        help="also write everything this run prints to this UTF-8 file (the console may replace "
+        "characters its code page cannot show)",
+    )
+    parser.add_argument(
         "--brief",
         action="store_true",
         help="print a compact status/delivery summary instead of verbose per-finding lines",
     )
     return parser
+
+
+class _Tee:
+    """``print`` to the console and to a UTF-8 log file at once."""
+
+    def __init__(self, console, log):
+        self.console = console
+        self.log = log
+
+    def write(self, text):
+        self.console.write(text)
+        self.log.write(text)
+
+    def flush(self):
+        self.console.flush()
+        self.log.flush()
+
+    def isatty(self):
+        return getattr(self.console, "isatty", lambda: False)()
+
+    @property
+    def encoding(self):
+        return "utf-8"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -193,14 +221,32 @@ def main(argv: list[str] | None = None) -> int:
         find_musescore=find_musescore,
         confidence_map=_confidence_map,
     )
-    return run_review(
-        args,
-        python=python,
-        musescore=musescore,
-        root=ROOT,
-        scripts_dir=SCRIPTS,
-        hooks=hooks,
-    )
+    log_path = getattr(args, "log_file", None)
+    if not log_path:
+        return run_review(
+            args,
+            python=python,
+            musescore=musescore,
+            root=ROOT,
+            scripts_dir=SCRIPTS,
+            hooks=hooks,
+        )
+    log_target = Path(log_path)
+    log_target.parent.mkdir(parents=True, exist_ok=True)
+    with log_target.open("w", encoding="utf-8") as log:
+        original = sys.stdout
+        sys.stdout = _Tee(original, log)
+        try:
+            return run_review(
+                args,
+                python=python,
+                musescore=musescore,
+                root=ROOT,
+                scripts_dir=SCRIPTS,
+                hooks=hooks,
+            )
+        finally:
+            sys.stdout = original
 
 
 if __name__ == "__main__":

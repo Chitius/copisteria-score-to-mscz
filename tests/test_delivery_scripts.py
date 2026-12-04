@@ -547,6 +547,7 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         source = work / "source.pdf"
         source.write_bytes(b"draft")
         outdir = work / "out"
+        log = work / "logs" / "review.log"
 
         def fake_run(command, cwd):
             if "scorepipe.cli" in command:
@@ -573,6 +574,7 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
                     str(source), "--pages", str(pages), "--facts-dir", str(facts),
                     "--outdir", str(outdir), "--musescore", "musescore",
                     "--patches", str(patches), "--no-confidence", "--no-sheets",
+                    "--log-file", str(log),
                 ]
             )
 
@@ -582,6 +584,8 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         self.assertTrue(any("patch hash notice" in text for text in report["notices"]))
         self.assertFalse(any("patch hash notice" in text for text in report["findings"]))
         self.assertEqual(delivery["notices"], report["notices"])
+        # the log file keeps the run's output as UTF-8, whatever the console code page is
+        self.assertIn("review ready", log.read_text(encoding="utf-8"))
 
     def test_fast_flag_skips_heavy_stages_and_marks_interim(self):
         with tempfile.TemporaryDirectory() as tmp:

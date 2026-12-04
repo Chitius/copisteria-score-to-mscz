@@ -59,6 +59,10 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 ## `page_probe.py` quick reference
 
+Every subcommand also takes `-o FILE` **before** the subcommand (`page_probe.py -o notes.json notes …`):
+everything it prints is then written to that file as UTF-8, which keeps Japanese paths and music
+glyphs intact on a GBK console and works for the subcommands that have no `-o` of their own.
+
 | Review task | Subcommand | Typical flags |
 |---|---|---|
 | Whole-score survey (meters, keys, directions, tuplets) | `survey` | `--musicxml ... [--pages-dir ...] [--json]` |

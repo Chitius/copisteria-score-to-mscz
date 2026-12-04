@@ -1237,6 +1237,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument(
+        "-o",
+        "--output",
+        dest="capture_output",
+        metavar="FILE",
+        help=(
+            "before the subcommand: write everything it prints to this UTF-8 file (for any "
+            "subcommand, including those without their own -o)"
+        ),
+    )
 
     p_crop = sub.add_parser("crop", help="crop a coordinate box or 1-based system from a page PNG")
     _add_page_source_args(p_crop, required=False)
@@ -1509,6 +1519,26 @@ def main(argv: list[str] | None = None) -> int:
     p_place.set_defaults(func=_cmd_place)
 
     args = parser.parse_args(argv)
+    capture = getattr(args, "capture_output", None)
+    if capture:
+        # Everything the subcommand prints, as UTF-8 in a file: the console may be a GBK code
+        # page that turns Japanese paths and music glyphs into ``?``.  Placed before the
+        # subcommand, this reaches every subcommand, also those without an ``-o`` of their own.
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = _run_command(args)
+        out = Path(capture)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(buffer.getvalue(), encoding="utf-8")
+        print(f"wrote {out}")
+        return code
+    return _run_command(args)
+
+
+def _run_command(args: argparse.Namespace) -> int:
     try:
         return args.func(args)
     except PageSelectionError as exc:
