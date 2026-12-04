@@ -1,173 +1,210 @@
 <div align="right">
 
-[中文](README.md) · **English**
-
-</div>
-
 # copisteria-score-to-mscz
 
-**Convert printed staff-notation PDFs into editable MusicXML and MuseScore scores, with measure-by-measure review materials.**
+[![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-2563eb.svg)](pyproject.toml)
+[![Local Core: $0 API](https://img.shields.io/badge/Local_Core-%240_API-16a34a.svg)](#workflow)
+[![Outputs: MusicXML · MSCZ · PDF · MIDI](https://img.shields.io/badge/Outputs-MusicXML_%C2%B7_MSCZ_%C2%B7_PDF_%C2%B7_MIDI-1f2329.svg)](#what-you-get)
 
-Recognition, repair, and rendering all run locally. The project's goal is to deliver a **reliable, traceable, and editable first draft** — not to promise "one-click perfect transcription."
+**Convert printed staff-notation PDFs into editable MusicXML, MuseScore 4 (`.mscz`), PDF, and MIDI — with an offline optical-wipe proof viewer and targeted flagged-measure triage packets.**
+
+Recognition, compiler-grade structural repair, MuseScore display-layer cleanup, and rendering all run locally (**\$0 external API cost for the core pipeline**). The goal is a **reliable, auditable, directly editable score** that focuses human or AI reviewer attention exclusively on the small fraction of bars that actually need it.
+
+---
+
+## Highlights
+
+- **Compiler-grade fixed-point pipeline (MIT · lightweight deps)**: 62 mechanical passes with declared single-property ownership, monotone measures, hash-carried fixed-point convergence, and read-only verifiers backed by 1,390+ automated contract tests (no sounding note may silently disappear, and pitches are never guessed). Core Python dependencies are only `pillow` and `numpy`.
+- **Deep MuseScore 4 `.mscx` display-layer repair**: Fixes real MuseScore import issues directly on `.mscx` — hidden real rests, padding voices, Italian tempo objects, `cresc. ----` dashed line styling, SMuFL metronome noteheads, and octave-shift playback consistency — while keeping `score.musicxml` as the untruncated semantic master.
+- **Zero-dependency offline optical-wipe viewer (`review-viewer.html`)**: Opens locally in any modern browser with no backend server or CDN. Provides **synced side-by-side**, **full-page curtain / opacity / red-cyan overlay**, and **measure-aligned optical wipe** (automatically aligns a single bar across scan and delivered render even when system breaks differ), plus one-click export of `triage-selection.json`.
+- **Surgical refinement loop for the 5%–10% flagged bars**: `review.py` automatically packages P0/P1 flagged bars (length mismatches, verifier failures, red proof-sheet measures, notehead-audit gaps) into `review/triage/` with zoomed clean crops, delivered render crops, and compact XML context — paired with 20 constrained notation patch ops and beat-conserving `measure-replace`.
+- **Multi-format & multi-part exports**: Supports `--export-midi`, `--export-parts` (per-part MusicXML & `.mscz`), `--concert-score` (concert-pitch C-score), and explicit `--part-map` alignment for multi-part scores that omit silent staves on later pages.
+
+---
 
 ## Recognition core: [copisteria](https://github.com/kobimusic/copisteria)
 
-This project starts from the per-page recognition output of **[copisteria](https://github.com/kobimusic/copisteria)** (KobiMusic, Apache-2.0). Built for real-world scanned scores, copisteria turns page images into MusicXML: a symbol detector recognizes 270 classes of notation, and an evidence transformer then reasons over whole-page context to determine pitch, voice, onsets, rhythm, key signatures, and time signatures. Beyond MusicXML, it also emits per-symbol reading evidence and inspectable HTML pages.
+This project starts from the per-page recognition output of **[copisteria](https://github.com/kobimusic/copisteria)** (KobiMusic, Apache-2.0). Built for real-world scanned scores, copisteria turns page images into MusicXML: a symbol detector recognizes 270 classes of notation, and an evidence transformer reasons over whole-page context to determine pitch, voice, onsets, rhythm, key signatures, and time signatures. Beyond MusicXML, it also emits per-symbol reading evidence and inspectable HTML pages.
 
-The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchmark) reports the following results on real scanned sets; the numbers are **error rates — lower is better**:
+The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchmark) reports the following results on real scanned sets; numbers are **error rates — lower is better**:
 
-| System | String quartet (252 pages) | Art song (55 pages) | Piano score (112 pages) |
-|---|---:|---:|---:|
-| **copista-28m** | **8.6%** | **16.9%** | **31.5%** |
-| copista-2m | 11.1% | 17.0% | 34.3% |
-| Audiveris 5.11 | 66.9% | 51.8% | 62.6% |
+| System                | String quartet (252 pages) | Art song (55 pages) | Piano score (112 pages) |
+| --------------------- | -------------------------: | ------------------: | ----------------------: |
+| **copista-28m** |             **8.6%** |     **16.9%** |         **31.5%** |
+| copista-2m            |                      11.1% |               17.0% |                   34.3% |
+| Audiveris 5.11        |                      66.9% |               51.8% |                   62.6% |
 
 Upstream also reports an 11.3% error rate for copista-28m across 735 pages pooled from five datasets. These numbers describe **copisteria itself and the upstream evaluation protocol**, not the accuracy of this project after repair.
 
-This project's job is to take over those per-page drafts: merge them into a full score, repair the structure, generate the `.mscz`, and produce measure-by-measure review materials. If you only need raw OMR output or want to study the recognition model, use copisteria directly.
+This project takes over those per-page drafts: attaching non-invasive in-process runtime hooks (without modifying upstream source), merging full scores, repairing structure and display layers, exporting `.mscz` / PDF / MIDI / parts, and generating interactive and printable review materials. If you only need raw OMR output or want to study the recognition model, use copisteria directly.
+
+---
 
 ## See the effect first: what happens after the OMR draft
 
-Below is the demo score, m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML side by side. Both XML files are rendered directly by MuseScore; the original happens to span a page turn here, so the first group includes two systems.
+Below is the demo score, m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML side by side. Both XML files are rendered directly by MuseScore; the original spans a page turn here, so the first group includes two systems.
 
 ![Single-system comparison of the original, raw OMR MusicXML, and repaired MusicXML](docs/images/demo-omr-xml.png)
 
-This excerpt mainly demonstrates **beam-grouping and local layout cleanup** — for example, the left hand in m16 and m18 is re-beamed by beat, the redundant page-boundary clef at the end of m17 is removed, and the slur over m18 is restored. It is not proof of recognition accuracy; pitch, voice, and other differences between the original and the result still require human verification. Measure durations, ties, and the structure after MuseScore import are checked separately by the reports and review tools.
+This excerpt mainly demonstrates **beam-grouping and local layout cleanup** — for example, the left hand in m16 and m18 is re-beamed by beat, the redundant page-boundary clef at the end of m17 is removed, and the slur over m18 is restored. It is not proof of recognition accuracy; pitch, voice, and other differences between the original and the result still require human verification. Measure durations, ties, and post-import MuseScore structure are checked separately by the reports and review tools.
 
-It **never changes pitches by guesswork**. Titles, tempo marks, and supplementary score information are injected through evidence-backed facts or restricted patches.
+It **never changes pitches by guesswork**. Titles, tempo marks, and supplementary notation are injected through evidence-backed facts or constrained patches.
+
+---
 
 ## Compare against the original — don't blindly trust the recognition
 
-Delivery includes a `review-sheets.pdf`: the delivered score rendering on the left (using `score.mscz` when available, or the repaired `score.musicxml`, paginated to match the scan pages) and the original scan on the right; matching measures share the same number and color, with locations worth checking flagged first.
+Delivery generates two complementary review entry points by default:
+
+- **`review-viewer.html`** (offline interactive viewer): Double-click in any browser for **synced side-by-side highlighting**, **full-page curtain / opacity / red-cyan overlay**, and **measure-aligned optical wipe**, with a prioritized issue sidebar and `triage-selection.json` export.
+- **`review-sheets.pdf`** (printable & archival): The delivered score rendering on the left (`score.mscz` when available, else repaired `score.musicxml`, paginated to match the scan pages) and the original scan on the right; matching measures share the same number and color.
 
 ![Page-by-page measure comparison: rendering on the left, original scan on the right](docs/images/demo-3-final.png)
 
-- Red and yellow indicate different review priorities — they do not mean the system has judged something wrong.
+- Red and yellow indicate review priority tiers — they do not mean the system has judged a bar wrong.
 - `≠` marks a measure-duration mismatch; an uncolored measure is not proof of correctness either.
-- `review/confidence/` provides symbol-level heatmaps to pinpoint specific notes or marks.
+- `review/confidence/` provides symbol-level heatmaps; `review/triage/` automatically bundles zoomed clean crops, 5-line color staff guides, render crops, and XML context for P0/P1 flagged bars.
+
+---
 
 ## What you get
 
-| File | Purpose |
-|---|---|
-| `score.mscz` | Play, edit, re-layout, or export MIDI in MuseScore |
-| `score.musicxml` | The merged, repaired semantic master file; importable into other notation software |
-| `score.pdf` | Rendered copy of the delivered score |
-| `review-sheets.pdf` | Measure-by-measure comparison for every page — **start your human review here** |
-| `report.json` / `review-report.json` | Repair traces, validation results, page coverage, and blocking items |
-| `work/copisteria/` | Raw per-page OMR output, kept for traceability |
+| File / Directory                                             | Purpose                                                                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `score.mscz`                                               | Display-repaired MuseScore 4 score ready to play, edit, and re-layout                                    |
+| `score.musicxml`                                           | Merged, repaired, untruncated semantic master importable into any notation app                           |
+| `score.pdf`                                                | Rendered copy of the delivered score                                                                     |
+| `review-viewer.html`                                       | **Offline interactive optical-wipe proof viewer** (side-by-side, page/measure wipe, triage export) |
+| `review-sheets.pdf`                                        | Measure-by-measure comparison PDF for every page                                                         |
+| `review/triage/`                                           | Auto-packaged zoomed clean + 5-line staff-guide crops and XML context for flagged measures               |
+| `score.mid` / `parts/` / `score-concert.musicxml`      | Optional exports via `--export-midi` / `--export-parts` / `--concert-score`                        |
+| `report.json` / `review-report.json` / `delivery.json` | Repair traces, read-only verifier results, page coverage, notehead audit, and blockers                   |
+| `work/copisteria/`                                         | Raw per-page OMR output retained for full audit traceability                                             |
 
-A full delivery also keeps the `mechanical/` baseline and, when needed, an editable `forced-truncation/` copy for comparison. The truncated copy is not the semantic master; see [`references/delivery.md`](references/delivery.md) for how the pieces fit together.
+A full delivery also keeps the `mechanical/` baseline and, when needed, an editable `forced-truncation/` copy for comparison. The truncated copy is not the semantic master; see [`references/delivery.md`](references/delivery.md).
+
+---
 
 ## Workflow
 
 ```text
 PDF
-  → per-page recognition by copisteria + scorepipe runtime hooks (staff/position guards, rapid runs, triplets, two-note tremolos)
-  → per-page MusicXML + symbol confidence
-  → scorepipe merge, voice/duration/tie repair
-  → facts and restricted patches (optional, traceable)
-  → MusicXML master file
-  → MuseScore: .mscz + score.pdf
-  → read-only validation + review-sheets.pdf
+  → per-page recognition by copisteria + non-invasive scorepipe runtime hooks (staff/position guards, rapid runs, triplets, two-note tremolos)
+  → per-page MusicXML + symbol confidence (optional --part-map for omitted resting staves)
+  → scorepipe structural fixpoint (merge, voices, durations, beams, cross-page ties/slurs)
+  → facts, constrained notation patches, and beat-conserving measure-replace (optional, evidence-backed)
+  → MusicXML semantic master (optional --concert-score / --export-parts)
+  → MuseScore 4: .mscz display fixpoint + score.pdf (optional --export-midi)
+  → read-only validation + review-sheets.pdf + review-viewer.html + review/triage/ packets
 ```
 
-The runtime hooks (`scorepipe/omr_hooks/`) attach non-invasively in process without modifying the upstream `copisteria` checkout, and can be disabled with `--no-omr-hooks` to compare against raw upstream output. Keeping the "per-page" layer also matters: cross-page ties, slurs, and other continuous marks need page-boundary context to be recovered. The repair stage runs repeatedly until stable, and an independent validator checks the result; a successful exit code does not mean you can skip the rendered review.
+The runtime hooks (`scorepipe/omr_hooks/`) attach non-invasively in process without modifying the upstream `copisteria` checkout, and can be disabled with `--no-omr-hooks` to compare against raw upstream output. The repair stages iterate to a fixed point and are checked by independent read-only verifiers; a zero exit code does not replace visual inspection.
+
+---
 
 ## Quick start
 
-### 1. Prepare dependencies
+### 1. Prepare dependencies & diagnose environment
 
 - **Python 3.10+**: runs this project.
-- **[copisteria](https://github.com/kobimusic/copisteria) and its model weights**: handles the OMR; set up its own Python environment per the upstream docs.
-- **MuseScore 4**: generates the `.mscz` and renders the PDF.
-- **poppler**: provides `pdfinfo`, `pdftoppm`, and `pdfimages` for page counts and page image extraction.
+- **[copisteria](https://github.com/kobimusic/copisteria) and model weights**: handles OMR; set up in its own Python environment per upstream docs.
+- **MuseScore 4**: generates `.mscz`, renders PDF, and exports MIDI.
+- **poppler**: provides `pdfinfo`, `pdftoppm`, `pdfimages` (plus `pdftotext` and `pdftocairo` for vector-PDF forensics).
 
-By default, `preflight.py` checks the environment for a complete PDF + MuseScore delivery; only an explicit `--musicxml-only` allows MuseScore to be absent. It only checks the environment — it downloads no models, installs no system software, and does not modify your original PDF.
-
-### 2. Install and check
+`preflight.py` is **strictly read-only** — it downloads nothing, installs nothing, and never modifies your PDF. Pass `--doctor` to print OS-specific install and setup commands for any missing tool:
 
 ```bash
 git clone https://github.com/Chitius/copisteria-score-to-mscz.git
 cd copisteria-score-to-mscz
 python -m pip install -e .
 
-# When copisteria lives in its own venv, pass its interpreter and checkout once:
+# Diagnose missing tools and print OS-specific setup instructions:
+python scripts/preflight.py --doctor
+
+# When copisteria lives in its own venv, record paths once into env.local.json:
 python scripts/preflight.py \
   --omr-python "path/to/.venv-copisteria/Scripts/python.exe" \
   --repo "path/to/copisteria" \
   --save env.local.json
 ```
 
-`env.local.json` stores only local tool paths, is ignored by Git, and must not be committed; subsequent `convert.py` and `review.py` runs pick it up automatically. See [`references/environment.md`](references/environment.md) for path configuration.
+`env.local.json` stores only local tool paths, is ignored by Git, and must not be committed; subsequent `convert.py`, `review.py`, and `review_sheet.py` runs pick it up automatically. See [`references/environment.md`](references/environment.md).
 
-### 3. Generate a first draft from a PDF
+### 2. Generate a local draft from a PDF (\$0 API cost)
 
 ```bash
 python scripts/convert.py "score.pdf" --outdir "out/score" \
   --title "Title" --composer "Composer"
 ```
 
-This runs per-page OMR, merge/repair, and rendering. Pass `--device cuda` if you have an NVIDIA GPU, `--detector 2m` for the lighter detector, or `--range 1-2` to test a few pages first. The resulting `out/score/score.mscz` can be opened right away, but it is still a draft pending review.
+This runs per-page OMR, merge/repair, and rendering. Pass `--device cuda` on NVIDIA GPUs, `--detector 2m` for the lighter detector, or `--range 1-2` for a quick test; add `--export-midi --export-parts --concert-score` when you also want MIDI, split parts, or a concert-pitch C-score.
 
-### 4. Generate review materials and the delivery directory
+### 3. Generate review viewer, triage packets, and delivery folder
 
-If you don't have per-page facts yet, generate the mechanical baseline first:
+If you do not have per-page facts yet, start with the mechanical baseline:
 
 ```bash
 python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
   --skip-facts --title "Title" --composer "Composer" --outdir "review/score"
 ```
 
-Open `review/score/review-sheets.pdf` and check it. `--skip-facts` does not read per-page agent facts, but explicit CLI credits such as the title and composer are still injected. Existing `agent-page*.json` files in the facts directory are an error, preventing accidental reuse. This version must not be described as "fully human-reviewed."
+Open `review/score/review-viewer.html` (or `review-sheets.pdf`) to inspect, and review `review/score/review/triage/manifest.json` for the zoomed clean + 5-line staff-guide packets of any P0/P1 flagged measures. `--skip-facts` skips per-page agent facts while still injecting explicit CLI credits; do not describe that run as fully human-reviewed.
 
-Between the mechanical baseline and formal review, prepare the per-page facts packet:
+For a full evidence-backed review and targeted refinement:
 
 ```bash
+# 1. Prepare page images and manifest
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
-```
 
-`prepare` only generates page images, `manifest.json`, and `instructions.md`; it does not recognize content automatically or create `agent-pageNN.json`. A human or agent must write those files page by page and validate each one with `agent_facts.py validate`. See [`references/facts.md`](references/facts.md) for the full workflow.
+# 2. Optional: repackage measures manually flagged in review-viewer.html
+python scripts/page_probe.py triage --musicxml out/score/score.musicxml \
+  --sheets-dir review/score/review/sheets --selection triage-selection.json -o review/triage
 
-Once facts are ready, run the formal review:
-
-```bash
+# 3. Validate/merge facts, accept proposals, and run formal review
 python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
   --facts-dir "review/facts" --outdir "review/score"
 ```
 
-If you only need MusicXML, you can also skip the OMR calls and review and process an existing per-page directory directly:
+If you only need MusicXML, process an existing per-page directory directly (pass `--part-map part-map.json` for scores with omitted resting staves):
 
 ```bash
 python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml"
 ```
 
-## Facts, patches, and AI assistants
+---
 
-- **facts**: inject explicit facts such as title, composer, tempo, rehearsal marks, and multi-part instrument metadata (`parts`: part names, abbreviations, instrument presets, or GM programs); every item must carry a page number and evidence. See [`references/facts.md`](references/facts.md) for preparation and validation.
-- **notation patch**: use note anchors to add well-evidenced `ottava` (8va/8vb/15ma/15mb, including single-chord same-beat), `tuplet`, `clef`, `pedal`, `wedge` (hairpin), `dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament` (trills, mordents, turns, single-note tremolo), `glissando`, `arpeggio` (including cross-staff), or `parentheses` (notehead/accidental) corrections (with optional `part` targeting), exact add/replace/remove of visually confirmed `tie` and `slur` pairs, and controlled application of human-accepted pitch/octave/duration `corrections`; when the range is uncertain, leave it unresolved rather than auto-expanding. See [`references/notation-patches.md`](references/notation-patches.md).
-- **AI assistants**: this repo also provides [`SKILL.md`](SKILL.md), which constrains an assistant through environment checks, per-page OMR, evidence collection, review, and delivery. An assistant may propose corrections, but it cannot treat its own proposals as accepted results.
+## Facts, patches, surgical corrections, and AI assistants
+
+- **facts**: inject explicit facts such as title, composer, tempo, rehearsal marks, and multi-part instrument metadata (`parts`); every item requires a page number and visual evidence. See [`references/facts.md`](references/facts.md).
+- **20 constrained notation patch ops**: anchor-based `ottava` (8va/8vb/15ma/15mb, including single-chord same-beat), `tuplet`, `chord-normalize`, `clef`, `key`, `pedal`, `wedge` (hairpin), `dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament` (trill/mordent/turn/tremolo), `glissando`, `arpeggio` (including cross-staff), `parentheses`, `lyric` (syllables/hyphens/extenders), `harmony` (chord symbols), and exact add/replace/remove `tie` / `slur` pairs. See [`references/notation-patches.md`](references/notation-patches.md).
+- **Controlled corrections (including `measure-replace`)**: human-accepted `pitch`, `octave`, `duration`, `delete`, `add`, and single-staff `measure-replace` for severely mangled bars (enforces exact `Fraction` beat conservation, automatically scales local `<divisions>` for tuplets such as quintuplets, and preserves untouched sibling staves).
+- **AI assistants**: [`SKILL.md`](SKILL.md) defines the operational contract: local draft first → targeted inspection of flagged triage packets with 5-line staff guides → human acceptance → verified re-render. Proposals are never treated as accepted without explicit promotion.
+
+---
 
 ## Scope and limitations
 
 - Targets **printed staff notation**, with **single-`<part>` scores** (grand-staff piano and solo-line parts) as the primary stable path.
-- **Multi-`<part>` scores (experimental)**: experimental support is available for voice + piano art songs, small ensembles, and band full scores, including multi-part page merging, per-part structural repair and overfull truncation, automatic GM drumset mapping with cymbal `x` noteheads for single-staff percussion parts, and `facts.json` `parts` instrument assignment. Cross-page part alignment, complex drum tuplets, and Chinese instrument labels remain experimental and require visual review via `review-sheets.pdf`. Handwritten scores, numbered notation (jianpu), and tablature are not validated.
-- OMR can still produce octave, ledger-line, voice, rest, and dense-chord errors. Passing structural validation does not mean pitches are correct — **human review is not optional**.
-- OMR may still miss pedals, hairpins, repeats/voltas, fermatas, ornaments/tremolos, cross-staff arpeggios, or optional-note parentheses; all of these can be added via constrained notation patches, while unsupported items are recorded explicitly rather than filled in by guesswork.
-- 8va/8vb/15ma/15mb require a well-evidenced, accepted patch; if the covered range cannot be determined, they stay unresolved.
-- The PDF text layer may be misaligned or garbled; titles, composer, and tempo must be taken from page evidence.
-- One score at a time — no built-in batch processing. Skewed, perspective-distorted, or low-resolution scans significantly degrade recognition quality.
+- **Multi-`<part>` scores (experimental)**: supports voice + piano art songs, small ensembles, and band scores, including explicit `--part-map` omitted-staff alignment, per-part repair/truncation, concert-pitch C-score and split parts export, automatic GM drumset mapping with cymbal `x` noteheads, and `facts.json` `parts` instrument assignment. Complex drum tuplets and non-Western instrument labels still require review in `review-viewer.html` / `review-sheets.pdf`. Handwritten scores, numbered notation (jianpu), and tablature are not validated.
+- OMR can still produce octave, ledger-line, voice, rest, and dense-chord errors. Passing structural validation does not prove pitches are right — **human review is not optional**.
+- The PDF text layer may be misaligned or garbled; titles, composer, and tempo must come from visual page evidence.
+- Processes one score at a time; no built-in batch runner. Skewed, perspective-distorted, or low-resolution scans degrade recognition quality.
+
+---
 
 ## Development and documentation
 
-- [`SKILL.md`](SKILL.md): the operational contract for agents/operators.
-- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) and [`docs/DESIGN.md`](docs/DESIGN.md): architecture and development notes.
+- [`SKILL.md`](SKILL.md): operational contract for agents/operators.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) and [`docs/DESIGN.md`](docs/DESIGN.md): compiler-style architecture and development notes.
 - [`references/`](references/): detailed references on environment, OMR, facts, review, and delivery.
-- Before running tests, install the development dependencies with `python -m pip install -e ".[dev]"`; then run `python -m pytest tests -q`.
+- Install dev dependencies with `python -m pip install -e ".[dev]"`; run tests with `python -m pytest tests -q -p no:cacheprovider`.
 - When filing an issue, include the page/measure number, the corresponding comparison page, and that page's OMR `reading.json`; do not attach local configuration such as `env.local.json`.
+
+---
 
 ## License and acknowledgments
 
 This project is released under the [MIT License](LICENSE).
 
-OMR is performed by **[copisteria](https://github.com/kobimusic/copisteria)** (KobiMusic, Apache-2.0); this project handles the merging, structural repair, rendering, and review that follow. Thanks to the upstream authors for open-sourcing their work — see [`NOTICE`](NOTICE) for attribution. `.mscz` and PDF generation use MuseScore 4; PDF page processing uses poppler.
+OMR is performed by **[copisteria](https://github.com/kobimusic/copisteria)** (KobiMusic, Apache-2.0); this project handles the non-invasive hooks, merging, compiler-grade structural and display-layer repair, interactive review, and delivery. Thanks to the upstream authors for open-sourcing their work — see [`NOTICE`](NOTICE) for attribution. `.mscz`, PDF, and MIDI export use MuseScore 4; PDF page processing and vector forensics use poppler.

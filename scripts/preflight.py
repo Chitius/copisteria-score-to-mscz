@@ -198,6 +198,78 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
     return checks
 
 
+def doctor_hints(checks: list[Check], *, platform: str | None = None) -> list[str]:
+    """Return read-only, OS-specific remediation commands for failed or optional checks."""
+    plat = (platform or sys.platform).lower()
+    by_name = {c.name: c for c in checks}
+    hints: list[str] = []
+
+    if (c := by_name.get("scorepipe import")) and not c.ok:
+        hints.append(
+            "Install scorepipe in editable mode:\n"
+            "  python -m pip install -e ."
+        )
+
+    cop_src = by_name.get("copisteria source")
+    cop_imp = by_name.get("copisteria import")
+    if (cop_src and not cop_src.ok) or (cop_imp and not cop_imp.ok):
+        py_bin = (
+            r"path\to\.venv-copisteria\Scripts\python.exe"
+            if plat.startswith("win")
+            else "path/to/.venv-copisteria/bin/python"
+        )
+        hints.append(
+            "Set up upstream copisteria (Python 3.12+ recommended) and record paths:\n"
+            "  git clone https://github.com/kobimusic/copisteria.git\n"
+            "  # create copisteria venv and install per upstream README, then run:\n"
+            f'  python scripts/preflight.py --omr-python "{py_bin}" --repo "path/to/copisteria" --save env.local.json'
+        )
+
+    if (c := by_name.get("copisteria weights")) and not c.ok:
+        hints.append(
+            "Download upstream copisteria model weights (.pt) into <copisteria>/models/ per upstream docs."
+        )
+
+    ms = by_name.get("MuseScore 4")
+    if ms and not ms.ok:
+        if plat.startswith("win"):
+            install_cmd = "  winget install Musescore.Musescore"
+        elif plat == "darwin":
+            install_cmd = "  brew install --cask musescore"
+        else:
+            install_cmd = "  # install MuseScore 4 via your distro package manager or AppImage"
+        hints.append(
+            "Install MuseScore 4 (or pass --musicxml-only for MusicXML-only delivery):\n"
+            f"{install_cmd}\n"
+            '  # if installed in a custom folder, pass --musescore "path/to/MuseScore4" --save env.local.json'
+        )
+
+    missing_poppler = [
+        name
+        for name in ("pdfinfo", "pdftoppm", "pdfimages", "pdftotext", "pdftocairo")
+        if (c := by_name.get(name)) and not c.ok
+    ]
+    if missing_poppler:
+        if plat.startswith("win"):
+            poppler_cmd = "  winget install oschwartz10612.Poppler   # or: conda install -c conda-forge poppler"
+        elif plat == "darwin":
+            poppler_cmd = "  brew install poppler"
+        else:
+            poppler_cmd = "  sudo apt install poppler-utils"
+        hints.append(
+            f"Install poppler utilities (missing: {', '.join(missing_poppler)}):\n"
+            f"{poppler_cmd}"
+        )
+
+    if not any(c.required and not c.ok for c in checks):
+        hints.append(
+            "Smoke test on page 1 of a sample PDF:\n"
+            '  python scripts/convert.py "score.pdf" --range 1-1 --outdir "out/smoke"\n'
+            '  python scripts/review.py "score.pdf" --pages "out/smoke/work/copisteria" --skip-facts --outdir "review/smoke"'
+        )
+    return hints
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe the copisteria-score-to-mscz environment without changing it")
     parser.add_argument("--repo", help="copisteria source checkout")
@@ -219,6 +291,11 @@ def main(argv: list[str] | None = None) -> int:
         "--musicxml-only",
         action="store_true",
         help="allow missing MuseScore; OMR weights, pdfinfo and pdftoppm are still required",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="print OS-specific installation/setup commands for missing tools (still read-only)",
     )
     args = parser.parse_args(argv)
 
@@ -251,6 +328,12 @@ def main(argv: list[str] | None = None) -> int:
         }
         Path(args.save).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"saved: {args.save}", file=human)
+    if args.doctor:
+        hints = doctor_hints(checks)
+        if hints:
+            print("\ndoctor recommendations (read-only; nothing was installed):", file=human)
+            for idx, hint in enumerate(hints, start=1):
+                print(f"{idx}. {hint}", file=human)
     if missing:
         print("missing required: " + ", ".join(missing), file=human)
         return 1

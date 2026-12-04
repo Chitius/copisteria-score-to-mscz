@@ -73,7 +73,8 @@ glyphs intact on a GBK console and works for the subcommands that have no `-o` o
 | Systems and numbered measure cells of a page (barline x positions) | `measures` | `--pages-dir review/facts --page N --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria [--pdf score.pdf --printed-offset 1] [--json -o page-N.layout.json]` |
 | Which system / staff / measure a page coordinate is in | `place` | `--pages-dir review/facts --page N --dets-dir ... --musicxml-dir ... [--pdf score.pdf] (--bbox "X0,Y0,X1,Y1" \| --x X --y Y \| --points "x,y;x,y") [--placement above\|below] [--json]` |
 | Coarse X+Y coordinate lookup | `grid` | `--pages-dir ... --page N [--step 100] -o grid.png` |
-| Zoomed visual check | `crop` | `--pages-dir ... --page N (--bbox "X0,Y0,X1,Y1" \| --system N) --zoom 2 -o crop.png` |
+| Zoomed visual check (with optional 5-line color staff guides) | `crop` | `--pages-dir ... --page N (--bbox "X0,Y0,X1,Y1" \| --system N) --zoom 2 [--staff-guides] -o crop.png` |
+| Flagged-measure triage packets (clean + staff-guide crops & XML context for P0/P1 bars only) | `triage` | `--musicxml score.musicxml [--sheets-dir review/sheets] [--report review-report.json] [--selection triage-selection.json] [--measures "79,90-91"] -o review/triage` |
 | One measure of the **delivered** score, from the proof sheets' paginated render | `crop` / `atlas` | `crop --render-dir review/score/review/sheets/_render/_score --measure N --zoom 2 -o m.png`; `atlas --render-dir ... [--pages-dir ...]` lists every measure's box (that render is a 30-inch page: do not guess windows on it) |
 | Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
