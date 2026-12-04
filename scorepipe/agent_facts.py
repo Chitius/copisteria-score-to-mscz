@@ -268,18 +268,28 @@ def validate_agent_facts(
         old = correction.get("from")
         new = correction.get("to")
         kind = correction.get("kind")
-        if kind not in (None, "pitch", "octave", "duration", "delete"):
-            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete")
-        if not isinstance(old, str) or not old.strip():
-            problems.append(f"{prefix}: from must be a non-empty pitch")
-        if kind == "delete":
-            if new is not None:
-                problems.append(f"{prefix}: delete correction must not specify to")
+        if kind not in (None, "pitch", "octave", "duration", "delete", "add", "measure-replace"):
+            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add/measure-replace")
+        if kind == "measure-replace":
+            from .corrections import _validate_measure_replace_spec
+
+            problems.extend(_validate_measure_replace_spec(correction, prefix, None, None))
+        elif kind == "add":
+            if not isinstance(correction.get("pitch"), str) or not correction["pitch"].strip():
+                problems.append(f"{prefix}: add correction needs pitch")
+            if new is not None or old is not None:
+                problems.append(f"{prefix}: add correction names pitch, not from/to")
         else:
-            if not isinstance(new, str) or not new.strip():
-                problems.append(f"{prefix}: to must be a non-empty pitch")
-            if old and new and old.strip().upper() == new.strip().upper():
-                problems.append(f"{prefix}: from and to are identical")
+            if not isinstance(old, str) or not old.strip():
+                problems.append(f"{prefix}: from must be a non-empty pitch")
+            if kind == "delete":
+                if new is not None:
+                    problems.append(f"{prefix}: delete correction must not specify to")
+            else:
+                if not isinstance(new, str) or not new.strip():
+                    problems.append(f"{prefix}: to must be a non-empty pitch")
+                if old and new and old.strip().upper() == new.strip().upper():
+                    problems.append(f"{prefix}: from and to are identical")
         # ``scorepipe.corrections.validate_corrections`` refuses an anchor without both fields, so
         # a proposal that omits them can never be accepted: report it here, not at apply time.
         beat = correction.get("beat")

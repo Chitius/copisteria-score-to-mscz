@@ -18,9 +18,13 @@ from .notation_patches.common import (
     _resolve_patch_part,
 )
 
-CORRECTION_KINDS = {"pitch", "octave", "duration", "delete", "add"}
+CORRECTION_KINDS = {"pitch", "octave", "duration", "delete", "add", "measure-replace"}
 _PITCH_RE = re.compile(r"^([A-Ga-g])(#{1,2}|b{1,2})?(-?\d+)$")
 _DURATION_RE = re.compile(r"^([A-Za-z0-9]+)(\.*)$")
+_TUPLET_RE = re.compile(r"^(\d+)\s*:\s*(\d+)$")
+_VALID_ACCIDENTALS = {"sharp", "flat", "natural", "double-sharp", "flat-flat"}
+_VALID_TIES = {"start", "stop", "both"}
+_MAX_DIVISIONS = 20160
 _ACCIDENTAL_TEXT = {
     -2: "flat-flat",
     -1: "flat",
@@ -93,10 +97,472 @@ def _parse_duration(value) -> tuple[str, int, Fraction] | None:
     return note_type, dots, base * multiplier
 
 
+def _parse_tuplet(value) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return None
+    match = _TUPLET_RE.match(value.strip())
+    if not match:
+        return None
+    actual, normal = int(match.group(1)), int(match.group(2))
+    if actual < 2 or normal < 1:
+        return None
+    return actual, normal
+
+
+def _event_quarters(event: dict, expected_quarters: Fraction) -> Fraction | None:
+    if event.get("grace"):
+        return Fraction(0)
+    raw_dur = event.get("duration")
+    if isinstance(raw_dur, str) and raw_dur.strip().lower() == "measure":
+        if not event.get("rest"):
+            return None
+        return expected_quarters
+    parsed = _parse_duration(raw_dur)
+    if parsed is None:
+        return None
+    quarters = parsed[2]
+    if event.get("tuplet") is not None:
+        ratio = _parse_tuplet(event.get("tuplet"))
+        if ratio is None:
+            return None
+        quarters = quarters * Fraction(ratio[1], ratio[0])
+    return quarters
+
+
+def _validate_measure_replace_spec(
+    correction: dict,
+    prefix: str,
+    doc: Document | None,
+    part: ElementTree.Element | None,
+) -> list[str]:
+    """Validate structured voices/events and enforce exact beat conservation."""
+    problems: list[str] = []
+    if correction.get("from") is not None or correction.get("to") is not None:
+        problems.append(f"{prefix}: measure-replace uses voices, not from/to")
+    voices = correction.get("voices")
+    if not isinstance(voices, list) or not voices:
+        problems.append(f"{prefix}: measure-replace requires a non-empty voices array")
+        return problems
+
+    expected_quarters: Fraction | None = None
+    old_divisions: int | None = None
+    if doc is not None and part is not None:
+        measures = doc.part_measures(part)
+        m_num = correction.get("measure")
+        if _positive_integer(m_num) and 1 <= m_num <= len(measures):
+            measure_el = measures[m_num - 1]
+            beats, beat_type = doc.effective_time_signature(measure_el, part)
+            if beats > 0 and beat_type > 0:
+                expected_quarters = Fraction(int(round(beats)) * 4, int(round(beat_type)))
+            old_divisions = max(1, int(round(doc.effective_divisions(measure_el, part))))
+
+    seen_voices: set[str] = set()
+    needed_denoms: list[int] = []
+    for v_idx, v_obj in enumerate(voices):
+        v_pref = f"{prefix}.voices[{v_idx}]"
+        if not isinstance(v_obj, dict):
+            problems.append(f"{v_pref}: must be an object")
+            continue
+        vid = v_obj.get("voice")
+        if isinstance(vid, bool) or not isinstance(vid, (int, str)) or not str(vid).strip():
+            problems.append(f"{v_pref}: voice must be a positive integer or non-empty string")
+            continue
+        vid_str = str(vid).strip()
+        if vid_str in seen_voices:
+            problems.append(f"{v_pref}: duplicate voice {vid_str!r}")
+        seen_voices.add(vid_str)
+        events = v_obj.get("events")
+        if not isinstance(events, list) or not events:
+            problems.append(f"{v_pref}: events must be a non-empty array")
+            continue
+
+        voice_total = Fraction(0)
+        voice_valid = True
+        for e_idx, ev in enumerate(events):
+            e_pref = f"{v_pref}.events[{e_idx}]"
+            if not isinstance(ev, dict):
+                problems.append(f"{e_pref}: must be an object")
+                voice_valid = False
+                continue
+            is_rest = bool(ev.get("rest"))
+            has_pitch = ev.get("pitch") is not None
+            has_pitches = ev.get("pitches") is not None
+            modes = int(is_rest) + int(has_pitch) + int(has_pitches)
+            if modes != 1:
+                problems.append(f"{e_pref}: specify exactly one of rest=true, pitch, or pitches")
+                voice_valid = False
+            elif has_pitch and _parse_pitch(ev.get("pitch")) is None:
+                problems.append(f"{e_pref}: invalid pitch {ev.get('pitch')!r}")
+                voice_valid = False
+            elif has_pitches:
+                plist = ev.get("pitches")
+                if not isinstance(plist, list) or not plist or any(_parse_pitch(p) is None for p in plist):
+                    problems.append(f"{e_pref}: pitches must be a non-empty array of valid pitches")
+                    voice_valid = False
+            if ev.get("tuplet") is not None and _parse_tuplet(ev.get("tuplet")) is None:
+                problems.append(f"{e_pref}: tuplet must be 'actual:normal' like '5:4'")
+                voice_valid = False
+            if ev.get("accidental") is not None and ev.get("accidental") not in _VALID_ACCIDENTALS:
+                problems.append(f"{e_pref}: unsupported accidental {ev.get('accidental')!r}")
+                voice_valid = False
+            if ev.get("tie") is not None and ev.get("tie") not in _VALID_TIES:
+                problems.append(f"{e_pref}: tie must be start/stop/both")
+                voice_valid = False
+
+            raw_dur = ev.get("duration")
+            if ev.get("grace"):
+                if raw_dur is not None and _parse_duration(raw_dur) is None:
+                    problems.append(f"{e_pref}: invalid grace duration {raw_dur!r}")
+                    voice_valid = False
+            elif isinstance(raw_dur, str) and raw_dur.strip().lower() == "measure":
+                if not is_rest:
+                    problems.append(f"{e_pref}: duration='measure' is only valid for rests")
+                    voice_valid = False
+                elif expected_quarters is not None:
+                    voice_total += expected_quarters
+                    needed_denoms.append(expected_quarters.denominator)
+            else:
+                q = _event_quarters(ev, expected_quarters or Fraction(4))
+                if q is None or q <= 0:
+                    problems.append(f"{e_pref}: invalid duration {raw_dur!r}")
+                    voice_valid = False
+                else:
+                    voice_total += q
+                    needed_denoms.append(q.denominator)
+
+        if voice_valid and expected_quarters is not None and not correction.get("allow_incomplete"):
+            if voice_total != expected_quarters:
+                diff = voice_total - expected_quarters
+                diff_str = f"+{diff}" if diff > 0 else str(diff)
+                problems.append(
+                    f"{v_pref}: voice {vid_str!r} totals {voice_total} quarter(s), "
+                    f"expected {expected_quarters} (diff {diff_str})"
+                )
+
+    if old_divisions is not None and needed_denoms and not problems:
+        factor = 1
+        for denom in needed_denoms:
+            tick_frac = Fraction(old_divisions * factor, denom)
+            if tick_frac.denominator != 1:
+                factor *= tick_frac.denominator
+        if old_divisions * factor > _MAX_DIVISIONS:
+            problems.append(
+                f"{prefix}: required divisions {old_divisions * factor} exceeds limit {_MAX_DIVISIONS}"
+            )
+    return problems
+
+
+def _required_divisions_factor(
+    voices: list[dict], old_divisions: int, expected_quarters: Fraction
+) -> int:
+    factor = 1
+    for v_obj in voices:
+        for ev in v_obj.get("events") or []:
+            q = _event_quarters(ev, expected_quarters)
+            if q is None or q == 0:
+                continue
+            ticks = q * old_divisions * factor
+            if ticks.denominator != 1:
+                factor *= ticks.denominator
+    return factor
+
+
+def _scale_measure_divisions(
+    doc: Document,
+    part: ElementTree.Element,
+    measure_idx: int,
+    old_divisions: int,
+    factor: int,
+) -> int:
+    """Multiply local ``measure`` divisions by ``factor`` while preserving subsequent measures."""
+    if factor <= 1:
+        return old_divisions
+    measures = doc.part_measures(part)
+    measure = measures[measure_idx]
+    new_divisions = old_divisions * factor
+
+    for child in measure:
+        if child.tag in ("note", "backup", "forward"):
+            dur_el = child.find("duration")
+            if dur_el is not None and dur_el.text and dur_el.text.strip().isdigit():
+                dur_el.text = str(int(dur_el.text.strip()) * factor)
+        elif child.tag == "direction":
+            off_el = child.find("offset")
+            if off_el is not None and off_el.text:
+                try:
+                    off_el.text = str(int(off_el.text.strip()) * factor)
+                except ValueError:
+                    pass
+
+    attrs = measure.find("attributes")
+    if attrs is None:
+        attrs = ElementTree.Element("attributes")
+        measure.insert(0, attrs)
+    div_el = attrs.find("divisions")
+    if div_el is None:
+        div_el = ElementTree.Element("divisions")
+        attrs.insert(0, div_el)
+    div_el.text = str(new_divisions)
+
+    if measure_idx + 1 < len(measures):
+        next_measure = measures[measure_idx + 1]
+        if next_measure.find("attributes/divisions") is None:
+            next_attrs = next_measure.find("attributes")
+            if next_attrs is None:
+                next_attrs = ElementTree.Element("attributes")
+                next_measure.insert(0, next_attrs)
+            next_div = ElementTree.Element("divisions")
+            next_div.text = str(old_divisions)
+            next_attrs.insert(0, next_div)
+
+    doc.invalidate()
+    return new_divisions
+
+
+def _build_voice_notes(
+    voice_spec: dict,
+    *,
+    staff: str,
+    divisions: int,
+    expected_quarters: Fraction,
+) -> tuple[list[ElementTree.Element], int]:
+    """Compile one structured voice into MusicXML ``<note>`` elements and total tick length."""
+    voice_id = str(voice_spec["voice"]).strip()
+    events = list(voice_spec["events"])
+    elements: list[ElementTree.Element] = []
+    total_ticks = 0
+
+    for idx, ev in enumerate(events):
+        is_grace = bool(ev.get("grace"))
+        is_rest = bool(ev.get("rest"))
+        tuplet_ratio = _parse_tuplet(ev.get("tuplet"))
+        raw_dur = ev.get("duration")
+        is_measure_rest = is_rest and isinstance(raw_dur, str) and raw_dur.strip().lower() == "measure"
+
+        if is_grace:
+            ticks = 0
+            parsed_dur = _parse_duration(raw_dur) if raw_dur else ("eighth", 0, Fraction(1, 2))
+        else:
+            quarters = _event_quarters(ev, expected_quarters)
+            assert quarters is not None
+            ticks_frac = quarters * divisions
+            assert ticks_frac.denominator == 1
+            ticks = int(ticks_frac)
+            parsed_dur = None if is_measure_rest else _parse_duration(raw_dur)
+
+        # Infer tuplet start/stop from contiguous equal-ratio runs unless explicitly flagged.
+        tuplet_start = bool(ev.get("tuplet_start"))
+        tuplet_stop = bool(ev.get("tuplet_stop"))
+        if tuplet_ratio is not None and not is_grace:
+            prev_ratio = _parse_tuplet(events[idx - 1].get("tuplet")) if idx > 0 else None
+            prev_stopped = bool(events[idx - 1].get("tuplet_stop")) if idx > 0 else False
+            next_ratio = _parse_tuplet(events[idx + 1].get("tuplet")) if idx + 1 < len(events) else None
+            next_started = bool(events[idx + 1].get("tuplet_start")) if idx + 1 < len(events) else False
+            if prev_ratio != tuplet_ratio or prev_stopped:
+                tuplet_start = True
+            if next_ratio != tuplet_ratio or next_started:
+                tuplet_stop = True
+
+        if is_rest:
+            note = ElementTree.Element("note")
+            rest_el = ElementTree.SubElement(note, "rest")
+            if is_measure_rest:
+                rest_el.set("measure", "yes")
+            ElementTree.SubElement(note, "duration").text = str(ticks)
+            ElementTree.SubElement(note, "voice").text = voice_id
+            if parsed_dur is not None:
+                ElementTree.SubElement(note, "type").text = parsed_dur[0]
+                for _ in range(parsed_dur[1]):
+                    ElementTree.SubElement(note, "dot")
+            if tuplet_ratio is not None:
+                tm = ElementTree.SubElement(note, "time-modification")
+                ElementTree.SubElement(tm, "actual-notes").text = str(tuplet_ratio[0])
+                ElementTree.SubElement(tm, "normal-notes").text = str(tuplet_ratio[1])
+            ElementTree.SubElement(note, "staff").text = staff
+            if tuplet_start or tuplet_stop:
+                notations = ElementTree.SubElement(note, "notations")
+                if tuplet_start:
+                    ElementTree.SubElement(notations, "tuplet", {"type": "start", "number": "1"})
+                if tuplet_stop:
+                    ElementTree.SubElement(notations, "tuplet", {"type": "stop", "number": "1"})
+            elements.append(note)
+            total_ticks += ticks
+            continue
+
+        pitches = list(ev["pitches"]) if ev.get("pitches") is not None else [ev["pitch"]]
+        tie_mode = ev.get("tie")
+        acc_text = ev.get("accidental")
+        for p_idx, pitch_str in enumerate(pitches):
+            parsed_pitch = _parse_pitch(pitch_str)
+            assert parsed_pitch is not None
+            note = ElementTree.Element("note")
+            if is_grace:
+                ElementTree.SubElement(note, "grace")
+            if p_idx > 0:
+                ElementTree.SubElement(note, "chord")
+            pitch_el = ElementTree.SubElement(note, "pitch")
+            ElementTree.SubElement(pitch_el, "step").text = parsed_pitch[0]
+            if parsed_pitch[1]:
+                ElementTree.SubElement(pitch_el, "alter").text = str(parsed_pitch[1])
+            ElementTree.SubElement(pitch_el, "octave").text = str(parsed_pitch[2])
+            if not is_grace:
+                ElementTree.SubElement(note, "duration").text = str(ticks)
+            if tie_mode in ("stop", "both"):
+                ElementTree.SubElement(note, "tie", {"type": "stop"})
+            if tie_mode in ("start", "both"):
+                ElementTree.SubElement(note, "tie", {"type": "start"})
+            ElementTree.SubElement(note, "voice").text = voice_id
+            if parsed_dur is not None:
+                ElementTree.SubElement(note, "type").text = parsed_dur[0]
+                for _ in range(parsed_dur[1]):
+                    ElementTree.SubElement(note, "dot")
+            if acc_text and p_idx == 0:
+                ElementTree.SubElement(note, "accidental").text = acc_text
+            if tuplet_ratio is not None and not is_grace:
+                tm = ElementTree.SubElement(note, "time-modification")
+                ElementTree.SubElement(tm, "actual-notes").text = str(tuplet_ratio[0])
+                ElementTree.SubElement(tm, "normal-notes").text = str(tuplet_ratio[1])
+            ElementTree.SubElement(note, "staff").text = staff
+            need_notations = bool(tie_mode) or (p_idx == 0 and (tuplet_start or tuplet_stop))
+            if need_notations:
+                notations = ElementTree.SubElement(note, "notations")
+                if tie_mode in ("stop", "both"):
+                    ElementTree.SubElement(notations, "tied", {"type": "stop"})
+                if tie_mode in ("start", "both"):
+                    ElementTree.SubElement(notations, "tied", {"type": "start"})
+                if p_idx == 0 and tuplet_start:
+                    ElementTree.SubElement(notations, "tuplet", {"type": "start", "number": "1"})
+                if p_idx == 0 and tuplet_stop:
+                    ElementTree.SubElement(notations, "tuplet", {"type": "stop", "number": "1"})
+            elements.append(note)
+        total_ticks += ticks
+
+    return elements, total_ticks
+
+
+def _apply_measure_replace(
+    doc: Document,
+    part: ElementTree.Element,
+    correction: dict,
+) -> None:
+    """Replace all note/rest voices on one target staff of one measure, preserving sibling staves."""
+    from .core.measure_edit import duration_beats, insert_at_onset, onset_of
+
+    measure_idx = int(correction["measure"]) - 1
+    measures = doc.part_measures(part)
+    measure = measures[measure_idx]
+    target_staff = str(correction["staff"])
+    beats, beat_type = doc.effective_time_signature(measure, part)
+    expected_quarters = Fraction(int(round(beats)) * 4, int(round(beat_type)))
+    old_divisions = max(1, int(round(doc.effective_divisions(measure, part))))
+
+    factor = _required_divisions_factor(correction["voices"], old_divisions, expected_quarters)
+    divisions = _scale_measure_divisions(doc, part, measure_idx, old_divisions, factor)
+    onsets = onset_of(measure, float(divisions))
+
+    leading_meta: list[ElementTree.Element] = []
+    trailing_barlines: list[ElementTree.Element] = []
+    mid_attributes: list[tuple[float, ElementTree.Element]] = []
+    directions: list[tuple[float, str, ElementTree.Element]] = []
+    preserved_notes: dict[tuple[str, str], list[tuple[float, ElementTree.Element]]] = {}
+
+    for child in list(measure):
+        onset = onsets.get(id(child), 0.0)
+        if child.tag in ("print", "sound"):
+            leading_meta.append(child)
+        elif child.tag == "barline":
+            if child.get("location") == "left":
+                leading_meta.append(child)
+            else:
+                trailing_barlines.append(child)
+        elif child.tag == "attributes":
+            if onset <= 1e-6:
+                leading_meta.append(child)
+            else:
+                mid_attributes.append((onset, child))
+        elif child.tag == "direction":
+            dir_staff = (child.findtext("staff") or "1").strip()
+            directions.append((onset, dir_staff, child))
+        elif child.tag == "note":
+            note_staff = (child.findtext("staff") or "1").strip()
+            if note_staff == target_staff:
+                continue
+            note_voice = (child.findtext("voice") or "1").strip()
+            preserved_notes.setdefault((note_staff, note_voice), []).append((onset, child))
+
+    # Build sequential voice blocks: (staff_str, voice_str, elements, end_ticks)
+    blocks: list[tuple[str, str, list[ElementTree.Element], int]] = []
+    for v_spec in correction["voices"]:
+        vid = str(v_spec["voice"]).strip()
+        elems, end_ticks = _build_voice_notes(
+            v_spec,
+            staff=target_staff,
+            divisions=divisions,
+            expected_quarters=expected_quarters,
+        )
+        blocks.append((target_staff, vid, elems, end_ticks))
+
+    for (p_staff, p_voice), items in preserved_notes.items():
+        seq: list[ElementTree.Element] = []
+        cursor = 0
+        for onset_beats, note_el in items:
+            target_tick = int(round(onset_beats * divisions))
+            is_chord = note_el.find("chord") is not None
+            is_grace = note_el.find("grace") is not None
+            if not is_chord and target_tick > cursor:
+                fwd = ElementTree.Element("forward")
+                ElementTree.SubElement(fwd, "duration").text = str(target_tick - cursor)
+                ElementTree.SubElement(fwd, "voice").text = p_voice
+                ElementTree.SubElement(fwd, "staff").text = p_staff
+                seq.append(fwd)
+                cursor = target_tick
+            seq.append(note_el)
+            if not is_chord and not is_grace:
+                cursor += int(round(duration_beats(note_el, float(divisions)) * divisions))
+        blocks.append((p_staff, p_voice, seq, cursor))
+
+    def _sort_key(item: tuple[str, str, list, int]) -> tuple[int, int, str]:
+        s_val = int(item[0]) if item[0].isdigit() else 999
+        v_val = int(item[1]) if item[1].isdigit() else 999
+        return (s_val, v_val, item[1])
+
+    blocks.sort(key=_sort_key)
+
+    # Re-attach mid-bar attributes and directions onto the first block of their staff (or first block).
+    for onset, attr_el in mid_attributes:
+        if blocks:
+            insert_at_onset(blocks[0][2], attr_el, onset, float(divisions))
+    for onset, dir_staff, dir_el in directions:
+        host = next((blk for blk in blocks if blk[0] == dir_staff), blocks[0] if blocks else None)
+        if host is not None:
+            insert_at_onset(host[2], dir_el, onset, float(divisions))
+
+    for child in list(measure):
+        measure.remove(child)
+    for elem in leading_meta:
+        measure.append(elem)
+    prev_ticks = 0
+    for idx, (_st, _vo, elems, end_ticks) in enumerate(blocks):
+        if idx > 0 and prev_ticks > 0:
+            backup = ElementTree.Element("backup")
+            ElementTree.SubElement(backup, "duration").text = str(prev_ticks)
+            measure.append(backup)
+        for elem in elems:
+            measure.append(elem)
+        prev_ticks = end_ticks
+    for elem in trailing_barlines:
+        measure.append(elem)
+    doc.invalidate()
+
+
 def _resolve_kind(correction: dict) -> str | None:
     kind = correction.get("kind")
     if kind is not None:
         return kind if kind in CORRECTION_KINDS else None
+    if correction.get("voices") is not None:
+        return "measure-replace"
     if _parse_pitch(correction.get("from")) and _parse_pitch(correction.get("to")):
         return "pitch"
     if _parse_duration(correction.get("from")) and _parse_duration(correction.get("to")):
@@ -406,14 +872,16 @@ def validate_corrections(
 
         raw_kind = correction.get("kind")
         if raw_kind is not None and raw_kind not in CORRECTION_KINDS:
-            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add")
+            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add/measure-replace")
         kind = _resolve_kind(correction)
         if kind is None:
             problems.append(
                 f"{prefix}: from/to must be valid pitches (for pitch/octave) or note types (for duration)"
             )
         else:
-            if kind == "add":
+            if kind == "measure-replace":
+                problems.extend(_validate_measure_replace_spec(correction, prefix, doc, part))
+            elif kind == "add":
                 if _parse_pitch(correction.get("pitch")) is None:
                     problems.append(f"{prefix}: add correction needs pitch, e.g. D3")
                 if not correction.get("chord") and _parse_duration(correction.get("duration")) is None:
@@ -452,6 +920,8 @@ def validate_corrections(
             problems.append(f"{prefix}: evidence is required")
 
         if doc is not None and len(problems) == first_problem:
+            if kind == "measure-replace":
+                continue
             if kind == "add":
                 _matches, _part, _divisions, add_problems = _add_anchor(correction, doc)
                 problems.extend(f"{prefix}: {problem}" for problem in add_problems)
@@ -477,7 +947,7 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
         return 0
     # ``add`` entries are checked one at a time below: a chord member may join a note that an
     # earlier entry of this list writes, which the tree does not hold yet.
-    others = [item for item in accepted if _resolve_kind(item) != "add"]
+    others = [item for item in accepted if _resolve_kind(item) not in ("add", "measure-replace")]
     problems = validate_corrections(others, doc, require_acceptance=True)
     if problems:
         raise ValueError("; ".join(problems))
@@ -486,6 +956,15 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     for correction in accepted:
         kind = _resolve_kind(correction)
         assert kind is not None
+        if kind == "measure-replace":
+            problems = validate_corrections([correction], doc, require_acceptance=True)
+            if problems:
+                raise ValueError("; ".join(problems))
+            _part_id, part, _part_problems = _resolve_patch_part(correction, doc, "correction")
+            assert part is not None
+            _apply_measure_replace(doc, part, correction)
+            changed += 1
+            continue
         if kind == "add":
             # Validated again on the tree as it is now: a chord member may be added to a note an
             # earlier entry of this list has just written.
@@ -551,6 +1030,39 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
         kind = _resolve_kind(correction)
         if kind is None:
             problems.append(f"{prefix}: unsupported correction kind")
+            continue
+        if kind == "measure-replace":
+            _part_id, part, part_problems = _resolve_patch_part(correction, doc, prefix)
+            if part_problems or part is None:
+                problems.extend(part_problems)
+                continue
+            measures = doc.part_measures(part)
+            m_num = correction["measure"]
+            if not (1 <= m_num <= len(measures)):
+                problems.append(f"{prefix}: measure {m_num} exceeds {len(measures)}")
+                continue
+            measure = measures[m_num - 1]
+            divisions = doc.effective_divisions(measure, part)
+            target_staff = str(correction["staff"])
+            actual_pitches = {
+                _pitch_name(ev.element)
+                for ev in doc.events(measure, divisions)
+                if not ev.rest and ev.staff == target_staff
+            }
+            expected_pitches: set[str] = set()
+            for v_spec in correction.get("voices") or []:
+                for ev in v_spec.get("events") or []:
+                    if ev.get("rest"):
+                        continue
+                    for p in (ev.get("pitches") or [ev.get("pitch")]):
+                        parsed = _parse_pitch(p)
+                        if parsed is not None:
+                            expected_pitches.add(_format_pitch(*parsed))
+            missing = sorted(expected_pitches - actual_pitches)
+            if missing:
+                problems.append(
+                    f"{prefix}: measure-replace pitches {missing} missing at m{m_num} staff {target_staff}"
+                )
             continue
         if kind == "delete":
             matches, _part, _divisions = _find_targets(
