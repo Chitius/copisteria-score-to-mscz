@@ -693,8 +693,10 @@ def _detail_lines(detail: dict | None) -> list[str]:
             counts = f"printed {row['printed_noteheads']} / detections {row['note_detections']}"
             if row.get("score_notes") is not None:
                 counts += f" / score {row['score_notes']}"
-                if row.get("lost_after_detection"):
-                    counts += f" ({row['lost_after_detection']} lost after detection)"
+                if row.get("still_missing"):
+                    counts += f" ({row['still_missing']} still missing from the score)"
+                else:
+                    counts += " (every printed notehead is in the score)"
             lines.append(
                 f"  p{row['page']:02d}: {row['noteheads_without_detection']} printed notehead(s) "
                 f"without a detection, {row['detections_without_notehead']} detection(s) without "
@@ -715,10 +717,24 @@ def _detail_lines(detail: dict | None) -> list[str]:
             f"    p{item['page']:02d} x={item['x']} y={item['y']} {' '.join(item['codepoints'])}"
             f"{missing}  {where}  bbox {item['bbox']}"
         )
-    if detail["unmatched"]:
+    for row in detail.get("measures_short") or []:
         lines.append(
-            "  each line above is printed on the page but absent from the OMR output: confirm it "
-            "with a crop, then add it with an accepted correction"
+            f"    m{row['measure']} staff {row['staff']}: the OMR detected {row['detections']} note(s) "
+            f"there but the score holds {row['score_notes']}"
+        )
+    if detail.get("measures_short"):
+        lines.append("  the lines just above were detected but did not reach the score; compare the measure with a crop")
+    if detail["unmatched"]:
+        still = sum(max(0, int(row.get("still_missing") or 0)) for row in detail["pages"])
+        lines.append(
+            "  each line above is printed on the page but was not detected by the OMR"
+            + (
+                "; the page totals say note(s) are still missing from the score: confirm one "
+                "with a crop, then add it with an accepted correction"
+                if still
+                else "; the page totals say every printed notehead is now in the score"
+                " (restored by corrections)"
+            )
         )
     return lines
 

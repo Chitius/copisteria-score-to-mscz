@@ -500,7 +500,7 @@ class AddCorrectionTest(unittest.TestCase):
             + '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>'
             + _note("E", 4)
             + _note("G", 4, chord=True)
-            + '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>'
+            + '<forward><duration>4</duration><voice>1</voice></forward>'
             + "</measure>"
         )
 
@@ -528,13 +528,28 @@ class AddCorrectionTest(unittest.TestCase):
         self.assertEqual(apply_corrections(doc, [correction]), 1)
         self.assertEqual(self._pitches_at(doc, 1), ["D4"])
         self.assertEqual(verify_corrections(doc, [correction]), [])
-        # the bar's timing did not move: voice 1 still spans exactly four quarter beats
+        # the bar's timing did not move: the notes before and after keep their onsets and lengths
         spans = [
-            (event.onset, event.onset + event.duration)
+            (event.onset, event.duration)
             for event in doc.events(doc.measures()[0], 4)
-            if event.voice == "1"
+            if event.voice == "1" and not event.rest
         ]
-        self.assertEqual(spans[-1][1], 4.0)
+        self.assertEqual(sorted({span[0] for span in spans}), [0.0, 1.0, 2.0])
+        self.assertEqual({span[1] for span in spans}, {1.0})
+
+    def test_a_silent_gap_of_the_same_length_becomes_the_note(self):
+        # The OMR wrote <forward> (nothing sounds) where the print has a note.
+        doc = self._doc()
+        correction = self._add(beat=3, pitch="F4")
+        self.assertEqual(validate_corrections([correction], doc, require_acceptance=True), [])
+        self.assertEqual(apply_corrections(doc, [correction]), 1)
+        self.assertEqual(self._pitches_at(doc, 3), ["F4"])
+        added = doc.measures()[0].findall("note")[-1]
+        self.assertEqual((added.findtext("type"), added.findtext("voice"), added.findtext("staff")), ("quarter", "1", "1"))
+        self.assertEqual(doc.measures()[0].findall("forward"), [])
+        self.assertEqual(verify_corrections(doc, [correction]), [])
+        wrong = self._add(beat=3, pitch="F4", duration="eighth")
+        self.assertTrue(any("no rest or silent gap" in p for p in validate_corrections([wrong], self._doc())))
 
     def test_a_chord_member_joins_the_note_printed_at_the_anchor(self):
         doc = self._doc()

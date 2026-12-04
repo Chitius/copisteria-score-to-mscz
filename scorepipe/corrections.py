@@ -199,6 +199,7 @@ def _add_anchor(
     rests = [event for event in here if event.rest]
     problems: list[str] = []
     duration = _parse_duration(correction.get("duration")) if correction.get("duration") else None
+    forwards = _forwards_at(measure, divisions, beat, voice, duration) if duration else []
     if correction.get("chord"):
         if not notes:
             problems.append(f"no note stands at m{measure_num} beat {beat} staff {staff} to add a chord member to")
@@ -217,8 +218,11 @@ def _add_anchor(
         problems.append(f"a note already stands at m{measure_num} beat {beat} staff {staff}; use chord: true to add a member")
     if duration is None:
         problems.append("an added note that replaces a rest must name its duration")
+    elif forwards:
+        # a silent gap (<forward>) of exactly this length: the note takes its place
+        return [forwards[0]], part, divisions, []
     elif not rests:
-        problems.append(f"no rest stands at m{measure_num} beat {beat} staff {staff} to replace")
+        problems.append(f"no rest or silent gap stands at m{measure_num} beat {beat} staff {staff} to replace")
     elif not any(abs(float(event.duration) - float(duration[2])) <= 1e-6 for event in rests):
         written = ", ".join(f"{float(event.duration):g} beat(s)" for event in rests)
         problems.append(
@@ -269,9 +273,58 @@ def _apply_add(
         measure.insert(children.index(last) + 1, member)
         return
     (rest,) = targets
+    if rest.tag == "forward":
+        # A silent gap: the note is built from the gap's own duration and voice.
+        note = ElementTree.Element("note")
+        set_pitch(note)
+        for tag in ("duration", "voice"):
+            if rest.find(tag) is not None:
+                note.append(copy.deepcopy(rest.find(tag)))
+        _add_written_value(note, correction["duration"])
+        staff = ElementTree.SubElement(note, "staff")
+        staff.text = str(correction["staff"])
+        children = list(measure)
+        measure.insert(children.index(rest), note)
+        measure.remove(rest)
+        return
     set_pitch(rest)
     for old in rest.findall("rest"):
         rest.remove(old)
+
+
+def _add_written_value(note: ElementTree.Element, duration: str) -> None:
+    """Append the ``<type>`` and ``<dot>`` elements of a written duration such as ``eighth.``."""
+    parsed = _parse_duration(duration)
+    assert parsed is not None
+    ElementTree.SubElement(note, "type").text = parsed[0]
+    for _ in range(parsed[1]):
+        ElementTree.SubElement(note, "dot")
+
+
+def _forwards_at(
+    measure: ElementTree.Element, divisions: float, beat: float, voice: str | None, duration
+) -> list[ElementTree.Element] | None:
+    """``<forward>`` gaps in ``voice`` that start at ``beat``; with ``duration``, only those of
+    exactly that length.  ``None`` when ``duration`` is unknown."""
+    from .core.document import measure_slots
+
+    found = []
+    for index, onset, tag, _staff, _chord in measure_slots(measure):
+        if tag != "forward" or abs(float(onset) / divisions - beat) > 1e-6:
+            continue
+        element = measure[index]
+        if voice is not None and element.findtext("voice") not in (None, voice):
+            continue
+        if duration is not None:
+            text = element.findtext("duration")
+            try:
+                length = int(text) / divisions if text else None
+            except ValueError:
+                length = None
+            if length is None or abs(float(length) - float(duration[2])) > 1e-6:
+                continue
+        found.append(element)
+    return found if duration is not None else None
 
 
 def validate_corrections(

@@ -276,10 +276,19 @@ def run_review(
         if audit.get("available") and audit.get("total_diff"):
             dropped = audit.get("pages_with_possible_drops") or []
             missing = _missing_notehead_labels(audit)
+            still_missing = sum(
+                max(0, int(row.get("still_missing") or 0))
+                for row in ((audit.get("detail") or {}).get("pages") or [])
+            )
             located = (
-                f"; {len(missing)} printed notehead(s) have no OMR detection and are missing from "
-                f"the score at {', '.join(missing)} -- confirm with a crop and add them with "
-                "accepted corrections"
+                f"; {len(missing)} printed notehead(s) were not detected by the OMR "
+                f"({', '.join(missing)})"
+                + (
+                    f" and the page totals say {still_missing} note(s) are still missing from "
+                    "the score -- confirm with a crop and add them with accepted corrections"
+                    if still_missing
+                    else ", and the page totals say every printed notehead is now in the score"
+                )
                 if missing
                 else ""
             )

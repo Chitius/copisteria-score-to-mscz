@@ -97,6 +97,84 @@ def _group_barline_systems(
     return [(band["top"], band["bottom"], band["xs"]) for band in merged]
 
 
+def render_atlas(render_dir, *, pages_dir=None) -> dict:
+    """Measure cells of a delivered render, addressed by measure number.
+
+    The proof sheets render the delivered score once, with the scan's page and system breaks,
+    into ``<stem>_svg-N.svg`` beside ``<stem>_render-N.png`` (``render._render`` / ``_render_svg``).
+    The SVG carries every barline exactly, so this pairs the two files and numbers the cells
+    across the pages in order, giving each measure the box it occupies in the PNG.  A reviewer
+    who wants to see measure 80 of the *delivered* score reads that box instead of guessing a
+    window on a 30-inch page.
+
+    ``pages_dir`` (the per-page MusicXML) checks each page's cell count against the measures its
+    file declares; a page that disagrees is reported, and its measures keep their running number
+    with ``count_ok: false``.
+    """
+    from ..core.page_order import page_sort_key
+    from ..core.process import _PAGE_SORT_KEY  # noqa: F401  (kept for discoverability)
+
+    root = Path(render_dir)
+    svgs = sorted(root.glob("*_svg-*.svg"), key=_page_number)
+    if not svgs:
+        raise RuntimeError(f"no '*_svg-N.svg' in {root} (render the score with review_sheet.py first)")
+    ranges = {entry["page"]: entry for entry in page_measure_ranges(pages_dir)} if pages_dir else {}
+    measures: list[dict] = []
+    pages: list[dict] = []
+    number = 1
+    for svg in svgs:
+        page = _page_number(svg)
+        png = svg.with_name(svg.name.replace("_svg-", "_render-")).with_suffix(".png")
+        geometry = parse_svg_measures(svg)
+        with Image.open(png) as opened:
+            width, height = opened.size
+        scale = width / geometry["width"] if geometry.get("width") else 1.0
+        cells = [
+            (index, cell)
+            for index, system in enumerate(geometry["systems"], start=1)
+            for cell in system["cells"]
+        ]
+        expected = ranges.get(page, {}).get("measure_count") if ranges else None
+        first = number
+        for system_index, (x0, y0, x1, y1) in cells:
+            box = [round(x0 * scale, 1), round(y0 * scale, 1), round(x1 * scale, 1), round(y1 * scale, 1)]
+            measures.append(
+                {
+                    "measure": number,
+                    "page": page,
+                    "system": system_index,
+                    "image": str(png),
+                    "bbox_px": box,
+                    "bbox_space": "image-px",
+                    "dpi": round(width * 72.0 / _page_width_points(png, geometry), 2) if False else None,
+                }
+            )
+            number += 1
+        pages.append(
+            {
+                "page": page,
+                "image": str(png),
+                "svg": str(svg),
+                "size_px": [width, height],
+                "svg_units_to_px": round(scale, 4),
+                "measures": [first, number - 1] if cells else None,
+                "cells": len(cells),
+                "expected": expected,
+                "count_ok": None if expected is None else len(cells) == expected,
+            }
+        )
+    return {"render_dir": str(root), "pages": pages, "measures": measures}
+
+
+def _page_number(path) -> int:
+    match = re.search(r"-(\d+)\.svg$", Path(path).name)
+    return int(match.group(1)) if match else 0
+
+
+def _page_width_points(png, geometry) -> float:  # pragma: no cover - the PNG's pHYs is the authority
+    return 0.0
+
+
 def _collapsed_y(y: float, removed: Sequence[tuple[int, int]], margin: int = 12) -> float:
     """Map a y from the cropped page to the band-collapsed page.
 

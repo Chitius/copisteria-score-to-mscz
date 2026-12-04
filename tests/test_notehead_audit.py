@@ -169,7 +169,7 @@ class NoteheadAuditTest(unittest.TestCase):
             self.assertEqual(rep["total_diff"], 0)
             detail = rep["detail"]
             self.assertEqual(detail["pages"][0]["noteheads_without_detection"], 1)
-            self.assertEqual(detail["pages"][0]["lost_after_detection"], -1)
+            self.assertEqual(detail["pages"][0]["still_missing"], 0)  # printed 2, score 2: the rest replaced
             self.assertEqual(len(detail["unmatched"]), 1)
             placed = detail["unmatched"][0]
             self.assertEqual((placed["page"], placed["measure"]), (1, 2))

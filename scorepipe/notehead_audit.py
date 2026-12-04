@@ -190,7 +190,56 @@ def match_printed_noteheads(
     return unmatched, used.count(False), y_offset
 
 
-def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -> dict:
+def _count_score_notes(musicxml_path) -> dict[tuple[int, int], int]:
+    """Pitched notes of a score per ``(measure number, staff)``, from the merged document."""
+    counts: dict[tuple[int, int], int] = {}
+    doc = Document.load(musicxml_path)
+    for _part_id, _part, number, measure in doc.iter_part_measures():
+        for note in measure.findall("note"):
+            if note.find("rest") is not None or note.find("pitch") is None:
+                continue
+            staff = note.findtext("staff") or "1"
+            key = (int(number), int(staff) if str(staff).isdigit() else 1)
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _detections_per_cell(detections: list[dict], layout: dict) -> dict[tuple[int, int], int]:
+    """Note detections per ``(measure, staff)`` of a page layout, each box assigned to the
+    measure cell and the nearest staff band it falls in.
+
+    The layout is built on the raster the detections were made from, so both are in that
+    raster's pixels and no scaling is needed.
+    """
+    counts: dict[tuple[int, int], int] = {}
+    if layout.get("count_ok") is False:
+        return counts
+    for system in layout["systems"]:
+        bands = system.get("staff_bands_px") or []
+        for cell in system["cells"]:
+            x0, y0, x1, y1 = cell["bbox_px"]
+            for item in detections:
+                if not str(item.get("cls") or "").lower().startswith(NOTE_DETECTION_PREFIX):
+                    continue
+                bx0, by0, bx1, by1 = (float(value) for value in item["xyxy"])
+                cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
+                if not (x0 <= cx <= x1 and y0 - 4 <= cy <= y1 + 4):
+                    continue
+                staff = min(
+                    range(1, len(bands) + 1),
+                    key=lambda index: min(
+                        abs(cy - bands[index - 1][0]), abs(cy - bands[index - 1][1])
+                    ) if bands else 0,
+                    default=1,
+                )
+                key = (int(cell["measure"]), staff)
+                counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def locate_unmatched_noteheads(
+    bbox_html: str, dets_dir, *, musicxml_dir=None, score_counts: dict | None = None
+) -> dict:
     """Where the printed noteheads the OMR has no detection for sit in the score.
 
     A page count that disagrees with the score only says that *some* note is missing; pairing
@@ -198,7 +247,13 @@ def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -
     noteheads without one are placed on the page layout (system, staff, measure, estimated beat),
     using the raster the detections were made from so the cells and the boxes share one image.
     ``measure`` is ``None`` without ``musicxml_dir`` or when the page's cell count does not match
-    its MusicXML.
+    its MusicXML.  A notehead listed here was not *detected*; whether the score still lacks it is
+    a separate question answered by the page totals (corrections may have restored it).
+
+    With ``score_counts`` (pitched notes per ``(measure, staff)``, see
+    :func:`_count_score_notes`) the note detections are also counted per measure and staff, and
+    ``measures_short`` lists the cells where the OMR detected more notes than the score holds:
+    a note that was detected but did not survive into the MusicXML.
     """
     from .bbox_probe import (
         detection_image,
@@ -218,6 +273,7 @@ def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -
     ]
     pages: list[dict] = []
     unmatched_all: list[dict] = []
+    detected: dict[tuple[int, int], int] = {}
     for page, dets_path in sorted(discover_detection_paths(dets_dir).items()):
         page_words = [word for word in noteheads if word["page"] == page]
         if not page_words:
@@ -254,6 +310,9 @@ def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -
                     {key: placed.get(key) for key in ("system", "staff", "staff_position", "measure", "beat_estimate")}
                 )
             unmatched_all.append(entry)
+        if layout is not None and score_counts is not None:
+            for key, count in _detections_per_cell(detections, layout).items():
+                detected[key] = detected.get(key, 0) + count
         pages.append(
             {
                 "page": page,
@@ -268,16 +327,25 @@ def locate_unmatched_noteheads(bbox_html: str, dets_dir, *, musicxml_dir=None) -
                 "y_offset": round(y_offset, 2) if y_offset is not None else None,
             }
         )
-    return {"pages": pages, "unmatched": unmatched_all}
+    measures_short = [
+        {"measure": measure, "staff": staff, "detections": count, "score_notes": score_counts.get((measure, staff), 0)}
+        for (measure, staff), count in sorted(detected.items())
+        if count > score_counts.get((measure, staff), 0)
+    ] if score_counts is not None else []
+    return {"pages": pages, "unmatched": unmatched_all, "measures_short": measures_short}
 
 
 def _attach_score_counts(detail: dict, notes_by_page: dict[int, int]) -> None:
-    """Add each page's score note count, so a loss between detection and MusicXML is visible."""
+    """Add each page's score note count, so the page says whether a note is still missing.
+
+    The detections are the OMR's raw output; corrections may since have added printed notes, so
+    "missing" is judged between what the page prints and what the score holds.
+    """
     for row in detail["pages"]:
         score = notes_by_page.get(row["page"])
         row["score_notes"] = score
         if score is not None:
-            row["lost_after_detection"] = row["note_detections"] - score
+            row["still_missing"] = row["printed_noteheads"] - score
 
 
 def _count_musicxml_notes(
@@ -335,7 +403,10 @@ def audit_pdf_noteheads(
     report["pdf"] = str(pdf)
     if dets_dir:
         report["detail"] = locate_unmatched_noteheads(
-            result.stdout, dets_dir, musicxml_dir=pages_dir
+            result.stdout,
+            dets_dir,
+            musicxml_dir=pages_dir,
+            score_counts=_count_score_notes(musicxml_path) if musicxml_path else None,
         )
 
     if musicxml_path is not None:
