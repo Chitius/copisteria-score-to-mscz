@@ -80,7 +80,14 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 | One measure's element stream: cursor, notes, directions, backups | `events` | `--musicxml ... --measure N [--json]` |
 | Spanner start and end, in measures and beats | `spanners` | `--mscz score.mscz [--measure A-B] [--json]` |
 | Tuplet ratios the score contains | `tuplets` | `--mscz score.mscz [--json]` |
-| Vector-PDF notehead count audit (SMuFL & MScore2) | `notehead-audit` | `--pdf score.pdf [--musicxml score.musicxml --pages-dir ...] [--json]` |
+| Vector-PDF notehead count audit (SMuFL & MScore2); with `--dets-dir`, the printed noteheads the OMR never detected and their measure | `notehead-audit` | `--pdf score.pdf [--musicxml score.musicxml --pages-dir ... --dets-dir out/score/work/pages] [--json]` |
+| Inventory of the music-font glyphs a vector PDF prints; positions and measure of the rare ones | `glyphs` | `--pdf score.pdf [--page N] [--codepoints E0F5,E0F6] [--max-count 20] [--dets-dir ... --musicxml-dir ...] [--json -o glyphs.json]` |
+
+`glyphs` reads the codepoints from the text layer (exact in x) and each glyph's true y from the
+page's SVG, where every glyph is a `<use>` at its baseline; only the `<use>` elements inside the
+word's own box count, so the clefs stacked at the left margin of every system stay apart.  A word
+that carries several glyphs (a chord's noteheads, the numeral above a chord) shares one box and
+reports every baseline in it; the placed result names the staff of each.
 
 `vector-spans` reads only vector PDFs (MuseScore/Finale exports) and only with poppler; a scan
 reports `vector layer NO` and says so — that is *not* "the page has no 8va". Every span it lists is
@@ -104,6 +111,17 @@ ottavas.
   `manifest.json`'s `dpi` (default `150`). If you measure pixels on another image (e.g. a 300-DPI
   `work/pages/*.png`), you **must** declare `"bbox_space": "image-px"` on that item; never mix the
   two silently.
+
+  | Source | Units | Can be trusted in |
+  |---|---|---|
+  | `prepare`'s `page-N.png`, `crop`/`grid`/`ruler` with `--bbox-space pdf-points` | PDF points | x and y |
+  | OMR `dets*.json` boxes (`notes`, `annotate` with `--bbox-space image-px`) | pixels of the 300-DPI OMR raster | x and y, in that raster |
+  | the same boxes with `--bbox-space pdf-points` | PDF points | x and y |
+  | `words` / `pdftotext -bbox` boxes | PDF points | x only: y is the font box (81.7 pt tall on a MuseScore 3 export, 30–40 pt off on MuseScore 4) |
+  | `glyphs` positions, `vector-spans` anchors and lines | PDF points | x and y (y is the glyph's SVG baseline) |
+  | `measures` / `place` cells | PDF points | x and y once `--dets-dir` is given; without it the barlines come from ink and a dense page splits into far too many cells (`COUNT MISMATCH`, numbers withheld) |
+
+  Always pass `--dets-dir` to `measures` and `place`, whichever page image you probe.
 - **Printed credits**: Preserve printed role prefixes verbatim in `credits[].text` (e.g.
   `"Composed by: <composer>"`, `"Arranged by: <arranger>"`), and set `"justify": "left" | "center" | "right"`
   to match the page layout (left-aligned credits land in MuseScore's `poet` slot, separate from

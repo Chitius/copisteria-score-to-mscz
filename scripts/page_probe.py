@@ -16,6 +16,9 @@ Subcommands:
             does not decode (Sibelius/Finale set "8va" in a font without ToUnicode) is still
             reported, as an `ottava?` candidate paired with the glyph just before it.
   words     List PDF text-layer words with PDF-point boxes (via poppler pdftotext -bbox).
+  glyphs    Inventory of the music-font glyphs a vector PDF prints, with the positions (and,
+            with --dets-dir/--musicxml-dir, the measure) of the rare ones: parentheses, ottava
+            numerals, staccato dots, pedal marks.
   measures  Systems and numbered measure cells of a page (barline x positions).
   place     Locate page coordinate(s): system, staff, measure, estimated beat.
   survey    Compact whole-score summary (parts, meters, keys, directions, octave-shifts, tuplets).
@@ -720,6 +723,102 @@ def _detail_lines(detail: dict | None) -> list[str]:
     return lines
 
 
+def _cmd_glyphs(args: argparse.Namespace) -> int:
+    from scorepipe.glyph_inventory import glyph_report
+
+    codepoints = [
+        token.strip().lstrip("Uu+")
+        for token in re.split(r"[,\s]+", args.codepoints or "")
+        if token.strip()
+    ]
+    report = glyph_report(
+        args.pdf,
+        page=args.page,
+        codepoints=codepoints or None,
+        max_count=args.max_count,
+        with_baselines=not args.no_baselines,
+        pdftotext=args.pdftotext,
+        pdftocairo=args.pdftocairo,
+    )
+    layouts = _glyph_layouts(args, report)
+    if layouts:
+        from scorepipe.page_layout import locate
+
+        for row in report["positions"]:
+            layout = layouts.get(row["page"])
+            if layout is None or not row.get("baselines"):
+                continue
+            row["placed"] = [
+                {
+                    key: value
+                    for key, value in locate(row["x"], y, layout).items()
+                    if key in ("system", "staff", "staff_position", "measure", "beat_estimate")
+                }
+                for y in row["baselines"]
+            ]
+    report["source_pdf_sha256"] = sha256_file(args.pdf)
+    if args.json:
+        text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [
+            f"{'page ' + str(report['page']) if report['page'] else 'all pages'}: "
+            f"{report['glyph_words']} text-layer word(s) with music glyphs, {report['glyphs']} glyph(s)"
+        ]
+        for item in report["inventory"]:
+            name = item["name"] or ""
+            pages = ",".join(str(number) for number in item["pages"])
+            lines.append(f"  {item['codepoint']}  {name:26s} {item['count']:>5}  p{pages}")
+        lines.append(f"  positions of: {', '.join(report['positioned_codepoints']) or 'none'}")
+        for row in report["positions"]:
+            placed = ""
+            for spot in row.get("placed") or []:
+                if spot.get("measure") is None:
+                    continue
+                beat = f"@~{spot['beat_estimate']:g}" if spot.get("beat_estimate") is not None else ""
+                placed += f"  -> m{spot['measure']}{beat} staff {spot['staff']} ({spot['staff_position']})"
+            baselines = ",".join(f"{value:g}" for value in row.get("baselines", [])) or "?"
+            lines.append(
+                f"    p{row['page']:02d} x={row['x']:<7g} y={baselines:<13s} {' '.join(row['codepoints'])}"
+                f"  {' '.join(name for name in row['names'] if name)}{placed}"
+            )
+        lines.append("  note: " + str(report["note"]))
+        lines.append("  all positions are proposed evidence (pdf-points); confirm with a crop before writing a fact or patch")
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
+def _glyph_layouts(args: argparse.Namespace, report: dict) -> dict[int, object]:
+    """Page layouts for placing glyphs, when ``--dets-dir`` and ``--musicxml-dir`` were given."""
+    if not (args.dets_dir and args.musicxml_dir):
+        return {}
+    from scorepipe.bbox_probe import detection_image, discover_detection_paths
+    from scorepipe.page_layout import build_layout
+    from scorepipe.producers.pdf import extract_words
+
+    layouts: dict[int, object] = {}
+    for page, dets_path in sorted(discover_detection_paths(args.dets_dir).items()):
+        if report["page"] is not None and page != report["page"]:
+            continue
+        raster = detection_image(dets_path)
+        if raster is None:
+            continue
+        layouts[page] = build_layout(
+            raster,
+            page=page,
+            dets_dir=args.dets_dir,
+            musicxml_dir=args.musicxml_dir,
+            words=extract_words(args.pdf, pdftotext=args.pdftotext, page=page),
+        )
+    return layouts
+
+
 def _cmd_survey(args: argparse.Namespace) -> int:
     doc = Document.load(args.musicxml)
     data = score_survey(doc, pages_dir=args.pages_dir, part_id=args.part)
@@ -1210,6 +1309,26 @@ def main(argv: list[str] | None = None) -> int:
     p_nh.add_argument("--json", action="store_true", help="print report as JSON")
     p_nh.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_nh.set_defaults(func=_cmd_notehead_audit)
+
+    p_glyphs = sub.add_parser(
+        "glyphs",
+        help="inventory of the music-font glyphs a vector PDF prints, with the positions of the rare ones",
+    )
+    p_glyphs.add_argument("--pdf", required=True, help="source PDF (vector export)")
+    p_glyphs.add_argument("--page", type=int, help="1-based page number (default: all pages)")
+    p_glyphs.add_argument(
+        "--codepoints",
+        help="only position these codepoints, e.g. E0F5,E0F6 (default: every glyph printed at most --max-count times)",
+    )
+    p_glyphs.add_argument("--max-count", type=int, default=20, help="rare means printed at most this often")
+    p_glyphs.add_argument("--no-baselines", action="store_true", help="skip the SVG read that gives each glyph its true y")
+    p_glyphs.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    p_glyphs.add_argument("--pdftocairo", help="path to poppler's pdftocairo (default: PATH)")
+    p_glyphs.add_argument("--dets-dir", help="directory with the OMR detection JSON, to place glyphs in the score")
+    p_glyphs.add_argument("--musicxml-dir", help="directory of per-page OMR MusicXML, to number the measures")
+    p_glyphs.add_argument("--json", action="store_true")
+    p_glyphs.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_glyphs.set_defaults(func=_cmd_glyphs)
 
     p_survey = sub.add_parser(
         "survey",
