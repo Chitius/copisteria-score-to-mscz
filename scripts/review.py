@@ -109,8 +109,15 @@ def _build_parser() -> argparse.ArgumentParser:
             "pages were not written on (a quintuplet needs a multiple of 5, an 11-tuplet of 11)"
         ),
     )
+    parser.add_argument(
+        "--part-map",
+        help="explicit JSON page-to-roster part map for multi-part scores with omitted resting staves",
+    )
     parser.add_argument("--no-mscz", action="store_true")
     parser.add_argument("--no-pdf", action="store_true")
+    parser.add_argument("--export-midi", action="store_true", help="also export score.mid from the delivered score")
+    parser.add_argument("--export-parts", action="store_true", help="split delivered multi-part MusicXML into parts/")
+    parser.add_argument("--concert-score", action="store_true", help="also export a concert-pitch C-score MusicXML copy")
     parser.add_argument("--no-mechanical", action="store_true", help="skip the no-agent-proposal baseline")
     parser.add_argument(
         "--no-confidence",
@@ -121,6 +128,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-sheets",
         action="store_true",
         help="skip the measure-level page proof sheets (review/sheets)",
+    )
+    parser.add_argument(
+        "--no-triage",
+        action="store_true",
+        help="skip automatic flagged-measure triage packets (review/triage)",
     )
     parser.add_argument(
         "--no-notehead-audit",

@@ -178,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         help="apply forced overfull-measure truncation to the .mscz display copy (default in review.py)",
     )
     parser.add_argument("--no-pdf", action="store_true", help="do not render a review PDF")
+    parser.add_argument("--export-midi", action="store_true", help="also export score.mid via MuseScore")
+    parser.add_argument("--export-parts", action="store_true", help="split multi-part MusicXML into parts/ (with .mscz when MuseScore is available)")
+    parser.add_argument("--concert-score", action="store_true", help="also export a concert-pitch C-score MusicXML copy")
     parser.add_argument("--max-rounds", type=int, default=32)
     parser.add_argument(
         "--divisions",
@@ -362,6 +365,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: renderer exited 0 but wrote no non-empty PDF: {pdf_out}", file=sys.stderr)
         render_exit = 1
 
+    extra_artifacts: dict[str, object] = {}
+    if musicxml.is_file():
+        from scorepipe.score_export import export_concert_score, export_midi, split_parts
+
+        if args.concert_score:
+            concert_info = export_concert_score(musicxml, outdir / "score-concert.musicxml")
+            extra_artifacts["concert_musicxml"] = concert_info["path"]
+            print(f"concert:  {concert_info['path']}")
+        if args.export_parts:
+            parts_info = split_parts(
+                musicxml,
+                outdir / "parts",
+                musescore=str(musescore) if musescore else None,
+                export_mscz=bool(musescore and not args.no_mscz),
+            )
+            extra_artifacts["parts"] = parts_info
+            print(f"parts:    {len(parts_info)} part(s) -> {outdir / 'parts'}")
+        if args.export_midi and musescore:
+            midi_src = mscz if (mscz is not None and mscz.is_file()) else musicxml
+            midi_path = export_midi(midi_src, outdir / "score.mid", musescore=str(musescore))
+            extra_artifacts["midi"] = str(midi_path)
+            print(f"midi:     {midi_path}")
+
     manifest = {
         "skill": "copisteria-score-to-mscz",
         "reviewed": False,
@@ -382,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
             "mscz": str(mscz) if mscz and mscz.exists() else None,
             "pdf": str(pdf_out) if pdf_written else None,
             "report": str(report) if report.exists() else None,
+            **extra_artifacts,
         },
     }
     (outdir / "delivery.json").write_text(

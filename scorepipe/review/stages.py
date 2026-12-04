@@ -266,13 +266,15 @@ def prepare_facts_and_gates(
 
 
 def _divisions_args(args) -> list[str]:
-    """Pass the merged-grid override to every pipeline run of this review.
-
-    All three trees must share one resolution: the reviewed/forced comparison and the MusicXML
-    versus MSCX length checks only line up while `<divisions>` is the same everywhere.
-    """
+    """Pass merged-grid overrides (``--divisions`` / ``--part-map``) to every pipeline run."""
+    flags: list[str] = []
     value = getattr(args, "divisions", None)
-    return ["--divisions", str(value)] if value else []
+    if value:
+        flags.extend(["--divisions", str(value)])
+    part_map = getattr(args, "part_map", None)
+    if part_map:
+        flags.extend(["--part-map", str(part_map)])
+    return flags
 
 
 def _try_reuse_mechanical(
@@ -911,6 +913,41 @@ def run_proof_sheets(
         report["sheets"]["pdf"] = str(delivery_pdf)
         report["artifacts"]["sheets_pdf"] = str(delivery_pdf)
         print(f"sheets:        {delivery_pdf}")
+    sheets_html = sheets_dir / "review-viewer.html"
+    summary_json = sheets_dir / "review_sheet_summary.json"
+    if sheets_html.is_file():
+        delivery_html = outdir / "review-viewer.html"
+        wrote_root = False
+        if summary_json.is_file():
+            try:
+                from ..proof_sheet.html_viewer import write_html_viewer
+
+                summary_data = json.loads(summary_json.read_text(encoding="utf-8"))
+                page_reports = [
+                    json.loads(Path(entry["json"]).read_text(encoding="utf-8"))
+                    for entry in (summary_data.get("outputs") or {}).get("pages") or []
+                    if entry.get("json") and Path(entry["json"]).is_file()
+                ]
+                if page_reports:
+                    write_html_viewer(
+                        page_reports,
+                        sheets_dir,
+                        output_path=delivery_html,
+                        title=(summary_data.get("pdf_cover") or {}).get("title"),
+                        source_name=pdf.name,
+                        render_mode=summary_data.get("render_mode") or "score-mscz",
+                        printed_offset=int(summary_data.get("printed_offset") or printed_offset or 0),
+                        embed_images=False,
+                        asset_prefix="review/sheets",
+                    )
+                    wrote_root = True
+            except (OSError, ValueError):
+                wrote_root = False
+        if not wrote_root:
+            shutil.copy2(sheets_html, delivery_html)
+        report["sheets"]["html"] = str(delivery_html)
+        report["artifacts"]["viewer_html"] = str(delivery_html)
+        print(f"viewer:        {delivery_html}")
     if sheet_exit != 0:
         report["findings"].append(
             "page proof sheets reported an incomplete alignment; see review/sheets"

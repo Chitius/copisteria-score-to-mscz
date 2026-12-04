@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..loader import load_pages
+from ..loader import load_pages, load_part_map
 from ..notation_patches import score_map
 from ..notation_probe import count_mscz_elements
 from ..review_excerpt import check_source_hashes, sha256_file
@@ -56,7 +56,9 @@ def run_review(
             "pdfinfo is required to verify page coverage; install poppler or pass a supported PDF"
         )
 
-    merged = load_pages(page_dir)
+    part_map_arg = getattr(args, "part_map", None)
+    part_roster, page_part_map = load_part_map(part_map_arg) if part_map_arg else (None, None)
+    merged = load_pages(page_dir, page_part_map=page_part_map, part_roster=part_roster)
     _write(outdir / "score-map.json", score_map(merged.document))
     image_count = hooks.render_pages(pdf, outdir / "pages")
 
@@ -318,8 +320,26 @@ def run_review(
         except Exception:  # noqa: BLE001 - best-effort summary only
             pass
     report["advisories"] = advisories
-
     _write(outdir / "review-report.json", report)
+
+    triage_info = _build_auto_triage(report, args, outdir=outdir, page_dir=page_dir, facts_dir=facts_dir)
+    if triage_info is not None:
+        report["triage"] = triage_info
+        if triage_info.get("manifest"):
+            report["artifacts"]["triage_manifest"] = triage_info["manifest"]
+
+    extra_exports = _run_optional_exports(report, args, outdir=outdir, musescore=musescore)
+    if extra_exports:
+        report["exports"] = extra_exports
+        if extra_exports.get("midi"):
+            report["artifacts"]["midi"] = extra_exports["midi"]
+        if extra_exports.get("concert_musicxml"):
+            report["artifacts"]["concert_musicxml"] = extra_exports["concert_musicxml"]
+        if extra_exports.get("parts"):
+            report["artifacts"]["parts_dir"] = str(outdir / "parts")
+    if triage_info is not None or extra_exports:
+        _write(outdir / "review-report.json", report)
+
     _write(
         outdir / "delivery.json",
         {
@@ -335,6 +355,7 @@ def run_review(
             "semantic_authority": report.get("semantic_authority", True),
             "semantic_dir": report.get("semantic_dir"),
             "sheets": report.get("sheets"),
+            "triage": report.get("triage"),
             "mechanical": mechanical,
             "forced_truncation": forced,
             "content_loss": report.get("content_loss") or {},
@@ -381,6 +402,8 @@ def run_review(
                 ("mscz", "mscz"),
                 ("score pdf", "pdf"),
                 ("sheet pdf", "sheets_pdf"),
+                ("viewer html", "viewer_html"),
+                ("triage", "triage_manifest"),
             ):
                 value = report["artifacts"].get(key)
                 if value:
@@ -392,6 +415,122 @@ def run_review(
     if report["ready"]:
         return 0
     return report.get("pipeline_exit") or report.get("render_exit") or 2
+
+
+def _run_optional_exports(
+    report: dict,
+    args,
+    *,
+    outdir: Path,
+    musescore: str | None,
+) -> dict:
+    """Run opt-in MIDI, part-splitting, and concert-pitch C-score exports."""
+    want_midi = bool(getattr(args, "export_midi", False))
+    want_parts = bool(getattr(args, "export_parts", False))
+    want_concert = bool(getattr(args, "concert_score", False))
+    if not (want_midi or want_parts or want_concert):
+        return {}
+    musicxml = (report.get("artifacts") or {}).get("musicxml")
+    mscz = (report.get("artifacts") or {}).get("mscz")
+    if not musicxml or not Path(musicxml).is_file():
+        return {}
+    from ..score_export import export_concert_score, export_midi, split_parts
+
+    exported: dict = {}
+    if want_concert:
+        info = export_concert_score(musicxml, outdir / "score-concert.musicxml")
+        exported["concert_musicxml"] = info["path"]
+        exported["concert_summary"] = info
+        print(f"concert:       {info['path']}")
+    if want_parts:
+        parts = split_parts(
+            musicxml,
+            outdir / "parts",
+            musescore=musescore,
+            export_mscz=bool(musescore and not getattr(args, "no_mscz", False)),
+        )
+        exported["parts"] = parts
+        print(f"parts:         {len(parts)} part(s) -> {outdir / 'parts'}")
+    if want_midi and musescore:
+        midi_src = mscz if (mscz and Path(mscz).is_file()) else musicxml
+        midi_path = export_midi(midi_src, outdir / "score.mid", musescore=musescore)
+        exported["midi"] = str(midi_path)
+        print(f"midi:          {midi_path}")
+    return exported
+
+
+def _build_auto_triage(
+    report: dict,
+    args,
+    *,
+    outdir: Path,
+    page_dir: Path,
+    facts_dir: Path,
+) -> dict | None:
+    """Auto-package zoomed clean + staff-guide crops for flagged measures (reading aid)."""
+    if getattr(args, "no_triage", False) or getattr(args, "fast", False):
+        return None
+    musicxml = (report.get("artifacts") or {}).get("musicxml")
+    if not musicxml or not Path(musicxml).is_file():
+        return None
+    sheets_dir = outdir / "review" / "sheets"
+    report_path = outdir / "review-report.json"
+    try:
+        from ..bbox_probe import discover_detection_paths, discover_page_images
+        from ..triage import build_triage_packets, collect_flagged_measures
+
+        flagged, _ = collect_flagged_measures(
+            report_path=report_path if report_path.is_file() else None,
+            sheets_dir=sheets_dir if sheets_dir.is_dir() else None,
+            include_yellow=False,
+        )
+        if not flagged:
+            return {"flagged_count": 0, "manifest": None}
+
+        pages_dir = next(
+            (
+                cand
+                for cand in (facts_dir, page_dir.parent / "pages", page_dir)
+                if cand is not None and cand.is_dir() and discover_page_images(cand)
+            ),
+            None,
+        )
+        dets_dir = next(
+            (
+                cand
+                for cand in (page_dir.parent / "pages", page_dir)
+                if cand.is_dir() and discover_detection_paths(cand)
+            ),
+            None,
+        )
+        render_dir = sheets_dir / "_render" / "_score"
+        triage_dir = outdir / "review" / "triage"
+        manifest = build_triage_packets(
+            musicxml,
+            triage_dir,
+            pages_dir=pages_dir,
+            musicxml_dir=page_dir if page_dir.is_dir() else None,
+            dets_dir=dets_dir,
+            sheets_dir=sheets_dir if sheets_dir.is_dir() else None,
+            render_dir=render_dir if render_dir.is_dir() else None,
+            report_path=report_path if report_path.is_file() else None,
+            include_yellow=False,
+            printed_offset=int((report.get("numbering") or {}).get("printed_offset") or 0),
+        )
+        manifest_path = triage_dir / "manifest.json"
+        print(
+            f"triage:        {manifest['flagged_count']}/{manifest['total_measures']} "
+            f"flagged ({manifest['flagged_ratio'] * 100:.1f}%) -> {manifest_path}"
+        )
+        return {
+            "dir": str(triage_dir),
+            "manifest": str(manifest_path),
+            "flagged_count": manifest["flagged_count"],
+            "total_measures": manifest["total_measures"],
+            "flagged_ratio": manifest["flagged_ratio"],
+        }
+    except Exception as error:  # noqa: BLE001 - optional reading aid must never block delivery
+        return {"available": False, "reason": str(error)}
 
 
 def _notehead_audit(report: dict, args) -> dict | None:
@@ -603,6 +742,12 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
         print("blockers: " + "; ".join(str(b) for b in blockers))
     else:
         print("blockers: none")
+    triage = report.get("triage")
+    if isinstance(triage, dict) and triage.get("flagged_count"):
+        print(
+            f"triage: {triage['flagged_count']}/{triage.get('total_measures', '?')} flagged "
+            f"({float(triage.get('flagged_ratio') or 0) * 100:.1f}%) -> {triage.get('manifest')}"
+        )
     artifacts = report.get("artifacts") or {}
     if report.get("ready"):
         for label, key in (
@@ -610,6 +755,8 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
             ("mscz", "mscz"),
             ("score pdf", "pdf"),
             ("sheet pdf", "sheets_pdf"),
+            ("viewer html", "viewer_html"),
+            ("triage", "triage_manifest"),
         ):
             value = artifacts.get(key)
             if value:

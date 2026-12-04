@@ -19,7 +19,7 @@ from .core.pipeline import RunReport, run_display, run_pipeline
 from .core.registry import validate_all
 from .corrections import apply_corrections, check_corrections_in_order, verify_corrections
 from .facts import load_facts, validate_fact_targets, validate_facts
-from .loader import MergedPages, load_pages, merge_pages
+from .loader import MergedPages, load_pages, load_part_map, merge_pages
 from .mscz_export import export_and_display
 from .notation_patches import (
     SUPPORTED_PATCH_OPS,
@@ -72,9 +72,20 @@ def _read_musicxml(path: Path) -> Document:
         raise UnreadableScore(path, error) from error
 
 
-def _read_pages(path: Path, minimum_divisions: int | None = None) -> MergedPages:
+def _read_pages(
+    path: Path,
+    minimum_divisions: int | None = None,
+    *,
+    page_part_map: dict[int, list[str]] | None = None,
+    part_roster: list[str] | None = None,
+) -> MergedPages:
     try:
-        return load_pages(path, minimum_divisions=minimum_divisions)
+        return load_pages(
+            path,
+            minimum_divisions=minimum_divisions,
+            page_part_map=page_part_map,
+            part_roster=part_roster,
+        )
     except UNREADABLE_ERRORS as error:
         raise UnreadableScore(path, error) from error
 
@@ -169,6 +180,13 @@ def _run(argv: list[str] | None = None) -> int:
             "factor, so nothing sounds differently. Raise it when a printed rhythm needs a "
             "resolution the pages were not written on (a quintuplet needs a multiple of 5, an "
             "11-tuplet a multiple of 11)"
+        ),
+    )
+    parser.add_argument(
+        "--part-map",
+        help=(
+            "explicit JSON mapping 1-based page numbers to global part IDs for multi-part scores "
+            "that omit resting staves on later pages (default without it: every page must match page 1)"
         ),
     )
     parser.add_argument(
@@ -269,17 +287,30 @@ def _run(argv: list[str] | None = None) -> int:
                 print(f"patches: {problem}")
             return 1
 
+    part_roster, page_part_map = load_part_map(args.part_map) if args.part_map else (None, None)
     pages = None
     if args.omr:
         outdir = Path(args.omr_dir) if args.omr_dir else path.with_name(path.stem + "_omr")
         page_paths = run_omr(args.omr, path, outdir)
-        merged = merge_pages(page_paths, minimum_divisions=args.divisions)
+        merged = merge_pages(
+            page_paths,
+            minimum_divisions=args.divisions,
+            page_part_map=page_part_map,
+            part_roster=part_roster,
+        )
         print(f"omr: {len(page_paths)} page files, measures per page {merged.measure_counts}")
         doc = merged.document
         pages = merged
     elif path.is_dir():
-        merged = _read_pages(path, args.divisions)
+        merged = _read_pages(
+            path,
+            args.divisions,
+            page_part_map=page_part_map,
+            part_roster=part_roster,
+        )
         print(f"pages: {len(merged.pages)} files, measures per page {merged.measure_counts}")
+        if merged.omitted_parts:
+            print(f"part-map: padded {len(merged.omitted_parts)} explicitly omitted page-part span(s)")
         doc = merged.document
         pages = merged
     else:
