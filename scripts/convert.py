@@ -179,6 +179,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-pdf", action="store_true", help="do not render a review PDF")
     parser.add_argument("--max-rounds", type=int, default=32)
+    parser.add_argument(
+        "--divisions",
+        type=int,
+        help=(
+            "minimum <divisions> for the merged page grid; durations are rescaled by one factor, "
+            "so nothing sounds differently (use a multiple of 5 for quintuplets)"
+        ),
+    )
     parser.add_argument("--force", action="store_true", help="replace existing delivery artifacts")
     args = parser.parse_args(argv)
     if args.max_rounds < 1:
@@ -304,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
         "--max-rounds",
         str(args.max_rounds),
     ]
+    if getattr(args, "divisions", None):
+        score_command.extend(["--divisions", str(args.divisions)])
     if args.patches:
         score_command.extend(["--patches", str(Path(args.patches).resolve())])
     # Collect every credit into one facts file, in the order the title frame reads top to bottom.

@@ -19,7 +19,9 @@ from .helpers import (
     _verifier_count as _verifier_count,
     _write as _write,
     collect_accepted_verifiers as collect_accepted_verifiers,
+    content_loss_summary as content_loss_summary,
     load_accepted_verifier_file as load_accepted_verifier_file,
+    measure_label as measure_label,
     pages_fingerprint as pages_fingerprint,
     parse_accepted_verifier_specs as parse_accepted_verifier_specs,
 )
@@ -28,7 +30,9 @@ from .runner import run_review
 __all__ = [
     "ReviewHooks",
     "collect_accepted_verifiers",
+    "content_loss_summary",
     "load_accepted_verifier_file",
+    "measure_label",
     "pages_fingerprint",
     "parse_accepted_verifier_specs",
     "run_review",

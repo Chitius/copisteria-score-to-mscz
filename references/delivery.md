@@ -91,6 +91,8 @@ Before saying "done":
       (or the mismatch is explained in `review-report.json`);
 - [ ] when the forced copy trimmed something, `semantic/` is present and `truncation-report.json`
       lists every operation;
+- [ ] `review-report.json.content_loss.count` is stated in the delivery note when it is not zero
+      (which measures lost duration), together with where the untruncated music is kept;
 - [ ] the first measure / pickup and the final bar have been inspected;
 - [ ] at least one dense page and one page seam have been inspected;
 - [ ] the output has been compared with a ground truth when one exists;

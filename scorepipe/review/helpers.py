@@ -250,10 +250,57 @@ def _truncation_performed(operations: list[str]) -> bool:
     with it reports ``normalized ...``/``converted ...``.  Only the first form changes what the
     user sees, so only that form makes the editable copy the delivery.
     """
-    for operation in operations:
-        if operation.startswith("m") and " staff " in operation:
-            return True
-    return False
+    return bool(content_loss_summary({"operations": operations})["count"])
+
+
+_TRIM_OPERATION_RE = re.compile(r"^m(\d+) staff (\d+): ")
+
+
+def content_loss_summary(forced: dict | None) -> dict:
+    """What the editable copy removed or shortened so MuseScore can open the overfull bars.
+
+    ``ready`` stays true when the forced-truncation tree verifies clean, but a clean verifier
+    says nothing about what the trim took away: shortening a whole note to three beats deletes a
+    beat of music.  Every operation of the same form ``_truncation_performed`` accepts as a real
+    edit is listed here, grouped by measure, so the report, the delivery note and the brief
+    summary can say it plainly instead of leaving it inside ``truncation-report.json``.
+    """
+    operations = list((forced or {}).get("operations") or [])
+    trims = [operation for operation in operations if _TRIM_OPERATION_RE.match(operation)]
+    measures = sorted({int(_TRIM_OPERATION_RE.match(operation).group(1)) for operation in trims})
+    return {
+        "count": len(trims),
+        "measures": measures,
+        "operations": trims,
+        "spanner_risks": [operation for operation in trims if "[spanner-risk:" in operation],
+        "delivered_mscz_is_truncated": bool(trims),
+    }
+
+
+def printed_measure_offset(numbering: dict | None) -> int:
+    """``facts.numbering.printed_offset``: delivered measure = printed measure + offset."""
+    if not isinstance(numbering, dict):
+        return 0
+    offset = numbering.get("printed_offset")
+    if isinstance(offset, bool) or not isinstance(offset, int):
+        return 0
+    return offset
+
+
+def measure_label(measure, numbering: dict | None = None) -> str:
+    """``m133``; with a declared numbering offset also the number the print shows.
+
+    A pickup bar the print does not number shifts every later bar by one, so a reader comparing
+    the report with the printed page needs both numbers.  A bar whose printed number would be
+    zero or negative (the pickup itself) keeps the delivered number alone.
+    """
+    if measure is None:
+        return "m?"
+    offset = printed_measure_offset(numbering)
+    printed = measure - offset if isinstance(measure, int) else None
+    if not offset or printed is None or printed < 1:
+        return f"m{measure}"
+    return f"m{measure} (print {printed})"
 
 
 _WILDCARD_CHARS = ("*", "?", "[", "]")

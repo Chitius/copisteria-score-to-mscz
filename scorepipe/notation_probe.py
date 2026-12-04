@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from xml.etree import ElementTree
+import zipfile
 
 from .core.directions import direction_onsets
 from .core.document import Document
@@ -24,6 +26,86 @@ from .review_excerpt import page_measure_ranges
 
 #: Elements that describe the measure rather than play in it: they carry no cursor position.
 _STRUCTURAL_TAGS = frozenset({"attributes", "print", "sound", "barline"})
+
+#: Display elements counted per score in :func:`count_elements`: the marks a delivery note lists.
+_ELEMENT_TAGS = (
+    "RehearsalMark",
+    "Tempo",
+    "StaffText",
+    "SystemText",
+    "Dynamic",
+    "TextLine",
+    "Fermata",
+    "Tuplet",
+    "Arpeggio",
+    "Tremolo",
+)
+#: ``<Spanner type="...">`` values reported by type.  A spanner is written twice in an ``.mscx``
+#: (a start carrying ``<next>`` and an end carrying ``<prev>``), so counting the raw tag doubles
+#: every hairpin, tie and slur; only the starts are counted here.
+_SPANNER_TYPES = (
+    "HairPin",
+    "Ottava",
+    "Tie",
+    "Slur",
+    "GradualTempoChange",
+    "Pedal",
+    "TextLine",
+    "Trill",
+)
+
+
+def count_elements(doc: MsxcDocument) -> dict:
+    """How many of each printed element the delivered ``.mscx`` really contains.
+
+    A hand-written delivery summary counts from memory, and its numbers drift -- especially
+    for spanners, which an ``.mscx`` writes twice (a start and an end).  These counts come from
+    the file the user opens and are counted per element, so they can be read instead of
+    recalled.  Ties count ``Tie`` spanners, which include the ties MuseScore infers inside chords.
+    """
+    element_counts: dict[str, int] = {tag: 0 for tag in _ELEMENT_TAGS}
+    spanner_counts: dict[str, int] = {kind: 0 for kind in _SPANNER_TYPES}
+    notes = 0
+    rests = 0
+    measures = 0
+    for element in doc.root.iter():
+        tag = element.tag
+        # A spanner's start carries a same-named inner element (``<Spanner type="HairPin"><HairPin>``):
+        # counting that inner tag as well would double every spanner again.
+        if tag in _SPANNER_TYPES:
+            continue
+        if tag in element_counts:
+            element_counts[tag] += 1
+        elif tag == "Spanner":
+            if element.find("next") is not None:
+                kind = element.get("type")
+                if kind in spanner_counts:
+                    spanner_counts[kind] += 1
+        elif tag == "Measure":
+            measures += 1
+        elif tag == "Note":
+            notes += 1
+        elif tag == "Rest":
+            rests += 1
+    # ``TextLine`` is both a stand-alone element name and a spanner type; keep the spanner count,
+    # which is the number of printed cresc./rit. lines.
+    element_counts.pop("TextLine", None)
+    counts = {**element_counts, **spanner_counts}
+    counts["notes"] = notes
+    counts["rests"] = rests
+    # Every staff writes its own ``<Measure>``, so this is measures x staves, not a per-staff count.
+    counts["measure_nodes"] = measures
+    return counts
+
+
+def count_mscz_elements(path) -> dict | None:
+    """:func:`count_elements` for a ``.mscz`` file; ``None`` when it cannot be read."""
+    from .core.mscz import MsczArchive
+
+    try:
+        return count_elements(MsczArchive.open(path).document)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, ElementTree.ParseError):
+        return None
 
 
 def parse_measure_spec(spec: str | None) -> set[int] | None:

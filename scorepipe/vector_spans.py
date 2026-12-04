@@ -437,6 +437,58 @@ def _bbox(anchor_x0: float, line: Line) -> list[float]:
     return [round(min(anchor_x0, line.x0), 1), round(line.y - 10, 1), round(line.x1, 1), round(line.y + 10, 1)]
 
 
+GLYPH_GAP = 22.0   # a numeral sits within this distance left of its dashes
+GLYPH_RISE = 9.0   # ... and within this vertical distance of the stroke
+
+
+def ottava_candidates(geometry: Geometry, lines: list[Line]) -> list[dict]:
+    """Dashed lines no decodable word anchors on, with the glyph that precedes them.
+
+    Sibelius and Finale set ``8va`` in a font whose encoding carries no ``ToUnicode`` map, so
+    ``pdftotext`` returns nothing to anchor the bracket on and the span would otherwise be dropped
+    even though the page prints one.  The SVG still places the numeral's glyph immediately left of
+    the dashes, so naming that glyph keeps the bracket reviewable: ``gap`` is how far its baseline
+    sits from the stroke, and ``side`` repeats which side of the staff the line lies on.
+    """
+    candidates: list[dict] = []
+    for line in sorted(lines, key=lambda item: (item.y, item.x0)):
+        nearest: tuple[float, float, float] | None = None
+        for x, y in geometry.uses:
+            if x > line.x0 + 2.0 or abs(y - line.y) > GLYPH_RISE:
+                continue
+            gap = line.x0 - x
+            if gap > GLYPH_GAP:
+                continue
+            if nearest is None or gap < nearest[0]:
+                nearest = (gap, x, y)
+        glyph = None
+        if nearest is not None:
+            gap, x, y = nearest
+            glyph = {"x": round(x, 1), "y": round(y, 1), "gap": round(gap, 1)}
+        left = glyph["x"] if glyph else line.x0
+        candidates.append(
+            {
+                "kind": "ottava-candidate",
+                "status": "proposed",
+                "line": [round(line.x0, 1), round(line.x1, 1), round(line.y, 1)],
+                "length": round(line.x1 - line.x0, 1),
+                "side": geometry.side_of(line.y),
+                "glyph": glyph,
+                "bbox": [
+                    round(left - 2.0, 1),
+                    round(line.y - 10.0, 1),
+                    round(line.x1 + 2.0, 1),
+                    round(line.y + 10.0, 1),
+                ],
+                "note": (
+                    "no decodable word anchors this dashed line; the glyph just before it is "
+                    "usually the printed numeral -- confirm the bracket with crop"
+                ),
+            }
+        )
+    return candidates
+
+
 def probe_pdf(
     pdf: str | Path, page: int, *, pdftotext: str | None = None, pdftocairo: str | None = None
 ) -> dict:
@@ -462,18 +514,24 @@ def probe_pdf(
     if not words:
         notes.append("no text layer on this page (a scan?): no vector evidence, review it by eye")
     matched_lines = {(s.line[0], s.line[1], s.line[2]) for s in spans}
-    for line in geometry.dashed:
-        if (line.x0, line.x1, line.y) not in matched_lines:
-            notes.append(
-                f"a dashed line at x {line.x0:.1f}..{line.x1:.1f}, y {line.y:.1f} has no anchor; "
-                "not reported as a span"
-            )
+    unmatched = [
+        line
+        for line in geometry.dashed
+        if (line.x0, line.x1, line.y) not in matched_lines
+    ]
+    candidates = ottava_candidates(geometry, unmatched)
+    if candidates:
+        notes.append(
+            f"{len(candidates)} dashed line(s) have no anchor (no decodable word); each is listed "
+            "as an ottava candidate together with the glyph that precedes it"
+        )
     return {
         "page": page,
         "source": str(pdf),
         "vector_layer": bool(words),
         "bbox_space": "pdf-points",
         "spans": [asdict(s) for s in spans],
+        "ottava_candidates": candidates,
         "unresolved": unresolved,
         "notes": notes,
     }

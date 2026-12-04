@@ -134,6 +134,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yellow", type=float, default=proof_sheet.YELLOW_MIN, help="score at which a bar turns yellow (default 1.5)")
     parser.add_argument("--width", type=int, default=proof_sheet.COLUMN_WIDTH, help="width of each column in pixels")
     parser.add_argument(
+        "--printed-offset",
+        type=int,
+        default=0,
+        help="delivered measure number minus printed measure number (facts.numbering.printed_offset); badges and the priority list then show both numbers, e.g. 133 (p132)",
+    )
+    parser.add_argument(
         "--no-offset",
         action="store_true",
         help="number measures from 1 on every page instead of continuing across the score",
@@ -214,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         title=args.title,
         source_name=args.source_name,
         score_path=score_path,
+        printed_offset=args.printed_offset,
     )
     for page in summary["outputs"]["pages"]:
         report = json.loads(Path(page["json"]).read_text(encoding="utf-8"))

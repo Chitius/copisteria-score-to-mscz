@@ -141,8 +141,11 @@ def _instructions(payload: dict) -> str:
 ## 命令
 
 ```bash
-# 1. 先看当页语义边界，再画双向网格粗定位，最后局部放大并实测紧致 bbox
+# 1. 先看当页语义边界，再列出本页的小节格，最后局部放大并实测紧致 bbox
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
+# 每个系统的小节格与编号；拿到坐标后用 place 定位到 system / staff / measure（矢量 PDF 加 --pdf 用印刷小节号锚定）
+python scripts/page_probe.py measures --pages-dir . --page 1 --dets-dir path/to/omr-pages --musicxml-dir out/score/work/copisteria --pdf score.pdf
+python scripts/page_probe.py place --pages-dir . --page 1 --dets-dir path/to/omr-pages --musicxml-dir out/score/work/copisteria --bbox 60 60 90 72 --placement above
 python scripts/page_probe.py grid --pages-dir . --page 1 -o grid-p1.png
 # 源文件是矢量 PDF 时：列出 8va/cresc./rit. 虚线与 Ped. 实线踏板证据（proposed），再用 crop 逐条核实；8va 与 8vb 同为 "8"，须看线在谱表上/下方
 python scripts/page_probe.py vector-spans --pdf score.pdf --page 1 --json
@@ -370,6 +373,99 @@ def merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def draft_marks(args: argparse.Namespace) -> int:
+    """List the printed marks of a vector PDF and what the OMR did with each (a draft, never applied)."""
+    from scorepipe.marks_draft import draft_pages
+
+    pdf = Path(args.pdf)
+    result = draft_pages(
+        pdf=pdf,
+        pages_dir=Path(args.pages_dir),
+        dets_dir=args.dets_dir,
+        musicxml_dir=args.musicxml_dir,
+        musicxml=Path(args.musicxml),
+        printed_offset=args.printed_offset,
+        pages=set(args.page) if args.page else None,
+        pdftotext=args.pdftotext,
+    )
+    result["source_pdf"] = {"path": str(pdf), "sha256": sha256_file(pdf)}
+    result["printed_offset"] = args.printed_offset
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    offset = args.printed_offset
+    for entry in result["entries"]:
+        measure = entry["measure"]
+        label = f"m{measure}" if measure is not None else "m?"
+        if measure is not None and offset and entry.get("printed_measure"):
+            label += f" (print {entry['printed_measure']})"
+        print(
+            f"p{entry['page']} {label:16s} {entry['kind']:11s} {entry['text']!r:22s} "
+            f"{entry['state']:16s} -> {entry['action']}"
+        )
+    summary = result["summary"]
+    print(
+        f"summary: {summary['total']} mark(s); state {summary['by_state']}; kind {summary['by_kind']}; "
+        f"{len(summary['todo'])} to act on"
+    )
+    for credit in result.get("credits") or []:
+        print(f"p{credit['page']} {'credit':16s} {credit['type']:11s} {credit['text']!r}")
+    for warning in result["warnings"]:
+        print(f"warning: {warning}")
+
+    written = 0
+    if args.facts_out:
+        target = Path(args.facts_out)
+        target.mkdir(parents=True, exist_ok=True)
+        by_page: dict[int, list[dict]] = {}
+        for entry in result["entries"]:
+            # Only text-shaped marks go into a facts file; a dynamic is notation and is applied
+            # through a patch, never written as a plain word.
+            if entry["action"].startswith("add-fact") and entry["kind"] != "dynamic":
+                by_page.setdefault(entry["page"], []).append(entry["suggested"])
+        credits_by_page: dict[int, list[dict]] = {}
+        for credit in result.get("credits") or []:
+            credits_by_page.setdefault(credit["page"], []).append(
+                {key: value for key, value in credit.items() if key != "status"}
+            )
+        # A page with nothing to suggest still needs its file: ``merge --pages N`` refuses partial
+        # coverage, so writing only the pages that had suggestions left the set unmergeable.
+        pages = (
+            list(result.get("pages") or [])
+            + [page for page in by_page if page not in (result.get("pages") or [])]
+            + [page for page in credits_by_page if page not in (result.get("pages") or [])]
+        )
+        for page_number in sorted(set(pages)):
+            marks = by_page.get(page_number, [])
+            credits = credits_by_page.get(page_number, [])
+            path = target / f"agent-page{page_number:02d}.json"
+            if path.exists():
+                print(f"kept existing {path} (merge the suggestions into it by hand)")
+                continue
+            payload = {
+                "producer": {"name": "agent-visual", "pages": [page_number], "pdf_sha256": result["source_pdf"]["sha256"]},
+                "credits": credits,
+                "marks": marks,
+                **({"numbering": {"printed_offset": offset}} if offset else {}),
+            }
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            written += 1
+            print(
+                f"wrote {path} ({len(marks)} suggested mark(s), {len(credits)} credit(s), "
+                "all proposed)"
+            )
+    print(f"report: {output}")
+    low = sum(1 for entry in result["entries"] if entry["confidence"] == "low")
+    if low:
+        print(f"{low} entr{'y' if low == 1 else 'ies'} to confirm by eye before acting (not a failure)")
+    # A draft normally contains entries that still need a look, so a non-zero exit is opt-in:
+    # ``draft && validate`` must not break just because a mark was placed in a repaired cell.
+    if args.fail_on_low_confidence and low:
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare/validate/merge agent visual facts")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -411,6 +507,31 @@ def main(argv: list[str] | None = None) -> int:
     combine.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     combine.add_argument("--allow-missing-pages", action="store_true")
     combine.set_defaults(func=merge)
+
+    draft = sub.add_parser(
+        "draft",
+        help="vector PDF: list every printed mark from the text layer, place it in its bar and say "
+        "whether the OMR already has it (proposed; nothing is injected)",
+    )
+    draft.add_argument("--pdf", required=True)
+    draft.add_argument("--pages-dir", required=True, help="directory of page images (review/facts)")
+    draft.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json (barline detections)")
+    draft.add_argument("--musicxml-dir", help="per-page OMR MusicXML (numbers the bars like the score)")
+    draft.add_argument("--musicxml", required=True, help="merged/repaired score.musicxml to compare against")
+    draft.add_argument("--page", type=int, action="append", help="only this page (repeatable)")
+    draft.add_argument("--printed-offset", type=int, default=0, help="delivered measure minus printed measure")
+    draft.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    draft.add_argument("-o", "--output", required=True, help="draft JSON")
+    draft.add_argument(
+        "--facts-out",
+        help="also write one agent-pageNN.json per page holding the suggested marks (status proposed; existing files are never overwritten; a page with no suggestion gets an empty file so `merge --pages N` still covers it)",
+    )
+    draft.add_argument(
+        "--fail-on-low-confidence",
+        action="store_true",
+        help="exit 1 when any entry still needs a look (default: exit 0; a draft normally has some)",
+    )
+    draft.set_defaults(func=draft_marks)
 
     args = parser.parse_args(argv)
     try:

@@ -140,6 +140,12 @@ ACCEPTED_PATCHES: dict[str, dict] = {
         "pitch": "E5",
         "target": "both",
     },
+    "key": {
+        "op": "key",
+        "measure": 3,
+        "fifths": 2,
+        "mode": "major",
+    },
     "tie": {
         "op": "tie",
         "mode": "remove",
@@ -174,10 +180,19 @@ ACCEPTED_PATCHES: dict[str, dict] = {
         "note_count": 3,
         "span_beats": 1,
     },
+    "chord-normalize": {
+        "op": "chord-normalize",
+        "measure": 3,
+        "beat": 1.5,
+        "staff": 1,
+        "voice": "1",
+        "note_type": "16th",
+        "dots": 0,
+    },
 }
 
-#: ``clef`` and ``tuplet`` are the two ops whose schema demands acceptance even for a proposal.
-ALWAYS_ACCEPTED = ("clef", "tuplet")
+#: Ops whose schema demands acceptance even for a proposal.
+ALWAYS_ACCEPTED = ("clef", "key", "tuplet", "chord-normalize")
 
 
 def accepted_patch(op: str, **overrides) -> dict:
@@ -250,7 +265,7 @@ class PatchesSchemaAcceptanceTest(unittest.TestCase):
     def schema_errors(self, payload: dict) -> list[str]:
         return [error.message for error in self.validator.iter_errors(payload)]
 
-    def test_all_sixteen_ops_declare_the_acceptance_record(self):
+    def test_every_op_declares_the_acceptance_record(self):
         defs = self.schema["$defs"]
         self.assertIn("acceptance", defs)
         self.assertEqual(set(ACCEPTED_PATCHES), set(SUPPORTED_PATCH_OPS))

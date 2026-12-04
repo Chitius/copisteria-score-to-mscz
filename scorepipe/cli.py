@@ -72,9 +72,9 @@ def _read_musicxml(path: Path) -> Document:
         raise UnreadableScore(path, error) from error
 
 
-def _read_pages(path: Path) -> MergedPages:
+def _read_pages(path: Path, minimum_divisions: int | None = None) -> MergedPages:
     try:
-        return load_pages(path)
+        return load_pages(path, minimum_divisions=minimum_divisions)
     except UNREADABLE_ERRORS as error:
         raise UnreadableScore(path, error) from error
 
@@ -161,6 +161,16 @@ def _run(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", help="title credit to inject (agent-recognised for scans)")
     parser.add_argument("--composer", help="composer credit to inject")
     parser.add_argument("--max-rounds", type=int, default=32)
+    parser.add_argument(
+        "--divisions",
+        type=int,
+        help=(
+            "minimum <divisions> for the merged page grid; every duration is rescaled by the same "
+            "factor, so nothing sounds differently. Raise it when a printed rhythm needs a "
+            "resolution the pages were not written on (a quintuplet needs a multiple of 5, an "
+            "11-tuplet a multiple of 11)"
+        ),
+    )
     parser.add_argument(
         "--repair-measure-length",
         action="store_true",
@@ -263,12 +273,12 @@ def _run(argv: list[str] | None = None) -> int:
     if args.omr:
         outdir = Path(args.omr_dir) if args.omr_dir else path.with_name(path.stem + "_omr")
         page_paths = run_omr(args.omr, path, outdir)
-        merged = merge_pages(page_paths)
+        merged = merge_pages(page_paths, minimum_divisions=args.divisions)
         print(f"omr: {len(page_paths)} page files, measures per page {merged.measure_counts}")
         doc = merged.document
         pages = merged
     elif path.is_dir():
-        merged = _read_pages(path)
+        merged = _read_pages(path, args.divisions)
         print(f"pages: {len(merged.pages)} files, measures per page {merged.measure_counts}")
         doc = merged.document
         pages = merged

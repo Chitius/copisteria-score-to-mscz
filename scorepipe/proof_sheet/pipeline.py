@@ -14,7 +14,7 @@ from .alignment import (
     fold_trailing_slivers,
     reconcile_scan_rows,
 )
-from .compose import annotate, compose, stack
+from .compose import annotate, badge_label, compose, stack
 from .geometry import collapse_blank_bands, detect_measures, detect_rows, ink_crop_box
 from .models import COLUMN_WIDTH, RED, RED_MIN, YELLOW, YELLOW_MIN, SheetPage, _numpy
 from .scoring import (
@@ -282,6 +282,7 @@ def build_sheet(
     width: int = COLUMN_WIDTH,
     title_source: Path | None = None,
     prerendered: dict | None = None,
+    printed_offset: int = 0,
 ) -> dict:
     """Render the page, align both sides by measured bar count and write ``<stem>.compare.png``."""
     out_dir = Path(out_dir)
@@ -327,9 +328,9 @@ def build_sheet(
         colours[measure - 1] = RED
     for measure in yellow:
         colours[measure - 1] = YELLOW
-    labels = {index: str(page.offset + index + 1) for index in range(max(expected, expected_render))}
+    labels = {index: badge_label(page.offset + index + 1, printed_offset) for index in range(max(expected, expected_render))}
     for measure in lengths:
-        labels[measure - page.offset - 1] = f"{measure}≠"
+        labels[measure - page.offset - 1] = f"{badge_label(measure, printed_offset)}≠"
 
     left, render_cells = _render_left_column(
         page,
@@ -430,6 +431,7 @@ def review_sheets(
     title: str | None = None,
     source_name: str | None = None,
     score_path: Path | None = None,
+    printed_offset: int = 0,
 ) -> dict:
     """Analyze every page first, then build the sheets; the ranking is score-wide.
 
@@ -520,6 +522,7 @@ def review_sheets(
                 width=width,
                 title_source=title_source,
                 prerendered=prerendered,
+                printed_offset=printed_offset,
             )
         except Exception as error:  # noqa: BLE001 - same rule
             failures.append({"page": page.stem, "code": "page_build_failed", "message": str(error)})
@@ -536,6 +539,7 @@ def review_sheets(
         "status": overall,
         "render_mode": active_render_mode,
         "score_path": str(score_path) if score_path is not None else None,
+        "printed_offset": printed_offset,
         "warnings": score_warnings,
         "pages": len(reports),
         "requested_pages": len(pages),

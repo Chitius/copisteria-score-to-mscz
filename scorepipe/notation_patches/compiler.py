@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from ..core.document import Document
 from .arpeggio import _apply_arpeggio, _next_arpeggio_number, _validate_arpeggio, _verify_arpeggio
+from .chord import _apply_chord, _validate_chord, _verify_chord
 from .clef import _apply_clef, _validate_clef, _verify_clef
+from .keysig import _apply_key, _validate_key, _verify_key
 from .common import (
     OTTAVA_SIZES,
     OTTAVA_SUBTYPES,
@@ -141,6 +143,12 @@ def validate_patches(
         if op == "clef":
             problems.extend(_validate_clef(patch, doc, prefix))
             continue
+        if op == "key":
+            problems.extend(_validate_key(patch, doc, prefix))
+            continue
+        if op == "chord-normalize":
+            problems.extend(_validate_chord(patch, doc, prefix))
+            continue
         if op != "tuplet":
             problems.append(f"{prefix}: unsupported op {op!r}")
             continue
@@ -187,6 +195,12 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
             changed += 1
         elif op == "clef":
             changed += _apply_clef(doc, patch)
+        elif op == "key":
+            changed += _apply_key(doc, patch)
+        elif op == "chord-normalize":
+            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
+            assert part is not None and part_id is not None
+            changed += _apply_chord(doc, part_id, part, patch)
         elif op in ("tie", "slur"):
             part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
             assert part is not None and part_id is not None
@@ -275,6 +289,10 @@ def verify_patches(doc: Document, payload: dict) -> list[str]:
             problems.extend(_verify_slur(doc, patch, prefix))
         elif op == "clef":
             problems.extend(_verify_clef(doc, patch, prefix))
+        elif op == "key":
+            problems.extend(_verify_key(doc, patch, prefix))
+        elif op == "chord-normalize":
+            problems.extend(_verify_chord(doc, patch, prefix))
         elif op == "tuplet":
             problems.extend(_verify_tuplet(doc, patch, prefix))
         else:

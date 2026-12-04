@@ -526,25 +526,28 @@ class UpgradeGradualTexts:
             if not gradual or not text:
                 continue
             number = int(fact.get("measure") or 0)
-            measures = staves[0].findall("Measure")
+            # The word may be printed on any staff of the part (a ``rit.`` set between the staves
+            # of a piano score is staff 2's text).  The MusicXML layer does not inject a second
+            # copy when the OMR already wrote the word, so the spanner is built around the staff
+            # text wherever it is; looking only at the first staff left such a word as plain text.
+            staff_index, staff_text, voice = _find_staff_text(staves, number, text)
+            if staff_text is None:
+                staff_index = 0
+            measures = staves[staff_index].findall("Measure")
             if not 0 < number <= len(measures):
                 continue
             measure = measures[number - 1]
             if any(_spanner_text(spanner) == text for spanner in measure.iter("Spanner")):
                 continue
             start_voice = next(
-                (voice for voice in measure.findall("voice") if voice.findall("Chord")), None
+                (item for item in measure.findall("voice") if item.findall("Chord")), None
             )
-            staff_text = next(
-                (
-                    node
-                    for voice in measure.findall("voice")
-                    for node in voice
-                    if node.tag == "StaffText" and _node_text(node).strip() == text
-                ),
-                None,
-            )
-            if start_voice is None or staff_text is None:
+            if start_voice is None:
+                continue
+            if staff_text is None:
+                # Nothing was injected for this fact (its words are missing altogether); say so
+                # instead of leaving a gradual mark silently unapplied.
+                notes.append(f"m{number}: no staff text '{text}' to turn into a gradual tempo change")
                 continue
             beat = float(fact.get("beat") or 0)
             span_measures = int(fact.get("length_measures") or 1)
@@ -560,14 +563,12 @@ class UpgradeGradualTexts:
                 continue
             end_measure = measures[end_measure_index]
             end_voice = next(
-                (voice for voice in end_measure.findall("voice") if voice.findall("Chord")), None
+                (item for item in end_measure.findall("voice") if item.findall("Chord")), None
             )
             if end_voice is None:
                 continue
-            for voice in measure.findall("voice"):
-                if staff_text in list(voice):
-                    voice.remove(staff_text)
-                    break
+            if staff_text in list(voice):
+                voice.remove(staff_text)
             start_index, start_cursor = _insert_point(start_voice, beat)
             end_index, end_cursor = _insert_point(end_voice, _fraction_quarters(span_fractions))
             # MuseScore stores a spanner end as a *relative* location: ``measures`` is the measure
@@ -584,6 +585,23 @@ class UpgradeGradualTexts:
             end_voice.insert(end_index, _gradual_end(measures_delta, fractions_delta))
             changed += 1
         return PassResult(changed=changed, notes=notes)
+
+
+def _find_staff_text(staves, number: int, text: str):
+    """The staff text ``text`` in measure ``number``: ``(staff index, node, voice)``.
+
+    The first staff that carries the word wins, so a fresh injection (always staff 1 unless the
+    fact names a staff) keeps its place and an OMR word on a lower staff is still found.
+    """
+    for index, staff in enumerate(staves):
+        measures = staff.findall("Measure")
+        if not 0 < number <= len(measures):
+            continue
+        for voice in measures[number - 1].findall("voice"):
+            for node in voice:
+                if node.tag == "StaffText" and _node_text(node).strip() == text:
+                    return index, node, voice
+    return 0, None, None
 
 
 def _gradual_start(

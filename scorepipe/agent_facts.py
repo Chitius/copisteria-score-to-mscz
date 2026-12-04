@@ -111,6 +111,15 @@ def validate_agent_facts(
     producer = payload.get("producer")
     if producer is not None and not isinstance(producer, dict):
         problems.append("producer must be an object")
+    numbering = payload.get("numbering")
+    if numbering is not None and not isinstance(numbering, dict):
+        problems.append("numbering must be an object")
+    elif isinstance(numbering, dict):
+        offset = numbering.get("printed_offset")
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            problems.append("numbering.printed_offset must be an integer")
+        if "note" in numbering and not isinstance(numbering["note"], str):
+            problems.append("numbering.note must be a string")
     for field in ("credits", "marks", "meters", "parts", "unresolved", "corrections"):
         value = payload.get(field)
         if value is not None and not isinstance(value, list):
@@ -388,6 +397,8 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         "corrections": [],
     }
     pages: set[int] = set()
+    numbering: dict | None = None
+    numbering_offsets: set[int] = set()
     seen_credits: set[tuple] = set()
     seen_marks: set[tuple] = set()
     seen_parts: set[str] = set()
@@ -400,6 +411,15 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         for page in producer.get("pages") or []:
             if isinstance(page, int):
                 pages.add(page)
+        # ``numbering`` describes the whole score, so any page may declare it; the pages that do
+        # must agree on the offset or every report label would be ambiguous.
+        part_numbering = part.get("numbering")
+        if isinstance(part_numbering, dict) and "printed_offset" in part_numbering:
+            offset = part_numbering["printed_offset"]
+            if not isinstance(offset, bool) and isinstance(offset, int):
+                numbering_offsets.add(offset)
+                if numbering is None:
+                    numbering = dict(part_numbering)
         for credit in _section(part, "credits"):
             if not isinstance(credit, dict):
                 continue
@@ -448,6 +468,13 @@ def merge_agent_facts(parts: list[dict]) -> dict:
             item for item in _section(part, "unresolved") if isinstance(item, dict)
         )
     merged["producer"]["pages"] = sorted(pages)
+    if len(numbering_offsets) > 1:
+        raise ValueError(
+            "agent facts disagree on numbering.printed_offset: "
+            + ", ".join(str(offset) for offset in sorted(numbering_offsets))
+        )
+    if numbering is not None:
+        merged["numbering"] = numbering
     for field in PRODUCER_HASH_FIELDS:
         value = _merged_producer_hash(normalized_parts, field)
         if value is not None:

@@ -97,6 +97,45 @@ clef the OMR placed there. There is no `beat`: a clef belongs to the barline.
 redundant-clef pass can also drop a duplicate that follows. `status` must be `accepted` and
 `page` + `bbox`/`crop` are required, like the other operations.
 
+## Key signature
+
+A key signature the OMR read wrong, or put on the wrong bar, transposes every following note and
+had no supported repair before this op (hand-editing the MusicXML is not allowed). It writes a
+standard `<attributes><key><fifths>` at the anchor measure; with `from_measure` it retires the
+copy the OMR put elsewhere. There is no `beat`: a key signature belongs to the barline.
+
+```json
+{
+  "patches": [
+    {
+      "op": "key",
+      "measure": 59,
+      "fifths": 2,
+      "mode": "major",
+      "from_measure": 61,
+      "status": "accepted",
+      "page": 3,
+      "bbox": [70, 330, 86, 348],
+      "evidence": "naturals then two sharps are printed at the start of m59; copisteria read the change at m61"
+    }
+  ]
+}
+```
+
+`fifths` is signed like MusicXML: `-7` (seven flats) … `+7` (seven sharps); `0` is C major / A
+minor. `mode` (`major`/`minor`) is optional — leave it off to print only the accidentals, which is
+what most engraved scores show. `staff` is optional too: without it the patch writes one `<key>`
+for the whole part (MuseScore applies it to every staff); with a staff number it writes
+`<key number="N">`. MuseScore derives the cancellation naturals from the change on import
+(verified by rendering a 7-sharp → 2-sharp change), so no `<cancel>` element is written.
+`status` must be `accepted` and `page` + `bbox`/`crop` are required.
+
+Proof for a key patch comes from the page: the key's accidentals after the barline (use
+`page_probe.py crop`), and the OMR's current timeline from `page_probe.py survey` (it prints
+`keys: m1:fifths=2, ...`). Read the patched result back with
+`scorepipe.notation_patches.keysig.list_keys(doc)`; `scripts/notation_patches.py map` does not
+list keys.
+
 ## Tuplet rhythm corrections
 
 `tuplet` retimes an existing, complete run of pitched notes in one measure/staff/voice. It is for OMR
@@ -149,9 +188,49 @@ patches are rejected. The compiler removes forward gaps inside the evidenced con
 rests, backup, other voices, missing/extra anchors, nested or boundary-crossing old tuplets, overlapping
 patches, non-integer ticks and any mismatch with `note_count` or `span_beats`.
 
+A ratio has to divide the score's `<divisions>`: the new tick is
+`divisions * nominal * normal / actual`, so a `5:4` group needs a grid that is a multiple of 5 and an
+`11:8` group one that is a multiple of 11. A page written on a 1/48 grid therefore cannot hold either,
+and the patch is refused with `new duration is not an integer tick`. When the printed rhythm needs a
+finer grid than the pages were written on, raise it while merging instead of editing the score:
+`convert.py --divisions 240` / `review.py --divisions 240` (the scorepipe CLI passes the same flag).
+Every duration and offset is rescaled by one integer factor, so nothing sounds differently and the
+per-page OMR output stays untouched. Raising the grid makes the ratio *expressible*; it does not
+correct a run whose note count the OMR read wrongly — that still needs the anchors and `notes` array
+above.
+
 Tuplet patches apply before the structural fixpoint; ottava, tie and slur patches retain their
 post-pipeline timing. Re-run both MusicXML and MSCX verifiers and inspect the rendered result after
 every application.
+
+## Chord-member normalization
+
+`chord-normalize` gives every member of **one** chord the same written value. OMR sometimes writes a
+chord whose members disagree on `<type>`/`<dot>` while sharing one `<duration>` — an eighth head
+beside a 32nd member, or a dotted member beside an undotted one — and MuseScore then draws mixed
+flags while the bar's written length stops reconciling at import (`chord-member-mismatch`).
+
+```json
+{
+  "op": "chord-normalize",
+  "measure": 63,
+  "beat": 3.5,
+  "staff": 2,
+  "note_type": "16th",
+  "dots": 0,
+  "status": "accepted",
+  "page": 5,
+  "bbox": [430, 520, 470, 560],
+  "evidence": "the printed chord is four 16ths; one member was read as a 32nd"
+}
+```
+
+The anchor is an **onset**, not a range: every note that starts at that beat on `staff` is a member
+(and, when `voice` is omitted, every voice at that onset is normalized). The patch never retimes a
+note — a `note_type`/`dots` combination whose `<duration>` would differ from what the member carries
+is refused with both numbers, so a mistyped anchor or the wrong note value cannot move a note. A
+member that carries `<time-modification>` is checked against the tuplet's ratio, which is how a
+triplet's 16th (8 ticks at 48 divisions) is confirmed as a 16th and not a 32nd.
 
 ## Tie and slur note-pair patches
 
@@ -267,4 +346,5 @@ Pixel coordinates are evidence only; the applied range comes from musical anchor
 
 ## Scope
 
-The supported patch operations are `ottava` (including single-chord same-beat), `clef`, constrained same-voice `tuplet`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, `parentheses`, and exact-pair `tie`/`slur` add, replace and remove. Controlled pitch/octave/duration `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`. Cross-voice or missing-note rhythm repair still requires dedicated compilers and render regressions.
+The supported patch operations are `ottava` (including single-chord same-beat), `clef`, `key`,
+constrained same-voice `tuplet`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, `parentheses`, and exact-pair `tie`/`slur` add, replace and remove. Controlled pitch/octave/duration `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`. Cross-voice or missing-note rhythm repair still requires dedicated compilers and render regressions.

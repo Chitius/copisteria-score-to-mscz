@@ -15,6 +15,16 @@ from scorepipe.passes import STRUCTURAL_PASSES
 
 PAGES = Path(__file__).parent / "fixtures" / "pages"
 
+PAGE_TEMPLATE = (
+    '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+    '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+    '<part id="P1"><measure number="1"><attributes><divisions>{divisions}</divisions>'
+    "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+    '<note><pitch><step>{step}</step><octave>4</octave></pitch>'
+    '<duration>{duration}</duration><voice>1</voice></note></measure>'
+    "</part></score-partwise>"
+)
+
 
 class LoaderTest(unittest.TestCase):
     def test_pages_are_concatenated_and_renumbered(self):
@@ -47,15 +57,7 @@ class LoaderTest(unittest.TestCase):
         self.assertEqual(len(merged.document.measures()), 4)
 
     def test_pages_are_rescaled_to_one_divisions(self):
-        template = (
-            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
-            '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
-            '<part id="P1"><measure number="1"><attributes><divisions>{divisions}</divisions>'
-            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
-            '<note><pitch><step>{step}</step><octave>4</octave></pitch>'
-            '<duration>{duration}</duration><voice>1</voice></note></measure>'
-            "</part></score-partwise>"
-        )
+        template = PAGE_TEMPLATE
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             first = work / "page1.musicxml"
@@ -81,6 +83,69 @@ class LoaderTest(unittest.TestCase):
             self.assertEqual(code, 0, buffer.getvalue())
             self.assertIn("pages: 2 files", buffer.getvalue())
             self.assertFalse(output.exists())
+
+
+class MinimumDivisionsTest(unittest.TestCase):
+    """``--divisions`` raises the merged grid without changing a single sounding value.
+
+    A page written on a 1/48 grid cannot hold a quintuplet at all (``48 * 1/8 * 4/5`` is not a
+    whole tick), so a caller that must write one asks for a resolution that divides the ratio.
+    The request is a floor and an lcm, never a replacement: a page grid that already divides it
+    stays as fine as it was.
+    """
+
+    def test_the_requested_floor_wins_over_a_coarser_page_grid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            first = work / "page1.musicxml"
+            second = work / "page2.musicxml"
+            first.write_text(PAGE_TEMPLATE.format(divisions=4, step="C", duration=4), encoding="utf-8")
+            second.write_text(PAGE_TEMPLATE.format(divisions=8, step="D", duration=8), encoding="utf-8")
+            plain = merge_pages([first, second])
+            raised = merge_pages([first, second], minimum_divisions=240)
+            finer = merge_pages([first, second], minimum_divisions=4)
+
+        self.assertEqual(plain.document.divisions(), 8)
+        self.assertEqual(raised.document.divisions(), 240)
+        self.assertEqual(finer.document.divisions(), 8)
+
+    def test_every_duration_is_scaled_by_one_factor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            first = work / "page1.musicxml"
+            second = work / "page2.musicxml"
+            first.write_text(PAGE_TEMPLATE.format(divisions=4, step="C", duration=4), encoding="utf-8")
+            second.write_text(PAGE_TEMPLATE.format(divisions=8, step="D", duration=8), encoding="utf-8")
+            plain = merge_pages([first, second])
+            raised = merge_pages([first, second], minimum_divisions=240)
+
+        def ticks(merged):
+            return [
+                int(note.findtext("duration"))
+                for _number, measure in merged.document.iter_measures()
+                for note in measure.findall("note")
+            ]
+
+        def beats(merged):
+            return [
+                event.duration
+                for _number, measure in merged.document.iter_measures()
+                for event in merged.document.events(measure)
+                if not event.rest
+            ]
+
+        self.assertEqual(
+            [tick * 30 for tick in ticks(plain)], ticks(raised), "240 / 8 = 30 rescales ticks"
+        )
+        self.assertEqual(beats(plain), beats(raised))
+
+    def test_a_non_positive_request_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            page = work / "page1.musicxml"
+            page.write_text(PAGE_TEMPLATE.format(divisions=4, step="C", duration=4), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                merge_pages([page], minimum_divisions=0)
 
 
 if __name__ == "__main__":

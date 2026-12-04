@@ -7,7 +7,7 @@
 
 ## 项目概览与文档入口
 
-- 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、上游 `copisteria` 适配与非侵入式运行时 Hook `scorepipe/omr_hooks/`）。
+- 核心包：`scorepipe/`（MusicXML 结构修复、facts/patches 注入、`.mscz`/`.mscx` 显示层修复、只读 verifier、置信度热图、逐小节对照图、页面版式定位 `page_layout.py`、文本层记号清单 `marks_draft.py`、上游 `copisteria` 适配与非侵入式运行时 Hook `scorepipe/omr_hooks/`）。
 - 运维脚本：`scripts/`（`preflight.py`、`convert.py`、`review.py`、`review_sheet.py`、`review_confidence.py`、`agent_facts.py`、`notation_patches.py`、`page_probe.py`）。
 - 架构与规范：[`docs/DESIGN.md`](docs/DESIGN.md)、[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)、[`references/`](references/)。
 - 本地后续大项规划：本地文件 `TODO.md`（已写入 `.gitignore` 忽略，**不要提交**；干净克隆中没有此文件，故不提供链接）。
@@ -27,6 +27,7 @@
 3. **对照图与 OMR 边界**：
    - `review-sheets.pdf`（`scorepipe/proof_sheet/`）左列默认渲染**最终交付乐谱**（优先 `score.mscz`，无 `.mscz` 时退回修复后的 `score.musicxml`），通过注入扫描页边界分页符（`<LayoutBreak><subtype>page</subtype></LayoutBreak>` / `<print new-page="yes"/>`）一次渲染整谱；原始逐页 OMR XML 仅在显式 `--raw-pages` 时用于调试。
    - OMR 调用由内建 `scorepipe/copisteria.py` 默认通过 `scorepipe/omr_hooks/runner.py` 在进程内挂载非侵入式运行时 Hook 后执行上游 `copisteria.pipeline.main`（不改动上游 `copisteria` 源码，可用 `--no-omr-hooks` 或 `SCOREPIPE_NO_OMR_HOOKS=1` 直跑原生 `python -m copisteria.pipeline`），**不要重新引入外部 `copisteria-to-musicxml` 包装脚本或 `music21` 依赖**。
+   - **页面版式（系统/小节格）只有一份实现**：`scorepipe/page_layout.py` 直接复用 `proof_sheet` 的 `detect_rows` / `ink_mask` / `staff_bands` / `reconcile_scan_rows`，`page_probe.py measures|place` 与 `agent_facts.py draft` 都靠它把坐标换成 `measure`。**改切格逻辑等于同时改事实锚点与对照图**：动 `proof_sheet/alignment|geometry` 后必须跑 `tests/test_page_layout.py` + `tests/test_marks_draft.py`，并用真实页核对 `measures` 的格数是否仍与页 MusicXML 一致。`page_measure_ranges` 也只有 `review_excerpt` 一份（`page_layout` 只是加了 `path` 的薄包装），不要各写一份分页排序。
 4. **多 `<part>` 合并**（已实现，仍属实验性）：
    - `loader.merge_pages` 要求每页的 part id 序列与首页一致，不一致必须报错；**绝不能静默丢弃第 2 个 part**，也不能用空小节补造。
    - 多 part 修复/截断、架子鼓 GM 映射与 `facts.parts` 注入都属实验性能力，改动时同步跑 `tests/test_multipart.py`。

@@ -45,6 +45,35 @@ from scorepipe.notation_patches import (  # noqa: E402
 harden_stdout()
 
 
+def _index_values(token: str) -> list[int]:
+    """One ``--indices`` token as the indices it names: ``3``, ``0-17`` or ``0,2,5``.
+
+    Promoting a whole proposal set is the common case, and counting the entries to type each one
+    is how an index gets left out (an unaccepted patch then fails a later pipeline run).
+    """
+    values: list[int] = []
+    for piece in str(token).split(","):
+        piece = piece.strip()
+        if not piece:
+            continue
+        if piece.isdigit():
+            values.append(int(piece))
+            continue
+        start, separator, end = piece.partition("-")
+        if separator and start.strip().isdigit() and end.strip().isdigit():
+            low, high = int(start), int(end)
+            if high < low:
+                raise argparse.ArgumentTypeError(f"reversed range {piece!r}")
+            values.extend(range(low, high + 1))
+            continue
+        raise argparse.ArgumentTypeError(f"not an index or an index range: {piece!r}")
+    return values
+
+
+def _patch_indices(token: str) -> list[int]:
+    return _index_values(token)
+
+
 def _print_retracted_spans(trace: list[dict]) -> None:
     """Print every span retracted by a patch."""
     for note in describe_retracted_spans(trace):
@@ -101,10 +130,19 @@ def _main(argv: list[str] | None = None) -> int:
     accept_group.add_argument("--corrections", help="facts.json or corrections JSON")
     accept.add_argument("--musicxml", required=True)
     accept.add_argument("--pdf", help="optional source PDF for source_pdf_sha256 verification")
-    accept.add_argument("--indices", nargs="+", type=int, required=True)
+    accept.add_argument(
+        "--indices",
+        nargs="+",
+        type=_patch_indices,
+        required=True,
+        help="patch (or correction) indices to promote: 0, 0-17, or 0,2,5",
+    )
     accept.add_argument("--reviewer", required=True)
     accept.add_argument("-o", "--output", required=True)
     args = parser.parse_args(argv)
+    if args.command == "accept":
+        # ``--indices`` accepts ranges, so each token arrives as the list it named.
+        args.indices = [index for chunk in args.indices for index in chunk]
 
     if args.command == "accept":
         duplicates = sorted({index for index in args.indices if args.indices.count(index) > 1})
@@ -134,6 +172,13 @@ def _main(argv: list[str] | None = None) -> int:
                 for problem in problems:
                     print(problem)
                 return 1
+            preview = Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))
+            apply_corrections(preview, accepted_subset)
+            verify_problems = verify_corrections(preview, accepted_subset)
+            if verify_problems:
+                for problem in verify_problems:
+                    print(problem)
+                return 1
             save_corrections(args.output, items, envelope)
             print(f"wrote {args.output}")
             return 0
@@ -157,11 +202,26 @@ def _main(argv: list[str] | None = None) -> int:
         # Only the promoted subset must satisfy ``require_acceptance``; the rest of the payload stays
         # proposed and is written back untouched, exactly like the --corrections branch above.
         accepted_subset = [patches[index] for index in args.indices]
-        problems = validate_patches(
-            {**payload, "patches": accepted_subset}, doc, require_acceptance=True
-        )
+        subset_payload = {**payload, "patches": accepted_subset}
+        problems = validate_patches(subset_payload, doc, require_acceptance=True)
         if problems:
             for problem in problems:
+                print(problem)
+            return 1
+        pending = len(patches) - len(accepted_subset)
+        if pending:
+            print(
+                f"note: {pending} patch(es) stay proposed; a pipeline run reads this file as "
+                "incomplete until they are accepted or removed"
+            )
+        # Prove the promotion on a copy: an anchor pair whose start/stop cannot be written at
+        # this beat (a dense multi-voice bar, a duplicate mark) must fail here rather than
+        # inside a full review run that has already spent minutes on the pipeline.
+        preview = Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))
+        apply_patches(preview, subset_payload)
+        verify_problems = verify_patches(preview, subset_payload)
+        if verify_problems:
+            for problem in verify_problems:
                 print(problem)
             return 1
         Path(args.output).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

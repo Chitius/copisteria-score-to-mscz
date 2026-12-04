@@ -355,6 +355,30 @@ class PatchesAcceptSubsetTest(_TempCase):
         self.assertEqual(written["patches"][1]["status"], "proposed")
         self.assertNotIn("accepted_by", written["patches"][1])
 
+    def test_a_range_promotes_every_index_it_names(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["0-1"])
+
+        self.assertEqual(code, 0, text)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([patch["status"] for patch in written["patches"]], ["accepted", "accepted"])
+
+    def test_a_comma_list_promotes_every_index_it_names(self):
+        work = self._tmp()
+        code, out, text = self._accept(work, ["0,1"])
+
+        self.assertEqual(code, 0, text)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([patch["status"] for patch in written["patches"]], ["accepted", "accepted"])
+
+    def test_a_reversed_range_is_rejected(self):
+        work = self._tmp()
+        with self.assertRaises(SystemExit) as raised:
+            with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self._accept(work, ["2-0"])
+        self.assertNotEqual(raised.exception.code, 0)
+
     def test_accepting_a_later_index_also_works(self):
         work = self._tmp()
         code, out, text = self._accept(work, ["1"])
@@ -424,6 +448,59 @@ class UnreadableMusicXmlTest(_TempCase):
                 patch_script.main(["apply", "--help"])
         self.assertEqual(raised.exception.code, 0)
         self.assertIn("infer", stdout.getvalue())
+
+
+class PatchesAcceptProofTest(_TempCase):
+    """``accept`` proves a promotion on a copy before it writes the file.
+
+    A patch can pass schema/anchor validation and still be unwritable at its anchors (a spanner
+    whose start and stop collapse onto one beat, a mark the document already carries).  Proving it
+    at accept time keeps that failure out of the multi-stage pipeline run that consumes the file.
+    """
+
+    def _accept(self, work: Path):
+        source = work / "patches.json"
+        source.write_text(
+            json.dumps({"patches": [_dynamic_patch(1, "pp")]}), encoding="utf-8"
+        )
+        out = work / "accepted.json"
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = patch_script.main(
+                [
+                    "accept",
+                    "--patches",
+                    str(source),
+                    "--musicxml",
+                    str(FIXTURE),
+                    "--indices",
+                    "0",
+                    "--reviewer",
+                    "bob",
+                    "-o",
+                    str(out),
+                ]
+            )
+        return code, out, stdout.getvalue()
+
+    def test_an_unwritable_promotion_is_refused_and_nothing_is_written(self):
+        work = self._tmp()
+        with patch.object(
+            patch_script, "verify_patches", return_value=["patches[0]: stop does not match its start"]
+        ):
+            code, out, text = self._accept(work)
+
+        self.assertEqual(code, 1)
+        self.assertIn("stop does not match its start", text)
+        self.assertFalse(out.exists())
+
+    def test_a_promotion_that_verifies_still_writes_the_file(self):
+        work = self._tmp()
+        code, out, text = self._accept(work)
+
+        self.assertEqual(code, 0, text)
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(written["patches"][0]["status"], "accepted")
 
 
 if __name__ == "__main__":

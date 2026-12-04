@@ -73,7 +73,15 @@ def _page_part_entries(
     return entries
 
 
-def merge_pages(paths: list[str | Path]) -> MergedPages:
+def merge_pages(paths: list[str | Path], *, minimum_divisions: int | None = None) -> MergedPages:
+    """Merge per-page MusicXML into one score at a single ``<divisions>``.
+
+    ``minimum_divisions`` raises that resolution without changing any sounding value: every
+    duration and offset is rescaled by the same integer factor, so the merged score carries the
+    same music.  A caller needs it when the pages were written on a grid that cannot express a
+    printed rhythm at all -- a quintuplet needs a resolution divisible by 5, an 11-tuplet one
+    divisible by 11, and a page written at 48 can hold neither.
+    """
     if not paths:
         raise ValueError("merge_pages needs at least one page")
     roots = [ElementTree.parse(str(path)).getroot() for path in paths]
@@ -109,7 +117,7 @@ def merge_pages(paths: list[str | Path]) -> MergedPages:
         page_parts.append(entries)
 
     assert expected_part_ids is not None
-    divisions = _target_divisions(roots)
+    divisions = _target_divisions(roots, minimum_divisions)
     root = ElementTree.Element("score-partwise", {"version": first.get("version") or "4.0"})
     root.append(ElementTree.fromstring(ElementTree.tostring(part_list)))
     merged_parts = {
@@ -152,7 +160,10 @@ def merge_pages(paths: list[str | Path]) -> MergedPages:
     )
 
 
-def _target_divisions(roots: list[ElementTree.Element]) -> int:
+def _target_divisions(
+    roots: list[ElementTree.Element], minimum: int | None = None
+) -> int:
+    """One resolution that every page can be rescaled to, raised to at least ``minimum``."""
     values: set[int] = set()
     for root in roots:
         for part in root.findall("part"):
@@ -163,6 +174,10 @@ def _target_divisions(roots: list[ElementTree.Element]) -> int:
                     active = declared
                 if active is not None:
                     values.add(active)
+    if minimum is not None:
+        if minimum <= 0:
+            raise ValueError(f"minimum_divisions must be positive, got {minimum!r}")
+        values.add(int(minimum))
     if not values:
         return 4
     target = 1
@@ -220,9 +235,14 @@ def _set_divisions(measure, divisions: int, *, create: bool = False) -> None:
     element.text = str(divisions)
 
 
-def load_pages(directory: str | Path, pattern: str = "*.musicxml") -> MergedPages:
+def load_pages(
+    directory: str | Path,
+    pattern: str = "*.musicxml",
+    *,
+    minimum_divisions: int | None = None,
+) -> MergedPages:
     paths = sorted(Path(directory).glob(pattern), key=page_sort_key)
-    return merge_pages(paths)
+    return merge_pages(paths, minimum_divisions=minimum_divisions)
 
 
 #: Numeric page order, never plain ``sorted()``.  A converter names its pages

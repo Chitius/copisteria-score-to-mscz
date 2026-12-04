@@ -137,26 +137,18 @@ def _apply_ottava(
             else 0
         )
         return changed + 2 + shifted, next_number
-    _insert_octave(
-        start_measure,
-        start_beat,
-        staff,
-        "start",
-        way,
-        number,
-        doc.effective_divisions(start_measure, part),
-        size,
+    start_index = _direction_insertion_index(
+        start_measure, start_beat, staff, doc.effective_divisions(start_measure, part)
     )
-    _insert_octave(
-        end_measure,
-        end_beat,
-        staff,
-        "stop",
-        way,
-        number,
-        doc.effective_divisions(end_measure, part),
-        size,
+    stop_index = _direction_insertion_index(
+        end_measure, end_beat, staff, doc.effective_divisions(end_measure, part)
     )
+    if start_measure is end_measure and stop_index <= start_index:
+        # Both anchors can only resolve to the bar's end when the beat is past the leading
+        # voice's last onset; keep the stop behind the start so the spanner still reads forwards.
+        stop_index = start_index + 1
+    end_measure.insert(stop_index, _octave_direction(staff, "stop", way, number, size))
+    start_measure.insert(start_index, _octave_direction(staff, "start", way, number, size))
     shifted = (
         _shift_span_octaves(doc, part, staff, start, end, _OTTAVA_OCTAVE_DELTAS[subtype])
         if patch.get("shift_pitch")
@@ -428,21 +420,6 @@ def _octave_direction(
     ElementTree.SubElement(direction_type, "octave-shift", attributes)
     ElementTree.SubElement(direction_element, "staff").text = staff
     return direction_element
-
-
-def _insert_octave(
-    measure,
-    beat: float,
-    staff: str,
-    kind: str,
-    direction: str,
-    number: str,
-    divisions: float,
-    size: int = 8,
-) -> None:
-    direction_element = _octave_direction(staff, kind, direction, number, size)
-    index = _direction_insertion_index(measure, beat, staff, divisions)
-    measure.insert(index, direction_element)
 
 
 def _next_octave_number(doc: Document, part_id: str | None = None) -> int:

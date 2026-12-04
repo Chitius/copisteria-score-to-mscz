@@ -107,6 +107,19 @@ def _badge(draw, text: str, box, colour, font, ink=None, image_size=None) -> Non
     )
 
 
+def badge_label(measure: int, printed_offset: int = 0) -> str:
+    """The number a tinted bar is labelled with.
+
+    Without an offset it is the delivered measure number.  When the print numbers its bars
+    differently (``facts.numbering.printed_offset``), both numbers go on the badge so a reader
+    holding the printed page and a reader holding ``review-report.json`` look at the same bar.
+    """
+    printed = measure - printed_offset
+    if printed_offset and printed >= 1:
+        return f"{measure} (p{printed})"
+    return str(measure)
+
+
 def annotate(
     image,
     cells: Sequence[tuple[int, int, int, int]],

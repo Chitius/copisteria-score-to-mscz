@@ -12,8 +12,12 @@ Subcommands:
   excerpt   Export a read-only <review> MusicXML excerpt for a page or measure range.
   vector-spans  List dashed lines (8va/15ma brackets, cresc./rit. lines) and solid pedal lines a
             vector PDF anchors on a text-layer glyph or word, as proposed evidence with PDF-point
-            boxes and the side of the staff each line sits on.
+            boxes and the side of the staff each line sits on. A dashed line whose printed word
+            does not decode (Sibelius/Finale set "8va" in a font without ToUnicode) is still
+            reported, as an `ottava?` candidate paired with the glyph just before it.
   words     List PDF text-layer words with PDF-point boxes (via poppler pdftotext -bbox).
+  measures  Systems and numbered measure cells of a page (barline x positions).
+  place     Locate page coordinate(s): system, staff, measure, estimated beat.
   survey    Compact whole-score summary (parts, meters, keys, directions, octave-shifts, tuplets).
   directions    List every <direction> of a MusicXML score with the tick it plays at.
   events    Print one measure's element stream: cursor position, notes, directions, backups.
@@ -42,6 +46,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_detection_paths,
     discover_page_images,
     ink_bbox,
+    px_per_pt,
     query_detections,
     render_grid,
     render_ruler,
@@ -60,6 +65,7 @@ from scorepipe.notation_probe import (  # noqa: E402
     score_survey,
     tuplet_ratios,
 )
+from scorepipe.page_layout import dump  # noqa: E402
 from scorepipe.producers.pdf import extract_words  # noqa: E402
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
 from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
@@ -496,6 +502,20 @@ def _cmd_vector_spans(args: argparse.Namespace) -> int:
             )
         for item in report["unresolved"]:
             lines.append(f"  UNRESOLVED {item['kind']:9s} {item['label']:8s} at x={item['anchor'][0]:7.1f}: {item['reason']}")
+        for candidate in report.get("ottava_candidates") or []:
+            x0, x1, y = candidate["line"]
+            side = candidate["side"] or "?"
+            glyph = candidate["glyph"]
+            glyph_text = f"glyph x={glyph['x']} gap={glyph['gap']}" if glyph else "no glyph"
+            lines.append(
+                f"  ottava?   x {x0:7.1f}..{x1:7.1f} y={y:7.1f} "
+                f"len {candidate['length']:5.0f}pt {side:>5} staff  {glyph_text}  bbox {candidate['bbox']}"
+            )
+        if report.get("ottava_candidates"):
+            lines.append(
+                "  candidates are proposed evidence: the printed numeral is not decodable, so "
+                "confirm the bracket (and 8va vs 8vb) with crop before writing a patch"
+            )
         lines.extend(f"  note: {note}" for note in report["notes"])
         lines.append("  all spans are proposed evidence; confirm subtype and measure anchors before writing a patch/mark")
         text = "\n".join(lines) + "\n"
@@ -753,6 +773,221 @@ def _cmd_words(args: argparse.Namespace) -> int:
     return 0
 
 
+def _layout_page_number(args: argparse.Namespace) -> int:
+    """The page number a ``measures``/``place`` call refers to (``--page``, else the only page)."""
+    if args.page is not None:
+        return int(args.page)
+    if getattr(args, "image", None):
+        return 1
+    return _pick_page(args, discover_page_images(args.pages_dir), str(args.pages_dir))
+
+
+def _layout_words(args: argparse.Namespace, page: int):
+    """Text-layer words of the page when ``--pdf`` was given, else ``None``."""
+    if not getattr(args, "pdf", None):
+        return None
+    return extract_words(args.pdf, pdftotext=getattr(args, "pdftotext", None), page=page)
+
+
+def _build_layout(args: argparse.Namespace):
+    from scorepipe.page_layout import build_layout as _build
+
+    image = _resolve_page_image(args)
+    page = _layout_page_number(args)
+    return page, _build(
+        image,
+        page=page,
+        dets_dir=args.dets_dir,
+        musicxml_dir=args.musicxml_dir,
+        dpi=args.dpi,
+        printed_offset=args.printed_offset,
+        words=_layout_words(args, page),
+    )
+
+
+def _cmd_measures(args: argparse.Namespace) -> int:
+    page, layout = _build_layout(args)
+    if args.json:
+        text = dump(layout) + "\n"
+    else:
+        points = px_per_pt(layout["dpi"])
+        status = (
+            f"expected {layout['expected']}"
+            + ("" if layout["count_ok"] else " -- COUNT MISMATCH")
+            if layout["expected"] is not None
+            else "no page MusicXML given; numbered from 1"
+        )
+        lines = [
+            f"page {page}: {len(layout['systems'])} system(s), {layout['count']} measure cell(s)"
+            f" ({status})"
+        ]
+        for system in layout["systems"]:
+            left, top, right, bottom = (value / points for value in system["bbox_px"])
+            cells = system["cells"]
+            first = cells[0]["measure"] if cells else None
+            last = cells[-1]["measure"] if cells else None
+            printed = f" (print {first - args.printed_offset}-{last - args.printed_offset})" if args.printed_offset and first else ""
+            lines.append(
+                f"system {system['system']}: y {top:.1f}-{bottom:.1f}pt x {left:.1f}-{right:.1f}pt "
+                f"{system['staves']} staff/staves  m{first}-m{last}{printed} ({len(cells)})"
+            )
+            if cells:
+                edges = " ".join(f"{cell['bbox_pt'][0]:.1f}" for cell in cells) + f" {cells[-1]['bbox_pt'][2]:.1f}"
+                lines.append(f"  barlines x: {edges}")
+        for warning in layout["warnings"]:
+            lines.append(f"warning: {warning}")
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
+CELL_TRUST_NOTE = (
+    "the page's cells do not match the measure count its MusicXML declares; "
+    "measure numbers are withheld"
+)
+
+
+def _withhold_measure(row: dict) -> dict:
+    """Move a cell-derived measure to ``unverified_measure`` when the layout does not trust it.
+
+    ``page_layout`` already reports ``count_ok: false`` when the cells it found disagree with the
+    score's own count, but a per-point ``measure`` still reads like an answer.  Keeping the number
+    under a name that says what it is stops a caller from writing a patch anchor to the wrong bar.
+    """
+    withheld = dict(row)
+    measure = withheld.get("measure")
+    if measure is not None:
+        withheld["unverified_measure"] = measure
+        withheld["measure"] = None
+        withheld["cell_trust"] = "unverified"
+    alternative = withheld.get("alternative")
+    if isinstance(alternative, dict):
+        alternative = dict(alternative)
+        if alternative.get("measure") is not None:
+            alternative["unverified_measure"] = alternative["measure"]
+            alternative["measure"] = None
+        withheld["alternative"] = alternative
+    return withheld
+
+
+def _place_points(args: argparse.Namespace) -> list[tuple[float, float]]:
+    """The points to locate: the centre of ``--bbox``, or ``--x``/``--y``, or ``--points``."""
+    if args.points:
+        points = []
+        for token in re.split(r"[;|\s]+", args.points.strip()):
+            if not token:
+                continue
+            parts = token.split(",")
+            if len(parts) != 2:
+                raise ValueError(f"--points expects 'x,y' pairs separated by ';' or spaces, got {token!r}")
+            points.append((float(parts[0]), float(parts[1])))
+        return points
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    if bbox is not None:
+        if args.x is not None or args.y is not None:
+            raise ValueError("place accepts --bbox, --x/--y or --points, not a combination")
+        return [((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)]
+    if args.x is None or args.y is None:
+        raise ValueError("place needs --bbox, --x with --y, or --points")
+    return [(float(args.x), float(args.y))]
+
+
+def _cmd_place(args: argparse.Namespace) -> int:
+    from scorepipe.page_layout import locate
+
+    page, layout = _build_layout(args)
+    points = _place_points(args)
+    # Without ``--musicxml-dir`` the cells are numbered from the page's own first bar, so on any
+    # page but page 1 the answer is a page-local index, not the score's measure number.  Saying so
+    # is the whole point of this subcommand: a number that looks right is worse than no number.
+    page_local = layout.get("expected") is None
+    numbering_note = (
+        "page-local (no --musicxml-dir: this is not the score's measure number)"
+        if page_local
+        else "score"
+    )
+    box_right = None
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    if bbox is not None:
+        box_right = bbox[2]
+    rows = [
+        locate(
+            x,
+            y,
+            layout,
+            bbox_space=args.bbox_space,
+            placement=args.placement,
+            box_right=box_right,
+        )
+        for x, y in points
+    ]
+    cells_untrusted = layout.get("count_ok") is False
+    if cells_untrusted:
+        rows = [_withhold_measure(row) for row in rows]
+    if args.json:
+        payload = {
+            "page": page,
+            "bbox_space": args.bbox_space,
+            "printed_offset": args.printed_offset,
+            "count_ok": layout["count_ok"],
+            "cell_warning": CELL_TRUST_NOTE if cells_untrusted else None,
+            "measure_numbering": numbering_note,
+            "points": [
+                {"x": x, "y": y, **row} for (x, y), row in zip(points, rows)
+            ],
+        }
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = []
+        for (x, y), row in zip(points, rows):
+            measure = row.get("measure")
+            label = f"m{measure}" if measure is not None else "no measure"
+            if measure is not None and args.printed_offset and row.get("printed_measure"):
+                label += f" (print {row['printed_measure']})"
+            beat = f"@~{row['beat_estimate']:g}" if row.get("beat_estimate") is not None else ""
+            staff = f"staff {row['staff']}" if row.get("staff") else "staff ?"
+            fraction = f"x={row['x_fraction']:.2f}" if row.get("x_fraction") is not None else ""
+            note = f"  [{row['reason']}]" if row.get("reason") else ""
+            if row.get("cell_trust") == "unverified":
+                note += f"  [cells unverified: m{row['unverified_measure']}]"
+            alternative = row.get("alternative")
+            if alternative:
+                note += f"  [between systems: m{alternative['measure']} in system {alternative['system']}]"
+            if row.get("anchor"):
+                note += f"  [{row['anchor']}]"
+            lines.append(
+                f"({x:g}, {y:g}) {args.bbox_space}: system {row['system']} {staff} "
+                f"{row['staff_position']}  {label}{beat}  {fraction}{note}"
+            )
+        for warning in layout["warnings"]:
+            lines.append(f"warning: {warning}")
+        if page_local:
+            lines.append(
+                f"warning: no --musicxml-dir, so m* above is a page-local index (page {page}); "
+                "pass --musicxml-dir to get the score's measure numbers"
+            )
+        if layout.get("count_ok") is False:
+            lines.append(
+                f"warning: {CELL_TRUST_NOTE}; run `measures` and check the repaired cells "
+                "(pass --dets-dir so the barlines come from the OMR detections)"
+            )
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -809,7 +1044,15 @@ def main(argv: list[str] | None = None) -> int:
     p_notes = sub.add_parser("notes", help="query OMR detection boxes in a coordinate band")
     dets_src = p_notes.add_mutually_exclusive_group(required=True)
     dets_src.add_argument("--dets", help="path to dets_*.json")
-    dets_src.add_argument("--dets-dir", help="directory containing *_pNN.dets_*.json")
+    dets_src.add_argument(
+        "--dets-dir",
+        "--pages-dir",
+        dest="dets_dir",
+        help=(
+            "directory containing *_pNN.dets_*.json; the OMR page directory is usually the same "
+            "one, so --pages-dir is accepted as its alias"
+        ),
+    )
     p_notes.add_argument("--page", type=int)
     p_notes.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
     p_notes.add_argument("--y0", type=float)
@@ -937,6 +1180,55 @@ def main(argv: list[str] | None = None) -> int:
     p_words.add_argument("--json", action="store_true", help="print the word list as JSON")
     p_words.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_words.set_defaults(func=_cmd_words)
+
+    def _add_layout_args(parser: argparse.ArgumentParser) -> None:
+        _add_page_source_args(parser)
+        parser.add_argument(
+            "--dets-dir",
+            help="directory with the OMR detection JSON (*_pNN.dets_*.json); barlines are read from it when given, else from ink",
+        )
+        parser.add_argument(
+            "--musicxml-dir",
+            help="directory of per-page OMR MusicXML: numbers cells from the score's first measure and checks the count",
+        )
+        parser.add_argument(
+            "--printed-offset",
+            type=int,
+            default=0,
+            help="delivered measure number minus printed measure number (facts.numbering.printed_offset)",
+        )
+        parser.add_argument(
+            "--pdf",
+            help="source PDF (vector export): its printed bar numbers anchor each system's first cell",
+        )
+        parser.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+
+    p_measures = sub.add_parser(
+        "measures",
+        help="systems and numbered measure cells of a page, with barline x positions",
+    )
+    _add_layout_args(p_measures)
+    p_measures.add_argument("--json", action="store_true")
+    p_measures.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_measures.set_defaults(func=_cmd_measures)
+
+    p_place = sub.add_parser(
+        "place",
+        help="locate page coordinate(s): system, staff, measure and an estimated beat",
+    )
+    _add_layout_args(p_place)
+    p_place.add_argument("--bbox", nargs="+", metavar="COORD", help="box X0 Y0 X1 Y1; its centre is located")
+    p_place.add_argument("--x", type=float, help="x in --bbox-space units")
+    p_place.add_argument("--y", type=float, help="y in --bbox-space units")
+    p_place.add_argument("--points", help="several 'x,y' pairs separated by ';' or spaces")
+    p_place.add_argument(
+        "--placement",
+        choices=("above", "below"),
+        help="for a point in the gap between two systems: the system it is printed above / below",
+    )
+    p_place.add_argument("--json", action="store_true")
+    p_place.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_place.set_defaults(func=_cmd_place)
 
     args = parser.parse_args(argv)
     try:

@@ -36,7 +36,7 @@ from .alignment import (
     reconcile_scan_rows,
     system_counts,
 )
-from .compose import annotate, compose, draw_legend, legend_size, stack
+from .compose import annotate, badge_label, compose, draw_legend, legend_size, stack
 from .geometry import (
     _merge_narrow_cells as _merge_narrow_cells,
     barline_columns,
@@ -165,6 +165,7 @@ __all__ = [
     "annotate",
     "barline_columns",
     "barline_columns_from_dets",
+    "badge_label",
     "build_cover_page",
     "build_cover_pages",
     "build_sheet",

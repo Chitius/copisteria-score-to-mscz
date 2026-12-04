@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from ..core import text_face
-from .compose import _font
+from .compose import _font, badge_label
 from .models import LIST_LABELS, SHEET_FOOTER, SHEET_PDF_DPI, SHEET_PDF_SIZE
 
 
@@ -41,12 +41,23 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
     rows.sort(reverse=True)
     objective.sort(key=lambda item: (item["measure"], item["page"]))
     objective_measures = {item["measure"] for item in objective}
+    printed_offset = summary.get("printed_offset") or 0
+
+    def listed(measure: int) -> str:
+        return f"measure {badge_label(measure, printed_offset)}"
 
     lines = ["# Score-wide review order", "", f"Status: **{summary['status']}**.", ""]
     if summary.get("outputs", {}).get("pdf"):
         lines.append(
             f"All {summary['pages']} page comparison(s) are bound into one file: "
             f"`{Path(summary['outputs']['pdf']).name}`."
+        )
+        lines.append("")
+    if printed_offset:
+        lines.append(
+            f"Measure numbers are delivered numbers; the print numbers its bars {printed_offset} lower "
+            f"(an unnumbered pickup), so each entry also shows the printed number in parentheses, "
+            f"e.g. `133 (p132)`."
         )
         lines.append("")
     if summary["status"] == "incomplete":
@@ -77,7 +88,7 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
         lines.append("")
         for detail in objective:
             lines.append(
-                f"- measure {detail['measure']} ({detail['page']}): check for a missed or extra note"
+                f"- {listed(detail['measure'])} ({detail['page']}): check for a missed or extra note"
             )
         lines.append("")
     lines.append("## By suspicion")
@@ -91,7 +102,7 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
             lines.append("No measure reached the yellow tier: nothing here looks doubtful.")
     for score, measure, page, tier in rows:
         mark = " (length also wrong)" if measure in objective_measures else ""
-        lines.append(f"- measure {measure} ({page}, {tier}, score {score:.2f}){mark}")
+        lines.append(f"- {listed(measure)} ({page}, {tier}, score {score:.2f}){mark}")
     lines.append("")
     lines.append("Per page: `<page>.compare.png`; per page numbers: `<page>.compare.json`.")
     markdown = "\n".join(lines) + "\n"

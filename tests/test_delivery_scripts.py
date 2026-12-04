@@ -762,6 +762,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         forced_notes: list[str] | None = None,
         forced_exit: int | None = None,
         extra_args: list[str] | None = None,
+        facts_extra: dict | None = None,
     ):
         work = self._work("accept_verifier")
         pages = work / "pages"
@@ -770,7 +771,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         facts = work / "facts"
         facts.mkdir(parents=True, exist_ok=True)
         (facts / "agent-page1.json").write_text(
-            json.dumps({"producer": {"name": "agent-visual", "pages": [1]}}),
+            json.dumps({"producer": {"name": "agent-visual", "pages": [1]}, **(facts_extra or {})}),
             encoding="utf-8",
         )
         source = work / "source.pdf"
@@ -814,11 +815,13 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
             Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
             return 0
 
+        buffer = io.StringIO()
         with (
             patch.object(review_script, "_pdf_pages", return_value=1),
             patch.object(review_script, "_render_pages", return_value=1),
             patch.object(review_script, "find_musescore", return_value="musescore"),
             patch.object(review_script, "_run", side_effect=fake_run),
+            contextlib.redirect_stdout(buffer),
         ):
             code = review_script.main(
                 [
@@ -834,6 +837,7 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
                     *(extra_args or []),
                 ]
             )
+        self.last_stdout = buffer.getvalue()
         report = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
         delivery = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
         return code, report, delivery, calls
@@ -893,6 +897,94 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         self.assertTrue(delivery["ready"])
         self.assertEqual(len(report["accepted_findings"]), 2)
         self.assertTrue(any("length complaints" in text for text in report["findings"]))
+
+    def test_forced_trims_are_reported_as_content_loss_next_to_ready(self):
+        m42 = {"code": "mscx-measure-length", "measure": 42, "detail": "voice 4.25 beats"}
+        code, report, delivery, _calls = self._run_case(
+            reviewed_verifier=[m42],
+            forced_verifier=[],
+            forced_notes=[
+                "DEFERRED m42 staff 1: tuplet is not full; canonicalization will retime it",
+                "m42 staff 2: 5->4 beats; shorten 4->3 [32]",
+                "m42 staff 1: 4.25->4 beats; remove 0.25 [31] [spanner-risk:Spanner,Tie] [x]",
+                "normalized 27 explicit duration(s)",
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(report["ready"], report["blockers"])
+        loss = report["content_loss"]
+        self.assertEqual(loss["count"], 2)
+        self.assertEqual(loss["measures"], [42])
+        self.assertEqual(len(loss["spanner_risks"]), 1)
+        self.assertTrue(loss["delivered_mscz_is_truncated"])
+        self.assertEqual(delivery["content_loss"]["count"], 2)
+        self.assertTrue(report["findings"][0].startswith("content loss: the delivered .mscz"))
+        self.assertIn("m42", report["findings"][0])
+        self.assertIn("spanner or tie", report["findings"][0])
+        # The summary names the semantic master so the reader knows where the music still is.
+        self.assertIn("score.musicxml", report["findings"][0])
+        self.assertIsNone(report["delivered_elements"])  # the fake .mscz is not a zip
+
+    def test_a_clean_forced_copy_reports_no_content_loss(self):
+        _code, report, delivery, _calls = self._run_case(
+            reviewed_verifier=[],
+            forced_notes=["normalized 3 explicit duration(s)", "DEFERRED m9 staff 1: retime"],
+        )
+        self.assertEqual(report["content_loss"]["count"], 0)
+        self.assertEqual(delivery["content_loss"]["count"], 0)
+        self.assertFalse(any(text.startswith("content loss") for text in report["findings"]))
+
+    def test_numbering_offset_reaches_report_labels_and_proof_sheets(self):
+        m8 = {"code": "tuplet-structure", "measure": 8, "detail": "orphan time-modification"}
+        _code, report, _delivery, calls = self._run_case(
+            reviewed_verifier=[m8],
+            forced_verifier=[m8],
+            extra_args=["--accept-verifier", "m8:tuplet-structure"],
+            facts_extra={"numbering": {"printed_offset": 1, "note": "print omits the pickup"}},
+        )
+        self.assertEqual(report["numbering"]["printed_offset"], 1)
+        self.assertTrue(any("m8 (print 7):tuplet-structure" in text for text in report["findings"]))
+        sheet_calls = [cmd for cmd in calls if "review_sheet.py" in " ".join(cmd)]
+        self.assertEqual(len(sheet_calls), 1)
+        self.assertIn("--printed-offset", sheet_calls[0])
+        self.assertEqual(sheet_calls[0][sheet_calls[0].index("--printed-offset") + 1], "1")
+
+    def test_without_numbering_no_offset_is_passed_to_proof_sheets(self):
+        _code, report, _delivery, calls = self._run_case(reviewed_verifier=[])
+        self.assertEqual(report["numbering"], {})
+        sheet_calls = [cmd for cmd in calls if "review_sheet.py" in " ".join(cmd)]
+        self.assertNotIn("--printed-offset", sheet_calls[0])
+
+    def test_accept_reason_is_printed_once_for_all_findings_it_covers(self):
+        m18 = {"code": "chord-member-mismatch", "measure": 18, "detail": "a"}
+        m19 = {"code": "chord-member-mismatch", "measure": 19, "detail": "b"}
+        self._run_case(
+            reviewed_verifier=[m18, m19],
+            forced_verifier=[m18, m19],
+            extra_args=["--accept-verifier", "18:chord-member-mismatch,19:chord-member-mismatch",
+                        "--accept-reason", "one shared rationale"],
+        )
+        self.assertEqual(self.last_stdout.count("one shared rationale"), 1)
+        self.assertEqual(self.last_stdout.count("accepted finding ["), 4)
+        self.assertIn("accept reason: one shared rationale", self.last_stdout)
+
+    def test_brief_explains_a_nonzero_exit_on_a_ready_delivery(self):
+        m39 = {"code": "tuplet-structure", "measure": 39, "detail": "chord members disagree"}
+        m101 = {"code": "mscx-measure-length", "measure": 101, "detail": "irregular"}
+        _code, report, _delivery, _calls = self._run_case(
+            reviewed_verifier=[m39, m101],
+            forced_verifier=[m39],
+            forced_notes=["m101 staff 1: 4.5->4 beats; remove 0.5"],
+            extra_args=["--accept-verifier", "m39:tuplet-structure", "--brief"],
+        )
+        out = self.last_stdout
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertIn("content_loss: count=1 measures=[m101] spanner_risks=0", out)
+        self.assertIn("delivered: unavailable", out)
+        self.assertIn("exit note: pipeline_exit=1 is the untruncated reviewed run's", out)
+        self.assertIn("1 finding(s) accepted by the reviewer (tuplet-structure)", out)
+        self.assertIn("mscx-measure-length) trimmed/retimed in the editable copy", out)
+        self.assertIn("delivered .mscz verifier reports 0 unaccepted finding(s)", out)
 
     def test_accepted_finding_with_forced_exit_zero_allows_ready(self):
         m39 = {"code": "tuplet-structure", "measure": 39, "detail": "chord members disagree"}
@@ -954,16 +1046,11 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         self.assertNotEqual(raised.exception.code, 0)
 
     def test_review_brief_prints_compact_summary(self):
-        import io
-        from contextlib import redirect_stdout
-
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            code, report, _delivery, _calls = self._run_case(
-                reviewed_verifier=[],
-                extra_args=["--brief"],
-            )
-        out = buf.getvalue()
+        code, report, _delivery, _calls = self._run_case(
+            reviewed_verifier=[],
+            extra_args=["--brief"],
+        )
+        out = self.last_stdout
         self.assertEqual(code, 0)
         self.assertTrue(report["ready"])
         self.assertIn("review ready: True", out)

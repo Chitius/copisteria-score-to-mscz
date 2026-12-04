@@ -100,6 +100,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also pad a short final measure when all voices end early",
     )
+    parser.add_argument(
+        "--divisions",
+        type=int,
+        help=(
+            "minimum <divisions> for the merged page grid; durations are rescaled by one factor, "
+            "so nothing sounds differently. Raise it when a printed rhythm needs a resolution the "
+            "pages were not written on (a quintuplet needs a multiple of 5, an 11-tuplet of 11)"
+        ),
+    )
     parser.add_argument("--no-mscz", action="store_true")
     parser.add_argument("--no-pdf", action="store_true")
     parser.add_argument("--no-mechanical", action="store_true", help="skip the no-agent-proposal baseline")
@@ -112,6 +121,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-sheets",
         action="store_true",
         help="skip the measure-level page proof sheets (review/sheets)",
+    )
+    parser.add_argument(
+        "--no-notehead-audit",
+        action="store_true",
+        help="skip the read-only printed-notehead count comparison (advisory; only applies to a "
+        "vector PDF whose noteheads are music-font codepoints)",
     )
     parser.add_argument("--mechanical-dir", help="baseline directory (default: <outdir>/mechanical)")
     parser.add_argument(

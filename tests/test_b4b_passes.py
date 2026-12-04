@@ -224,6 +224,48 @@ class GradualFactTest(unittest.TestCase):
         self.assertEqual(UpgradeGradualTexts().run(doc, ctx).changed, 0)
         self.assertEqual(doc.state_hash(), settled)
 
+    def test_a_word_the_omr_printed_on_a_lower_staff_is_converted_where_it_stands(self):
+        # The OMR wrote ``rit.`` as staff 2 text (between the staves); the MusicXML layer does not
+        # add a second copy, so the display layer must find the word on staff 2.
+        top = staff(
+            "<Measure><voice>" + chord("quarter", 60) * 4 + "</voice></Measure>"
+            "<Measure><voice>" + chord("quarter", 62) * 4 + "</voice></Measure>",
+            "1",
+        )
+        bottom = staff(
+            "<Measure><voice>" + chord("quarter", 48) * 4
+            + "<StaffText><text>rit.</text></StaffText></voice></Measure>"
+            "<Measure><voice>" + chord("quarter", 50) * 4 + "</voice></Measure>",
+            "2",
+        )
+        doc = mscx(top + bottom)
+        result = UpgradeGradualTexts().run(
+            doc, Context(facts={"marks": [{"measure": 1, "beat": 4, "text": "rit.", "gradual": "ritardando"}]})
+        )
+        self.assertEqual(result.changed, 1)
+        staves = doc.staves()
+        kinds = [
+            node.get("type")
+            for staff_node in staves
+            for node in staff_node.iter("Spanner")
+        ]
+        self.assertEqual(kinds, ["GradualTempoChange", "GradualTempoChange"])
+        self.assertEqual(
+            [node for node in staves[1].iter("StaffText") if node.findtext("text") == "rit."], []
+        )
+        # The spanner lives on the staff that printed the word, not on the top staff.
+        self.assertEqual([node for node in staves[0].iter("Spanner")], [])
+        self.assertEqual(UpgradeGradualTexts().run(doc, Context(facts={"marks": [
+            {"measure": 1, "beat": 4, "text": "rit.", "gradual": "ritardando"}]})).changed, 0)
+
+    def test_a_gradual_fact_without_any_printed_word_is_reported_not_skipped(self):
+        doc = mscx(GRADUAL_MSCX.replace("<StaffText><text>rit.</text></StaffText>", ""))
+        result = UpgradeGradualTexts().run(
+            doc, Context(facts={"marks": [{"measure": 1, "beat": 0, "text": "rit.", "gradual": "ritardando"}]})
+        )
+        self.assertEqual(result.changed, 0)
+        self.assertTrue(any("no staff text 'rit.'" in note for note in result.notes))
+
 
 # ------------------------------------------------------------------- 1c: dashed text lines
 

@@ -115,6 +115,16 @@
         ]
       }
     },
+    "numbering": {
+      "type": "object",
+      "description": "How the delivered measure numbers relate to the numbers printed on the page. Declare it once (any page file): delivered measure = printed measure + printed_offset, e.g. 1 when the print does not number the pickup bar. Reports, the brief summary and the proof-sheet badges then show both numbers.",
+      "required": ["printed_offset"],
+      "additionalProperties": true,
+      "properties": {
+        "printed_offset": {"type": "integer", "description": "delivered measure number minus printed measure number (usually 0 or 1)"},
+        "note": {"type": "string", "minLength": 1}
+      }
+    },
     "meters": {
       "type": "array",
       "description": "The printed meter map: one entry per time signature the page prints, in measure order. An entry states the meter that applies from that measure on; any unprinted meter change the transcription carries is dropped once a map exists.",

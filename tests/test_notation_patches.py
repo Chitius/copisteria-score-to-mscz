@@ -8,6 +8,7 @@ from scorepipe.core.document import Document
 from scorepipe.core.invariants import VERIFIERS
 from scorepipe.core.pass_base import Context
 from scorepipe.notation_patches import apply_patches, score_map, validate_patches, verify_patches
+from scorepipe.notation_patches.keysig import list_keys
 
 TINY = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 
@@ -401,6 +402,80 @@ class NotationPatchesTest(unittest.TestCase):
         problems = validate_patches(proposed, Document.load(TINY))
         self.assertTrue(any("status must be accepted" in problem for problem in problems))
         self.assertTrue(any("evidence" in problem for problem in problems))
+
+    def test_key_patch_writes_the_signature_and_retires_the_late_copy(self):
+        # The OMR read the printed key change one bar late (m1 stays in 7 sharps, m2 carries the
+        # change to 2): the patch moves it to the bar the page prints it in.
+        root = ElementTree.fromstring(
+            """<score-partwise version="4.0">
+            <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+            <part id="P1">
+              <measure number="1">
+                <attributes><divisions>4</divisions>
+                  <time><beats>4</beats><beat-type>4</beat-type></time>
+                  <key><fifths>7</fifths></key>
+                </attributes>
+                """
+            + note_xml("C4", duration=16)
+            + """
+              </measure>
+              <measure number="2">
+                <attributes><key><fifths>2</fifths><mode>major</mode></key></attributes>
+                """
+            + note_xml("D4", duration=16)
+            + """
+              </measure>
+            </part></score-partwise>"""
+        )
+        doc = Document(root)
+        payload = {
+            "patches": [
+                {
+                    "op": "key",
+                    "measure": 1,
+                    "fifths": 2,
+                    "mode": "major",
+                    "from_measure": 2,
+                    "status": "accepted",
+                    "page": 3,
+                    "bbox": [70, 330, 86, 348],
+                    "evidence": "naturals then two sharps printed at the start of the bar",
+                }
+            ]
+        }
+        self.assertEqual(validate_patches(payload, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, payload), 2)
+        keys = [(entry["measure"], entry["fifths"], entry["mode"]) for entry in list_keys(doc)]
+        self.assertEqual(keys, [(1, 2, "major")])
+        self.assertEqual(verify_patches(doc, payload), [])
+        # Applying the same patch again changes nothing (idempotent).
+        self.assertEqual(apply_patches(doc, payload), 0)
+
+    def test_key_patch_rejects_an_impossible_fifths_and_missing_acceptance(self):
+        proposed = {
+            "patches": [
+                {"op": "key", "measure": 1, "fifths": 8, "status": "proposed"}
+            ]
+        }
+        problems = validate_patches(proposed, Document.load(TINY))
+        self.assertTrue(any("fifths must be -7..7" in problem for problem in problems), problems)
+        self.assertTrue(any("status must be accepted" in problem for problem in problems), problems)
+        self.assertTrue(any("evidence" in problem for problem in problems), problems)
+        # A missing fifths is a problem, not a silent zero (which would print C major).
+        missing = {
+            "patches": [
+                {
+                    "op": "key",
+                    "measure": 1,
+                    "status": "accepted",
+                    "page": 1,
+                    "bbox": [1, 2, 3, 4],
+                    "evidence": "key signature",
+                }
+            ]
+        }
+        problems = validate_patches(missing, Document.load(TINY), require_acceptance=True)
+        self.assertTrue(any("fifths must be an integer" in problem for problem in problems), problems)
 
     def test_tuplet_patch_survives_post_pipeline_check(self):
         doc = make_doc(

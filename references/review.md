@@ -148,6 +148,18 @@ run that intentionally omits the editable repair tree (the review then records t
 missing). If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
 blocked.
 
+A clean verifier on the trimmed copy does not mean the music is complete: the trim itself is what
+closed the overfull bars. `review-report.json` therefore carries `content_loss` at the top level
+(`count`, `measures`, `operations`, `spanner_risks`), repeats it as the first entry of `findings`
+and in `delivery.json`. `ready` stays true, but a delivery with `content_loss.count > 0` must say
+which measures were shortened or removed and must point to the untruncated `score.musicxml`; do
+not describe it as a complete transcription. `delivered_elements` counts the marks and spanners in
+the delivered `.mscz` (rehearsal marks, tempo and gradual tempo changes, dynamics, hairpins,
+octave lines, ties, slurs, notes); read those numbers from the report instead of counting by hand,
+and count spanners per element, not per start/stop tag. With `--brief` the same facts are printed
+as `content_loss:` and `delivered:` lines, and `exit note:` explains a non-zero `pipeline_exit`
+on a ready delivery (accepted findings plus length findings the editable copy trimmed).
+
 Inside `forced-truncation/report.json`, `verifier` lists what is still wrong in the **delivered**
 (truncated) `.mscx`, while `source_verifier` lists the findings of the **untruncated MusicXML** (the
 semantic master): it is always written and may be `[]`. The forced run exits 0 only when every code

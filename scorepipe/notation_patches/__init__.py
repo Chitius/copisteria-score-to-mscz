@@ -1,8 +1,12 @@
 """Constrained notation patches: agent proposes symbols, the compiler writes MusicXML.
 
-``SUPPORTED_PATCH_OPS`` is the single source of truth for the 16 operations: ``tuplet`` rewrites an
-explicitly evidenced, continuous note segment with one duration ratio and bracket; ``clef`` places a
-staff clef at a musical anchor (and can retire the clef the OMR put elsewhere); ``ottava``
+``SUPPORTED_PATCH_OPS`` is the single source of truth for the 18 operations: ``tuplet`` rewrites an
+explicitly evidenced, continuous note segment with one duration ratio and bracket;
+``chord-normalize`` gives every member of one chord the same written type (``type``/dots) without
+retiming it; ``clef`` places a
+staff clef at a musical anchor (and can retire the clef the OMR put elsewhere); ``key`` writes a key
+signature (``<fifths>``, optionally ``<mode>``) at a measure and retires the one the OMR put
+elsewhere; ``ottava``
 (8va/8vb/15ma/15mb) is emitted as standard MusicXML ``<octave-shift>`` directions.  The remaining
 ops -- ``pedal``, ``wedge``, ``dynamic``, ``repeat``, ``volta``, ``fermata``, ``navigation``,
 ``ornament``, ``glissando``, ``arpeggio``, ``parentheses`` -- add their namesake direction or
@@ -16,6 +20,7 @@ from __future__ import annotations
 
 from .arpeggio import list_arpeggios
 from .clef import list_clefs
+from .keysig import list_keys
 from .common import (
     ARPEGGIO_DIRECTIONS,
     ARPEGGIO_KINDS,
@@ -76,6 +81,7 @@ __all__ = [
     "list_dynamics",
     "list_fermatas",
     "list_glissandos",
+    "list_keys",
     "list_navigations",
     "list_ornaments",
     "list_octave_shifts",

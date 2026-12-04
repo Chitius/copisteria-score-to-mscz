@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..loader import load_pages
 from ..notation_patches import score_map
+from ..notation_probe import count_mscz_elements
 from ..review_excerpt import check_source_hashes, sha256_file
 from .helpers import (
     ReviewHooks,
@@ -13,6 +14,8 @@ from .helpers import (
     _truncation_performed,
     _write,
     collect_accepted_verifiers,
+    content_loss_summary,
+    measure_label,
 )
 from .stages import (
     prepare_facts_and_gates,
@@ -74,6 +77,7 @@ def run_review(
     findings = gated["findings"]
     artifacts_missing = gated["artifacts_missing"]
     facts = gated["facts"]
+    numbering = gated.get("numbering") or {}
 
     mechanical = run_mechanical_baseline(
         args,
@@ -117,6 +121,7 @@ def run_review(
             "parts": len(facts.get("parts") or []),
         },
         "facts_skipped": bool(args.skip_facts),
+        "numbering": numbering,
         "unresolved": gated["unresolved"],
         "corrections": gated["corrections"],
         "corrections_summary": gated["corrections_summary"],
@@ -184,7 +189,7 @@ def run_review(
         accepted_findings.extend(forced["accepted_findings"])
     report["accepted_findings"] = accepted_findings
     if accepted_findings:
-        labels = sorted({f"m{item['measure']}:{item['code']}" for item in accepted_findings})
+        labels = sorted({f"{measure_label(item['measure'], numbering)}:{item['code']}" for item in accepted_findings})
         report["findings"].append(
             f"accepted {len(accepted_findings)} known verifier finding(s): {', '.join(labels)}"
         )
@@ -233,7 +238,44 @@ def run_review(
             root=root,
             scripts_dir=scripts_dir,
             hooks=hooks,
+            printed_offset=numbering.get("printed_offset") if isinstance(numbering.get("printed_offset"), int) else 0,
         )
+
+    # The editable copy verifies clean *because* the trim closed the overfull bars.  That is a
+    # content change the verifier cannot see, so it is summarised at the top level next to
+    # ``ready`` instead of staying buried in ``truncation-report.json``.
+    content_loss = content_loss_summary(forced)
+    report["content_loss"] = content_loss
+    if content_loss["count"]:
+        labels = ", ".join(measure_label(measure, numbering) for measure in content_loss["measures"])
+        risk = (
+            f"; {len(content_loss['spanner_risks'])} touch a note that carries a spanner or tie"
+            if content_loss["spanner_risks"]
+            else ""
+        )
+        report["findings"].insert(
+            0,
+            "content loss: the delivered .mscz removes or shortens "
+            f"{content_loss['count']} duration(s) in {labels} to make overfull measures editable"
+            f"{risk}; the untruncated music is in root score.musicxml"
+            + (" and semantic/" if report.get("semantic_dir") else "")
+            + " (see content_loss)",
+        )
+    delivered_mscz = report["artifacts"].get("mscz")
+    if delivered_mscz and Path(delivered_mscz).is_file():
+        report["delivered_elements"] = count_mscz_elements(delivered_mscz)
+    audit = _notehead_audit(report, args)
+    if audit is not None:
+        report["notehead_audit"] = audit
+        if audit.get("available") and audit.get("total_diff"):
+            dropped = audit.get("pages_with_possible_drops") or []
+            report["findings"].append(
+                "notehead audit: the PDF has "
+                f"{audit['total_pdf_noteheads']} printed notehead(s) against {audit['total_omr_notes']} "
+                f"score note(s) (diff {audit['total_diff']:+d})"
+                + (f"; page(s) {', '.join(str(page) for page in dropped)} may have lost notes" if dropped else "")
+                + " -- advisory only, compare those pages in the review sheets"
+            )
 
     root_musicxml = report["artifacts"].get("musicxml")
     if root_musicxml and Path(root_musicxml).is_file():
@@ -271,6 +313,10 @@ def run_review(
             "sheets": report.get("sheets"),
             "mechanical": mechanical,
             "forced_truncation": forced,
+            "content_loss": report.get("content_loss") or {},
+            "numbering": report.get("numbering") or {},
+            "delivered_elements": report.get("delivered_elements"),
+            "notehead_audit": report.get("notehead_audit"),
             "inferred_ties": report.get("inferred_ties") or {},
             "accepted_verifier_specs": report.get("accepted_verifier_specs") or [],
             "accepted_findings": report.get("accepted_findings") or [],
@@ -282,9 +328,20 @@ def run_review(
         _print_brief_summary(report, outdir)
     else:
         print(f"review ready: {report['ready']}")
-        for item in accepted_findings:
-            suffix = f" ({item['reason']})" if item.get("reason") else ""
-            print(f"accepted finding [{item['stage']}]: m{item['measure']} {item['code']}{suffix}")
+        loss = report.get("content_loss") or {}
+        if loss.get("count"):
+            print(
+                f"content loss: the delivered .mscz trims {loss['count']} duration(s) in "
+                + ", ".join(measure_label(m, report.get("numbering")) for m in loss["measures"])
+            )
+            for operation in loss.get("operations") or []:
+                print(f"  {operation}")
+        _print_accepted_findings(accepted_findings)
+        if report.get("numbering"):
+            print(f"numbering: delivered measure = printed measure + {report['numbering'].get('printed_offset')}")
+        note = _exit_note(report)
+        if note:
+            print(f"exit note: {note}")
         inferred_ties = report.get("inferred_ties") or {}
         for operation in inferred_ties.get("operations") or []:
             print(f"inferred tie: {operation}")
@@ -310,14 +367,129 @@ def run_review(
     return report.get("pipeline_exit") or report.get("render_exit") or 2
 
 
+def _notehead_audit(report: dict, args) -> dict | None:
+    """Count the printed noteheads of a vector PDF and compare them with the score's notes.
+
+    Read-only and advisory: it answers "does the transcription have the right number of notes",
+    which no verifier can see, and it is cheap.  A scan, or a font whose noteheads are drawn as
+    curves rather than codepoints (a Sibelius export does this), reports ``available: false`` with
+    the reason instead of a false alarm.
+    """
+    source = (report.get("source_pdf") or {}).get("path")
+    musicxml = (report.get("artifacts") or {}).get("musicxml")
+    if getattr(args, "no_notehead_audit", False) or not source or not musicxml:
+        return None
+    try:
+        from ..notehead_audit import audit_pdf_noteheads
+
+        audit = audit_pdf_noteheads(
+            source, musicxml_path=musicxml, pages_dir=getattr(args, "pages", None)
+        )
+    except (OSError, RuntimeError, ValueError) as error:
+        return {"available": False, "reason": str(error)}
+    if not audit.get("vector_layer"):
+        return {"available": False, "reason": audit.get("note") or "no vector music-font noteheads"}
+    return {"available": True, **audit}
+
+
+def _print_accepted_findings(accepted_findings: list[dict]) -> None:
+    """List the accepted findings, then each distinct reason once.
+
+    One ``--accept-reason`` can cover many findings; repeating the whole rationale beside each
+    one buries the list it explains, so findings are listed first and reasons after them.
+    """
+    reasons: list[str] = []
+    for item in accepted_findings:
+        reason = item.get("reason")
+        if reason and reason not in reasons:
+            reasons.append(reason)
+    several = len(reasons) > 1
+    for item in accepted_findings:
+        suffix = ""
+        reason = item.get("reason")
+        if reason and several:
+            suffix = f" (reason {reasons.index(reason) + 1})"
+        print(f"accepted finding [{item['stage']}]: m{item['measure']} {item['code']}{suffix}")
+    for index, reason in enumerate(reasons, start=1):
+        label = f"accept reason {index}" if several else "accept reason"
+        print(f"{label}: {reason}")
+
+
+def _exit_note(report: dict) -> str | None:
+    """Explain a non-zero ``pipeline_exit`` on a ready delivery, or ``None`` when there is none."""
+    if not report.get("ready") or not report.get("pipeline_exit"):
+        return None
+    delivered = report.get("forced_truncation") or {}
+    trimmed = (report.get("content_loss") or {}).get("count") or 0
+    parts = []
+    accepted = report.get("accepted_findings") or []
+    # The same finding is recorded once per stage (reviewed and forced); it is one decision.
+    distinct = {(item.get("measure"), item.get("code")) for item in accepted}
+    if distinct:
+        codes = sorted({str(code) for _measure, code in distinct})
+        parts.append(f"{len(distinct)} finding(s) accepted by the reviewer ({', '.join(codes)})")
+    reviewed_codes = report.get("reviewed_verifier_codes") or []
+    accepted_codes = {str(item.get("code")) for item in accepted}
+    remaining = [code for code in reviewed_codes if code not in accepted_codes]
+    if remaining:
+        verb = "trimmed/retimed in the editable copy" if trimmed else "repaired in the editable copy"
+        parts.append(f"length findings ({', '.join(remaining)}) {verb}")
+    if not parts:
+        return None
+    verifier_count = delivered.get("verifier_count")
+    if verifier_count is None:
+        state = "an unknown number of findings"
+    else:
+        # The forced report's ``verifier`` still lists the findings the reviewer accepted; what
+        # matters here is what the delivered file reports beyond those.
+        unaccepted = verifier_count - len(delivered.get("accepted_findings") or [])
+        state = f"{max(0, unaccepted)} unaccepted finding(s)"
+    return (
+        f"pipeline_exit={report['pipeline_exit']} is the untruncated reviewed run's; "
+        + "; ".join(parts)
+        + f"; the delivered .mscz verifier reports {state}"
+    )
+
+
+def _format_elements(elements: dict | None) -> str:
+    if not elements:
+        return "unavailable"
+    order = (
+        "notes",
+        "RehearsalMark",
+        "Tempo",
+        "GradualTempoChange",
+        "StaffText",
+        "Dynamic",
+        "HairPin",
+        "Ottava",
+        "Tie",
+        "Slur",
+        "TextLine",
+        "Fermata",
+        "Tuplet",
+    )
+    listed = [f"{key}={elements[key]}" for key in order if elements.get(key)]
+    # Anything else the .mscx carries (arpeggios, ornaments, pedal lines...) must not be dropped
+    # just because it is missing from the preferred order: a summary that silently omits 42
+    # arpeggios is worse than a longer line.
+    listed.extend(
+        f"{key}={value}"
+        for key, value in sorted(elements.items())
+        if key not in order and value
+    )
+    return ", ".join(listed)
+
+
 def _print_brief_summary(report: dict, outdir: Path) -> None:
-    """Print a compact ~15-line delivery review summary."""
+    """Print a compact ~20-line delivery review summary."""
     covered = len(report.get("covered_pages") or [])
     page_count = report.get("page_count")
     rendered = report.get("rendered_pages")
     sheets = report.get("sheets") or {}
     sheets_str = f" sheets_exit={sheets.get('exit')}" if sheets else ""
     facts = report.get("facts") or {}
+    numbering = report.get("numbering") or {}
     accepted = report.get("accepted_findings") or []
     code_counts: dict[str, int] = {}
     for item in accepted:
@@ -333,6 +505,15 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
         )
     else:
         forced_str = "skipped"
+    loss = report.get("content_loss") or {}
+    if loss.get("count"):
+        loss_str = (
+            f"count={loss['count']} measures=["
+            + ", ".join(measure_label(m, numbering) for m in loss.get("measures") or [])
+            + f"] spanner_risks={len(loss.get('spanner_risks') or [])}"
+        )
+    else:
+        loss_str = "none"
     ties = report.get("inferred_ties") or {}
     advisories = report.get("advisories") or []
     blockers = report.get("blockers") or []
@@ -347,12 +528,22 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
         f"parts={facts.get('parts', 0)} patches={report.get('patch_count', 0)} "
         f"unresolved={len(report.get('unresolved') or [])}"
     )
+    if numbering:
+        print(
+            "numbering: delivered measure = printed measure + "
+            f"{numbering.get('printed_offset')} (labels show both numbers)"
+        )
     print(f"verifier: reviewed_codes=[{reviewed_codes}] accepted={len(accepted)} ({accepted_str})")
     print(f"forced: {forced_str}")
+    print(f"content_loss: {loss_str}")
+    print(f"delivered: {_format_elements(report.get('delivered_elements'))}")
     print(
         f"inferred_ties: {ties.get('count', 0)} (retractions={len(ties.get('retractions') or [])})  "
         f"advisories: {len(advisories)}"
     )
+    note = _exit_note(report)
+    if note:
+        print(f"exit note: {note}")
     if blockers:
         print("blockers: " + "; ".join(str(b) for b in blockers))
     else:

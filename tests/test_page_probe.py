@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -400,6 +403,72 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
                 payload = json.loads(buf.getvalue())
                 self.assertEqual(payload["count"], 1)
                 self.assertEqual(payload["words"][0]["text"], "Allegro")
+
+
+class PlaceCellTrustTest(unittest.TestCase):
+    """``place`` must not answer with a bar number its own layout does not trust.
+
+    When the cell segmentation disagrees with the measure count the page's MusicXML declares,
+    ``page_layout`` says so with ``count_ok: false``.  A per-point number still reads like a
+    fact, and a patch anchor written from it lands in the wrong bar, so the number moves to
+    ``unverified_measure`` and ``measure`` stays empty.
+    """
+
+    LAYOUT = {
+        "dpi": 150.0,
+        "width_px": 1250,
+        "count_ok": False,
+        "expected": 15,
+        "count": 36,
+        "warnings": ["cells do not reconcile with the score"],
+        "systems": [
+            {
+                "system": 1,
+                "bbox_px": [0, 0, 1250, 420],
+                "bbox_pt": [0.0, 0.0, 600.0, 200.0],
+                "staff_bands_px": [[60, 140]],
+                "cells": [
+                    {
+                        "bbox_px": [0, 0, 600, 420],
+                        "bbox_pt": [0.0, 0.0, 288.0, 201.6],
+                        "measure": 4,
+                        "printed_measure": 4,
+                    }
+                ],
+            }
+        ],
+    }
+
+    def _place(self, layout: dict) -> dict:
+        from unittest.mock import patch
+
+        from scripts import page_probe as probe
+
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        buffer = io.StringIO()
+        with patch.object(probe, "_build_layout", return_value=(1, layout)):
+            with contextlib.redirect_stdout(buffer):
+                code = probe.main(
+                    ["place", "--pages-dir", work.name, "--x", "10", "--y", "10", "--json"]
+                )
+        self.assertEqual(code, 0, buffer.getvalue())
+        return json.loads(buffer.getvalue())
+
+    def test_an_untrusted_cell_never_reads_as_a_measure_number(self):
+        payload = self._place({**self.LAYOUT})
+        point = payload["points"][0]
+        self.assertIsNone(point["measure"])
+        self.assertEqual(point["unverified_measure"], 4)
+        self.assertEqual(point["cell_trust"], "unverified")
+        self.assertIsNotNone(payload["cell_warning"])
+
+    def test_a_reconciled_layout_still_answers_with_its_measure(self):
+        payload = self._place({**self.LAYOUT, "count_ok": True, "count": 15})
+        point = payload["points"][0]
+        self.assertEqual(point["measure"], 4)
+        self.assertNotIn("unverified_measure", point)
+        self.assertIsNone(payload["cell_warning"])
 
 
 if __name__ == "__main__":

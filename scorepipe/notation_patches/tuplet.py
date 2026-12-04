@@ -15,6 +15,7 @@ from .common import (
     _resolve_patch_part,
     _validate_acceptance,
     _validate_evidence,
+    set_written_type,
 )
 
 
@@ -330,31 +331,13 @@ def _apply_tuplet(plan: dict) -> None:
         for note in group:
             note.find("duration").text = str(spec["tick"])
             if spec["rewrite_type"]:
-                _set_type_and_dots(note, spec["note_type"], spec["dots"])
+                set_written_type(note, spec["note_type"], spec["dots"])
             _set_time_modification(note, plan["actual"], plan["normal"])
     anchor, value = plan.get("cursor_fix") or (None, None)
     if anchor is not None:
         anchor.find("duration").text = str(value)
     _append_tuplet(plan["groups"][0][0], "start")
     _append_tuplet(plan["groups"][-1][0], "stop")
-
-
-def _set_type_and_dots(note, note_type: str, dots: int) -> None:
-    for existing_dot in list(note.findall("dot")):
-        note.remove(existing_dot)
-    type_el = note.find("type")
-    if type_el is None:
-        type_el = ElementTree.Element("type")
-        children = list(note)
-        insert_at = len(children)
-        for idx, child in enumerate(children):
-            if child.tag in ("voice", "duration"):
-                insert_at = idx + 1
-        note.insert(insert_at, type_el)
-    type_el.text = note_type
-    type_index = list(note).index(type_el)
-    for offset in range(dots):
-        note.insert(type_index + 1 + offset, ElementTree.Element("dot"))
 
 
 def _verify_tuplet(doc: Document, patch: dict, prefix: str) -> list[str]:

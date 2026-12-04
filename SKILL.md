@@ -42,6 +42,8 @@ metadata:
 python scripts/preflight.py --save env.local.json
 
 # 2. PDF -> 逐页 OMR -> 修复 -> mscz/PDF；此时仍是初稿（可选 --device cuda / --detector 2m / --range）。
+#    谱面有 5 连音 / 11 连音等时，加 --divisions 240（或 2640）：合并后的栅格被抬高，时值等比缩放，
+#    发声不变；否则这类 tuplet 在 1/48 栅格上无法表达，tuplet patch 会被拒收。
 python scripts/convert.py "score.pdf" --env env.local.json --outdir "out/score" \
   --title "标题" --composer "作曲"
 
@@ -116,13 +118,22 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 
 # 3.2 宏观→微观校谱：先整谱概览 + 当页摘要，再用 systems/stack/crop 信号驱动定向核查（不必逐小节盲裁）
+# 源文件是矢量 PDF 时，先用文本层列出全部印刷记号并逐条与 OMR 已有记号对账（present / present-as-text / missing），
+# 只对 missing 与 present-as-text 写 facts/patches；每条建议都要用 crop 看一眼原页再确认
+python scripts/agent_facts.py draft --pdf "score.pdf" --pages-dir review/facts --dets-dir out/score/work/pages \
+  --musicxml-dir out/score/work/copisteria --musicxml out/score/score.musicxml --printed-offset 1 -o review/facts/draft.json
 # 写 dynamic/ottava/pedal/wedge patch 前先用 survey/directions/spanners 反查 OMR 是否已写出，避免重复注入
 python scripts/page_probe.py survey --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria
 python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py systems --pages-dir review/facts --page 1 --json
+# 先列出本页每个系统的小节格与编号，再把文字层/检出框的坐标放进去定位（矢量 PDF 加 --pdf 用印刷小节号锚定）
+python scripts/page_probe.py measures --pages-dir review/facts --page 1 --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria --pdf "score.pdf" --printed-offset 1
+python scripts/page_probe.py place --pages-dir review/facts --page 1 --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria --bbox "442,311,455,324" --placement above
 python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/facts/grid-p1.png
 # （仅矢量 PDF）先让工具列出 8va/15ma 括号、cresc./rit. 虚线与 Ped. 实线踏板证据（均为 proposed），
-# 再用 crop/ink-bbox/annotate 逐条核实，不要凭此直接写 patch
+# 再用 crop/ink-bbox/annotate 逐条核实，不要凭此直接写 patch。
+# Sibelius/Finale 的 "8va" 在无 ToUnicode 的字体里，文字层取不到，这类虚线会以 `ottava?` 候选行
+# 输出（带它左侧的字形位置）；候选行同样只是证据，仍需 crop 确认 8va 还是 8vb 再写 patch。
 python scripts/page_probe.py vector-spans --pdf "score.pdf" --page 1 --json
 python scripts/page_probe.py crop --pages-dir review/facts --page 1 --system 1 --zoom 2 -o review/facts/crop-p1-s1.png
 python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox "60,60,300,180" --json
@@ -137,7 +148,7 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 音高/八度/时值/删除（`kind: "delete"` 删除已核实不存在的 OMR 幽灵音符，不写 `to`）`corrections` 不会自动应用；人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 此外流水线会在 `report.json` 的 `analysis` 及 `review-report.json` 的 `advisories` 中自动报告 `extreme-chord-span`（和弦跨度 > 2 个八度）与 `extreme-ledger-lines`（单音 > 6 条加线）只读提示；矢量 PDF 还可用 `page_probe.py notehead-audit --pdf ... --musicxml ... --pages-dir ...` 做全局音符头计数核对。
 
-`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie` 和 `slur`（均为精确双端 add/replace/remove）使用音符锚点 patch，不用像素范围直接改谱：
+`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`chord-normalize`（把一个和弦各成员写成同一 `type`/附点，绝不改时值）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie` 和 `slur`（均为精确双端 add/replace/remove）使用音符锚点 patch，不用像素范围直接改谱：
 
 ```bash
 python scripts/notation_patches.py map --input out/score/score.musicxml -o review/score-map.json

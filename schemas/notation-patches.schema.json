@@ -12,6 +12,7 @@
       "items": {
         "oneOf": [
           {"$ref": "#/$defs/clef-patch"},
+          {"$ref": "#/$defs/key-patch"},
           {"$ref": "#/$defs/ottava-patch"},
           {"$ref": "#/$defs/pedal-patch"},
           {"$ref": "#/$defs/wedge-patch"},
@@ -26,7 +27,8 @@
           {"$ref": "#/$defs/parentheses-patch"},
           {"$ref": "#/$defs/tie-patch"},
           {"$ref": "#/$defs/slur-patch"},
-          {"$ref": "#/$defs/tuplet-patch"}
+          {"$ref": "#/$defs/tuplet-patch"},
+          {"$ref": "#/$defs/chord-normalize-patch"}
         ]
       }
     }
@@ -78,6 +80,48 @@
         }
       }
     },
+    "chord-normalize-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "measure", "beat", "staff", "note_type", "status"],
+          "properties": {
+            "op": {"const": "chord-normalize"},
+            "part": {"type": "string", "minLength": 1},
+            "measure": {"type": "integer", "minimum": 1},
+            "beat": {"type": "number", "minimum": 0},
+            "staff": {"type": "integer", "minimum": 1},
+            "voice": {
+              "type": "string",
+              "minLength": 1,
+              "description": "optional; absent normalizes every voice at that onset on the staff"
+            },
+            "note_type": {
+              "enum": [
+                "maxima",
+                "long",
+                "breve",
+                "whole",
+                "half",
+                "quarter",
+                "eighth",
+                "16th",
+                "32nd",
+                "64th",
+                "128th",
+                "256th",
+                "512th",
+                "1024th"
+              ]
+            },
+            "dots": {"type": "integer", "minimum": 0, "maximum": 4},
+            "status": {"const": "accepted"}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
     "clef-patch": {
       "allOf": [
         {"$ref": "#/$defs/evidence"},
@@ -95,6 +139,42 @@
               "type": "integer",
               "minimum": 1,
               "description": "measure carrying the superseded clef to retire"
+            },
+            "status": {"const": "accepted"}
+          }
+        },
+        {"$ref": "#/$defs/acceptance"}
+      ]
+    },
+    "key-patch": {
+      "allOf": [
+        {"$ref": "#/$defs/evidence"},
+        {
+          "type": "object",
+          "required": ["op", "measure", "fifths", "status"],
+          "properties": {
+            "op": {"const": "key"},
+            "part": {"type": "string", "minLength": 1},
+            "measure": {"type": "integer", "minimum": 1},
+            "fifths": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7,
+              "description": "signed MusicXML <fifths>: -7 (7 flats) .. +7 (7 sharps)"
+            },
+            "mode": {
+              "enum": ["major", "minor"],
+              "description": "optional <mode>; MuseScore prints the accidentals alone when it is absent"
+            },
+            "staff": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "optional staff number; absent writes one key for the whole part"
+            },
+            "from_measure": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "measure carrying the superseded key signature to retire"
             },
             "status": {"const": "accepted"}
           }

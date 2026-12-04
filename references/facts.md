@@ -155,6 +155,8 @@ python scripts/agent_facts.py prepare \
 
 This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (which records `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`). Give the agent the page images and instructions. Each claim must include:
 
+`numbering` is optional and describes the whole score, so declare it in any one page file: delivered measure = printed measure + `printed_offset` (typically `1` when the print leaves its pickup bar unnumbered). When it is present, the review report, `--brief` and the proof-sheet badges show both numbers (`m133 (print 132)`, badge `133 (p132)`); pages that declare different offsets are refused.
+
 ```json
 {
   "producer": {"name": "agent-visual", "pages": [1]},
@@ -170,7 +172,8 @@ This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (whi
   ],
   "unresolved": [
     {"page": 1, "measure": 3, "reason": "text is clipped; cannot decide"}
-  ]
+  ],
+  "numbering": {"printed_offset": 1, "note": "the print does not number the pickup bar"}
 }
 ```
 

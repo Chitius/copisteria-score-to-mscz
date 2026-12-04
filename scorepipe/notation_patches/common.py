@@ -32,6 +32,9 @@ UNSUPPORTED_OTTAVA_SUBTYPES = {
     "22mb": "MuseScore 4.6 drops octave-shift size 22 on import; leave it unresolved or notate it as 8vb",
 }
 CLEF_SIGNS = {"G", "F", "C"}
+#: MusicXML ``<key><mode>`` values a key patch may write.  Optional: without it MuseScore keeps
+#: the key's default (major) and only the accidentals are shown, which is what most prints do.
+KEY_MODES = {"major", "minor"}
 WEDGE_SUBTYPES = ("crescendo", "diminuendo")
 REPEAT_DIRECTIONS = ("forward", "backward")
 VOLTA_STOP_TYPES = ("stop", "discontinue")
@@ -53,8 +56,10 @@ ARPEGGIO_DIRECTIONS = ("none", "up", "down")
 PARENTHESES_TARGETS = ("notehead", "accidental", "both")
 SUPPORTED_PATCH_OPS = (
     "tuplet",
+    "chord-normalize",
     "ottava",
     "clef",
+    "key",
     "pedal",
     "wedge",
     "dynamic",
@@ -257,6 +262,19 @@ def _header_end_index(children) -> int:
     return end
 
 
+def _first_voice_end(children) -> int:
+    """Index of the measure's first ``<backup>``: before it lies the leading voice's stream.
+
+    Everything after that point belongs to a later voice whose cursor restarts at 0, so its
+    onsets are not comparable with the leading voice's and must not take part in an anchor
+    search that has to stay monotonic in time.
+    """
+    for index, child in enumerate(children):
+        if child.tag == "backup":
+            return index
+    return len(children)
+
+
 def _chord_base_index(children, index: int) -> int:
     """Walk back from a ``<chord/>`` member to the note the chord hangs off."""
     while index > 0:
@@ -310,14 +328,23 @@ def _direction_insertion_index(measure, beat: float, staff: str, divisions: floa
       note orphans the member (``orphan-chord``);
     * it never lands after the measure's final right ``<barline>`` (illegal in MusicXML);
     * when the requested staff has nothing left to reach the beat, the nearest onset of *any*
-      staff is used instead of falling off the end of the measure.
+      staff is used instead of falling off the end of the measure;
+    * the anchor is **monotonic** in ``beat``: it comes from the leading voice's own stream, so a
+      later voice that restarts at a smaller onset after a ``<backup>`` cannot win the search and
+      push a late beat in front of an early one.  A pair of directions (a spanner's start and
+      stop) keeps its document order that way even in a dense two-voice bar.
     """
     target = beat * divisions
     children = list(measure)
     slots = _measure_slots(measure)
     limit = _right_barline_index(children)
     notes = [slot for slot in slots if slot[2] == "note"]
-    reachable = [slot for slot in notes if slot[1] >= target - 1e-6]
+    first_voice_end = _first_voice_end(children)
+    reachable = [
+        slot
+        for slot in notes
+        if slot[0] < first_voice_end and slot[1] >= target - 1e-6
+    ]
     if not reachable:
         # Nothing at or after the beat: keep the direction inside the measure.  A zero-beat
         # direction may not precede <attributes>/<print>, everything else goes before the barline.
@@ -329,6 +356,30 @@ def _direction_insertion_index(measure, beat: float, staff: str, divisions: floa
     index = _chord_base_index(children, index)
     index = _vertical_group_head(children, slots, index, onset, staff)
     return min(index, limit)
+
+
+def set_written_type(note, note_type: str, dots: int) -> None:
+    """Rewrite a note's ``<type>``/``<dot>`` in place, keeping MusicXML's element order.
+
+    ``<type>`` follows ``<duration>``/``<voice>`` and the dots follow the type.  A note that lost
+    its ``<type>`` gets one inserted at that position, not appended: a type after ``<staff>`` is
+    where a strict reader stops looking for it.
+    """
+    for existing_dot in list(note.findall("dot")):
+        note.remove(existing_dot)
+    type_el = note.find("type")
+    if type_el is None:
+        type_el = ElementTree.Element("type")
+        children = list(note)
+        insert_at = len(children)
+        for index, child in enumerate(children):
+            if child.tag in ("voice", "duration"):
+                insert_at = index + 1
+        note.insert(insert_at, type_el)
+    type_el.text = note_type
+    type_index = list(note).index(type_el)
+    for offset in range(dots):
+        note.insert(type_index + 1 + offset, ElementTree.Element("dot"))
 
 
 def _anchor_point(anchor: dict) -> tuple[int, float]:

@@ -249,6 +249,7 @@ def prepare_facts_and_gates(
     return {
         "facts": facts,
         "facts_path": facts_path,
+        "numbering": facts.get("numbering") if isinstance(facts.get("numbering"), dict) else {},
         "covered": covered,
         "missing_pages": missing_pages,
         "unresolved": unresolved,
@@ -264,6 +265,16 @@ def prepare_facts_and_gates(
         "artifacts_missing": artifacts_missing,
         "patch_payload": patch_payload,
     }
+
+
+def _divisions_args(args) -> list[str]:
+    """Pass the merged-grid override to every pipeline run of this review.
+
+    All three trees must share one resolution: the reviewed/forced comparison and the MusicXML
+    versus MSCX length checks only line up while `<divisions>` is the same everywhere.
+    """
+    value = getattr(args, "divisions", None)
+    return ["--divisions", str(value)] if value else []
 
 
 def _try_reuse_mechanical(
@@ -288,6 +299,8 @@ def _try_reuse_mechanical(
         return None, "--no-mscz flag changed"
     if bool(stamp.get("no_pdf")) != bool(args.no_pdf):
         return None, "--no-pdf flag changed"
+    if (stamp.get("divisions") or None) != (getattr(args, "divisions", None) or None):
+        return None, "--divisions flag changed"
 
     mech_musicxml = mechanical_dir / "score.musicxml"
     mech_report = mechanical_dir / "report.json"
@@ -372,6 +385,7 @@ def run_mechanical_baseline(
         "--report",
         str(mech_report),
     ]
+    mechanical_command.extend(_divisions_args(args))
     if mech_mscz:
         mechanical_command.extend(["--mscz-out", str(mech_mscz)])
         if musescore:
@@ -409,6 +423,7 @@ def run_mechanical_baseline(
             "pages": fingerprint,
             "no_mscz": bool(args.no_mscz),
             "no_pdf": bool(args.no_pdf),
+            "divisions": getattr(args, "divisions", None),
             "pipeline_exit": mechanical["pipeline_exit"],
             "render_exit": mechanical["render_exit"],
             "rendered_pages": mechanical.get("rendered_pages"),
@@ -462,6 +477,7 @@ def run_reviewed_pipeline(
         "--facts",
         str(facts_path),
     ]
+    command.extend(_divisions_args(args))
     if getattr(args, "pad_last_measure", False):
         command.append("--pad-last-measure")
     if args.patches:
@@ -657,6 +673,7 @@ def run_forced_truncation(
         str(facts_path),
         "--truncate-overfull",
     ]
+    forced_command.extend(_divisions_args(args))
     if getattr(args, "pad_last_measure", False):
         forced_command.append("--pad-last-measure")
     if args.patches:
@@ -850,6 +867,7 @@ def run_proof_sheets(
     root: Path,
     scripts_dir: Path,
     hooks: ReviewHooks,
+    printed_offset: int = 0,
 ) -> None:
     """Build measure-level page proof sheets and copy ``review-sheets.pdf`` to root."""
     # Measure-level proof sheets of the delivered tree: same pages, same measure numbers, the
@@ -876,6 +894,8 @@ def run_proof_sheets(
     ]
     if delivered_score is not None:
         sheet_command.extend(["--score", str(delivered_score)])
+    if printed_offset:
+        sheet_command.extend(["--printed-offset", str(printed_offset)])
     scan_dir = page_dir.parent / "pages"
     if scan_dir.is_dir():
         sheet_command.extend(["--scan-dir", str(scan_dir)])
