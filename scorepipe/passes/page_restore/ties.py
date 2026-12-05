@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from xml.etree import ElementTree
-
 from ...core.document import Document
+from ...core.notation_edits import add_tie
 from ...core.pairing import Endpoint, pair_endpoints
 from ...core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .common import PageRestoreMixin, _merged_index, _offsets, _page_events, page_root
@@ -107,8 +106,8 @@ class RestorePageTies(PageRestoreMixin):
                     != (member_stop.findtext("voice") or "1")
                 ):
                     continue
-                added_start = _add_tie(member_start, "start")
-                added_stop = _add_tie(member_stop, "stop")
+                added_start = add_tie(member_start, "start") > 0
+                added_stop = add_tie(member_stop, "stop") > 0
                 if added_start or added_stop:
                     applied += 1
                     if member != start_pitch:
@@ -147,17 +146,3 @@ def _note_ties(note) -> list[str]:
     if kinds:
         return kinds
     return [tied.get("type") for tied in note.findall("notations/tied") if tied.get("type")]
-
-
-def _add_tie(note, kind: str) -> bool:
-    if any(tie.get("type") == kind for tie in note.findall("tie")):
-        return False
-    duration = note.find("duration")
-    position = list(note).index(duration) + 1 if duration is not None else 0
-    note.insert(position, ElementTree.Element("tie", {"type": kind}))
-    notations = note.find("notations")
-    if notations is None:
-        notations = ElementTree.SubElement(note, "notations")
-    if not any(tied.get("type") == kind for tied in notations.findall("tied")):
-        ElementTree.SubElement(notations, "tied", {"type": kind})
-    return True

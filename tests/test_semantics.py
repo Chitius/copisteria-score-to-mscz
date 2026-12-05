@@ -5,6 +5,8 @@ from xml.etree import ElementTree
 
 from scorepipe.core.document import Document
 from scorepipe.core.invariants import (
+    ADVISORY_VERIFIERS,
+    VERIFIERS,
     chord_member_mismatches,
     chord_semantics,
     degenerate_octave_shifts,
@@ -12,6 +14,7 @@ from scorepipe.core.invariants import (
     duplicate_dynamics,
     measure_lengths,
     part_measure_alignment,
+    tie_tied_mismatch,
     tuplet_structure,
 )
 from scorepipe.core.pass_base import Context
@@ -348,6 +351,48 @@ class DirtyDurationTest(unittest.TestCase):
         self.assertEqual(duration_ticks(element), -480)
         self.assertEqual(positive_duration_ticks(element), 0)
         self.assertEqual(duration_ticks(ElementTree.fromstring("<note/>")), 0)
+
+
+class TieTiedMismatchTest(unittest.TestCase):
+    """One end of a tie written in only one of the two places MusicXML needs it.
+
+    ``<tie>`` is the sound, ``<notations><tied>`` is the engraved line.  The check is advisory: a
+    missing engraving is a rendering doubt, not a wrong note, so it must never gate a delivery.
+    """
+
+    def _doc(self, inner: str) -> Document:
+        return Document(
+            ElementTree.fromstring(
+                '<score-partwise version="4.0"><part-list>'
+                '<score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+                '<part id="P1"><measure number="1">'
+                '<attributes><divisions>4</divisions></attributes>'
+                "<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>"
+                f"{inner}<voice>1</voice><type>quarter</type></note>"
+                "</measure></part></score-partwise>"
+            )
+        )
+
+    def test_a_sounded_tie_without_its_line_is_reported(self):
+        doc = self._doc('<tie type="start"/>')
+        violations = tie_tied_mismatch(doc, Context())
+        self.assertEqual(len(violations), 1)
+        self.assertEqual(violations[0].code, "tie-tied-mismatch")
+        self.assertIn("tie start has no counterpart", violations[0].detail)
+
+    def test_a_drawn_tie_without_its_sound_is_reported(self):
+        doc = self._doc('<notations><tied type="stop"/></notations>')
+        violations = tie_tied_mismatch(doc, Context())
+        self.assertEqual([violation.code for violation in violations], ["tie-tied-mismatch"])
+        self.assertIn("notations/tied stop has no counterpart", violations[0].detail)
+
+    def test_a_complete_tie_is_quiet(self):
+        doc = self._doc('<tie type="start"/><notations><tied type="start"/></notations>')
+        self.assertEqual(tie_tied_mismatch(doc, Context()), [])
+
+    def test_it_is_advisory_and_can_never_block(self):
+        self.assertIn(tie_tied_mismatch, ADVISORY_VERIFIERS)
+        self.assertNotIn(tie_tied_mismatch, VERIFIERS)
 
 
 if __name__ == "__main__":

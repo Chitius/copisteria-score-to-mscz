@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from xml.etree import ElementTree
 
 from scorepipe.core.document import Document
@@ -114,6 +115,33 @@ class ReconcileTieSlursTest(unittest.TestCase):
         self.assertTrue(_lies_between(2, 1.0, 1, 0.0, 2, 2.0))
         self.assertFalse(_lies_between(3, 1.0, 1, 0.0, 2, 2.0))
         self.assertFalse(_lies_between(1, 0.0, 1, 0.0, 2, 2.0))
+
+    def test_a_converted_tie_on_sung_notes_is_schema_valid(self):
+        """This pass is one of the three that used to append ``<notations>`` after ``<lyric>``.
+
+        A sung note is the shape that exposed it: a lieder page carries a lyric on nearly every note,
+        and the bundled MusicXML XSD rejects ``<notations>`` that arrives after ``<lyric>``.
+        """
+        lyric = '<lyric number="1"><syllabic>single</syllabic><text>la</text></lyric>'
+        first = note("C", 5, 8, slur="start").replace("</note>", f"{lyric}</note>")
+        second = note("C", 5, 8, slur="stop").replace("</note>", f"{lyric}</note>")
+        doc = build(first + second)
+        ReconcileTieSlurs().run(doc, Context())
+
+        for sung in doc.measures()[0].findall("note"):
+            tags = [child.tag for child in sung]
+            if "notations" in tags:
+                self.assertLess(tags.index("notations"), tags.index("lyric"), tags)
+
+        try:
+            from lxml import etree
+        except ImportError:  # pragma: no cover - optional dependency
+            return
+        schema = etree.XMLSchema(
+            etree.parse(str(Path(__file__).parent / "fixtures" / "musicxml" / "sanity_schema.xsd"))
+        )
+        document = etree.fromstring(ElementTree.tostring(doc.root, encoding="utf-8"))
+        self.assertTrue(schema.validate(document), schema.error_log.last_error)
 
 
 if __name__ == "__main__":

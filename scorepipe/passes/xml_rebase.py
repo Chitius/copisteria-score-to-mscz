@@ -12,6 +12,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document, Event
+from ..core.notation_edits import add_tie, remove_tie
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
 
@@ -64,8 +65,8 @@ class RebaseMeasures:
                         continuation = ElementTree.fromstring(ElementTree.tostring(event.element))
                         _truncate(event.element, first, divisions)
                         _set_duration(continuation, remainder, next_divisions)
-                        _remove_tie(continuation, "start")
-                        _add_tie(continuation, "stop")
+                        remove_tie(continuation, "start")
+                        add_tie(continuation, "stop")
                         _drop_type(continuation)
                         groups.setdefault((event.staff, event.voice), []).append(
                             Event(continuation, event.staff, event.voice, bar, remainder, event.rest, False)
@@ -109,19 +110,8 @@ class RebaseMeasures:
 
 def _truncate(note, duration: float, divisions: float) -> None:
     _set_duration(note, duration, divisions)
-    _add_tie(note, "start")
+    add_tie(note, "start")
     _drop_type(note)
-
-
-def _remove_tie(note, kind: str) -> None:
-    for tie in list(note.findall("tie")):
-        if tie.get("type") == kind:
-            note.remove(tie)
-    notations = note.find("notations")
-    if notations is not None:
-        for tied in list(notations.findall("tied")):
-            if tied.get("type") == kind:
-                notations.remove(tied)
 
 
 def _set_duration(note, duration: float, divisions: float) -> None:
@@ -134,21 +124,6 @@ def _set_duration(note, duration: float, divisions: float) -> None:
 def _drop_type(note) -> None:
     for note_type in note.findall("type"):
         note.remove(note_type)
-
-
-def _add_tie(note, kind: str) -> None:
-    if note.find("pitch") is None:
-        return
-    if any(tie.get("type") == kind for tie in note.findall("tie")):
-        return
-    duration = note.find("duration")
-    position = list(note).index(duration) + 1 if duration is not None else 0
-    note.insert(position, ElementTree.Element("tie", {"type": kind}))
-    notations = note.find("notations")
-    if notations is None:
-        notations = ElementTree.SubElement(note, "notations")
-    if not any(tied.get("type") == kind for tied in notations.findall("tied")):
-        ElementTree.SubElement(notations, "tied", {"type": kind})
 
 
 def _max_voice(measure, staff: str) -> int:

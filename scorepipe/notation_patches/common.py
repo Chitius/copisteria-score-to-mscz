@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 from ..core.document import Document
 from ..core.document import measure_slots
 from ..core.note_values import NOTE_TYPE_BEATS as NOTE_TYPE_BEATS
+from ..core.notation_edits import ensure_notations, insert_notation_child
 
 # MusicXML 4.0 spec (and MuseScore 4): octave-shift type indicates how written pitches are
 # shifted from sounding pitch -- 8va/15ma shift notated pitches down ("down"), 8vb/15mb shift
@@ -560,24 +561,7 @@ _BARLINE_ORDER = {
     "repeat": 8,
 }
 
-_NOTATIONS_ORDER = {
-    "footnote": 0,
-    "level": 1,
-    "tied": 2,
-    "slur": 3,
-    "tuplet": 4,
-    "glissando": 5,
-    "slide": 6,
-    "ornaments": 7,
-    "technical": 8,
-    "articulations": 9,
-    "dynamics": 10,
-    "fermata": 11,
-    "arpeggiate": 12,
-    "non-arpeggiate": 13,
-    "accidental-mark": 14,
-    "other-notation": 15,
-}
+
 
 
 def _find_barline(measure: ElementTree.Element, location: str) -> ElementTree.Element | None:
@@ -621,29 +605,11 @@ def _prune_empty_barline(measure: ElementTree.Element, barline: ElementTree.Elem
 
 
 def _ensure_notations(note: ElementTree.Element) -> ElementTree.Element:
-    notations = note.find("notations")
-    if notations is not None:
-        return notations
-    notations = ElementTree.Element("notations")
-    insert_at = len(note)
-    for index, child in enumerate(list(note)):
-        if child.tag in ("lyric", "play", "listen"):
-            insert_at = index
-            break
-    note.insert(insert_at, notations)
-    return notations
+    return ensure_notations(note)
 
 
 def _insert_notation_child(note: ElementTree.Element, child: ElementTree.Element) -> ElementTree.Element:
-    notations = _ensure_notations(note)
-    order = _NOTATIONS_ORDER.get(child.tag, 99)
-    insert_at = len(notations)
-    for index, existing in enumerate(list(notations)):
-        if _NOTATIONS_ORDER.get(existing.tag, 99) > order:
-            insert_at = index
-            break
-    notations.insert(insert_at, child)
-    return notations
+    return insert_notation_child(note, child)
 
 
 def _find_base_events_at(

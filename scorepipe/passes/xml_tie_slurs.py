@@ -18,6 +18,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document
+from ..core.notation_edits import add_tie, remove_tie
 from ..core.pairing import Endpoint, pair_endpoints
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.pitch import pitch_parts
@@ -80,8 +81,8 @@ def _drop_ties_between_graces(doc: Document, part: ElementTree.Element) -> int:
                 elif kind == "stop" and key in open_ties:
                     start = open_ties.pop(key)
                     if start.find("grace") is not None and note.find("grace") is not None:
-                        _remove_tie(start, "start")
-                        _remove_tie(note, "stop")
+                        remove_tie(start, "start")
+                        remove_tie(note, "stop")
                         removed += 2
     return removed
 
@@ -242,8 +243,8 @@ def _ties_with_other_pitches_to_slurs(
         number = _free_slur_number(doc, part, start_event.staff)
         if number is None:
             continue
-        _remove_tie(start_event.element, "start")
-        _remove_tie(stop_event.element, "stop")
+        remove_tie(start_event.element, "start")
+        remove_tie(stop_event.element, "stop")
         _add_slur(start_event.element, "start", number)
         _add_slur(stop_event.element, "stop", number)
         start_key = _marker_key(part_id, start, start_event, pitch)
@@ -277,8 +278,8 @@ def _tie_shaped_slurs_to_ties(doc: Document, part: ElementTree.Element) -> int:
             continue
         _remove_slur(start_event.element, start.payload[2])
         _remove_slur(stop_event.element, stop.payload[2])
-        _add_tie(start_event.element, "start")
-        _add_tie(stop_event.element, "stop")
+        add_tie(start_event.element, "start")
+        add_tie(stop_event.element, "stop")
         changed += 1
     return changed
 
@@ -387,32 +388,6 @@ def _add_slur(note, kind: str, number: str) -> None:
     ):
         return
     ElementTree.SubElement(notations, "slur", {"type": kind, "number": number})
-
-
-def _remove_tie(note, kind: str) -> None:
-    for tie in list(note.findall("tie")):
-        if tie.get("type") == kind:
-            note.remove(tie)
-    notations = note.find("notations")
-    if notations is None:
-        return
-    for tied in list(notations.findall("tied")):
-        if tied.get("type") == kind:
-            notations.remove(tied)
-    if len(notations) == 0:
-        note.remove(notations)
-
-
-def _add_tie(note, kind: str) -> None:
-    if not any(tie.get("type") == kind for tie in note.findall("tie")):
-        duration = note.find("duration")
-        position = list(note).index(duration) + 1 if duration is not None else 0
-        note.insert(position, ElementTree.Element("tie", {"type": kind}))
-    notations = note.find("notations")
-    if notations is None:
-        notations = ElementTree.SubElement(note, "notations")
-    if not any(tied.get("type") == kind for tied in notations.findall("tied")):
-        ElementTree.SubElement(notations, "tied", {"type": kind})
 
 
 def _free_slur_number(doc: Document, part: ElementTree.Element, staff: str) -> str | None:

@@ -108,6 +108,44 @@ def hidden_rests(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+def tie_tied_mismatch(doc: Document, ctx: Context) -> list[Violation]:
+    """Advisory: one end of a tie written in only one of the two places MusicXML needs it.
+
+    ``<tie type=…>`` is what a player reads — the sound continues into the next note of the same
+    pitch.  ``<notations><tied type=…>`` is what the engraver reads — draw the line.  A note that
+    carries one without the other therefore either sustains without printing or prints without
+    sustaining, and nothing else in the verifier set looks at the pair: ``duplicate-tie`` and
+    ``duplicate-tied`` only count repeats inside one family.
+
+    Advisory on purpose.  A missing ``<tied>`` is a rendering doubt, not a wrong note, so it must not
+    gate a delivery; the passes that write ties repair the asymmetry themselves.
+    """
+    out: list[Violation] = []
+    kinds = ("start", "stop")
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        for note in measure.iter("note"):
+            sounded = {tie.get("type") for tie in note.findall("tie")}
+            engraved = {tied.get("type") for tied in note.findall("notations/tied")}
+            for kind in kinds:
+                if (kind in sounded) == (kind in engraved):
+                    continue
+                written = "tie" if kind in sounded else "notations/tied"
+                missing = "notations/tied" if kind in sounded else "tie"
+                out.append(
+                    Violation(
+                        "tie-tied-mismatch",
+                        number,
+                        _prefix(
+                            doc,
+                            part_id,
+                            f"{written} {kind} has no counterpart {missing}; "
+                            "the sound and the printed line disagree",
+                        ),
+                    )
+                )
+    return out
+
+
 # The verifiers below each walk a measure themselves instead of sharing ``measure_slots``: they ask
 # different questions of the same stream (cursor sign and chord context; per-(staff, voice) chord
 # grouping; tick-level direction offsets; clef and active octave shifts), and one walker wide enough
@@ -1011,4 +1049,9 @@ VERIFIERS = (
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI
 #: writes their findings into the report's ``analysis`` section for the reviewer.
-ADVISORY_VERIFIERS = (line_words_without_span, extreme_chord_spans, extreme_ledger_lines)
+ADVISORY_VERIFIERS = (
+    line_words_without_span,
+    extreme_chord_spans,
+    extreme_ledger_lines,
+    tie_tied_mismatch,
+)
