@@ -449,9 +449,16 @@ def _build_voice_notes(
             parsed_dur = _parse_duration(raw_dur) if raw_dur else ("eighth", 0, Fraction(1, 2))
         else:
             quarters = _event_quarters(ev, expected_quarters)
-            assert quarters is not None
+            if quarters is None:
+                raise ValueError(
+                    f"event duration {raw_dur!r} is not a readable note value; validate the correction first"
+                )
             ticks_frac = quarters * divisions
-            assert ticks_frac.denominator == 1
+            if ticks_frac.denominator != 1:
+                raise ValueError(
+                    f"event duration {raw_dur!r} does not fit the {divisions}-division grid; "
+                    "the required divisions factor has to be applied first"
+                )
             ticks = int(ticks_frac)
             parsed_dur = None if is_measure_rest else _parse_duration(raw_dur)
 
@@ -499,7 +506,8 @@ def _build_voice_notes(
         acc_text = ev.get("accidental")
         for p_idx, pitch_str in enumerate(pitches):
             parsed_pitch = _parse_pitch(pitch_str)
-            assert parsed_pitch is not None
+            if parsed_pitch is None:
+                raise ValueError(f"invalid pitch {pitch_str!r}; validate the correction first")
             note = ElementTree.Element("note")
             if is_grace:
                 ElementTree.SubElement(note, "grace")
@@ -881,13 +889,17 @@ def _apply_span_replace(
     target_staff = str(correction["staff"])
     target_voice = str(correction.get("voice") or "1").strip()
     bounds = _span_bounds(correction)
-    assert bounds is not None
+    if bounds is None:
+        raise ValueError("span-replace needs start_beat and end_beat, with end > start")
     start, end = bounds
     events = list(correction["events"])
 
     length, old_divisions = _measure_meter(doc, part, correction)
     expected_quarters = length or Fraction(4)
-    assert old_divisions is not None
+    if old_divisions is None:
+        raise ValueError(
+            f"correction m{correction.get('measure')}: cannot read the measure's divisions"
+        )
     factor = _required_divisions_factor(
         [{"voice": target_voice, "events": events}], old_divisions, expected_quarters
     )
@@ -1096,7 +1108,8 @@ def _apply_add(
 ) -> None:
     """Turn the rest into the note, or append a chord member copied from its base note."""
     pitch = _parse_pitch(correction["pitch"])
-    assert pitch is not None
+    if pitch is None:
+        raise ValueError(f"invalid pitch {correction['pitch']!r} in an add correction")
 
     def set_pitch(note: ElementTree.Element) -> None:
         for tag in ("pitch", "accidental"):
@@ -1168,7 +1181,8 @@ def _apply_add(
 def _add_written_value(note: ElementTree.Element, duration: str) -> None:
     """Append the ``<type>`` and ``<dot>`` elements of a written duration such as ``eighth.``."""
     parsed = _parse_duration(duration)
-    assert parsed is not None
+    if parsed is None:
+        raise ValueError(f"unsupported written duration {duration!r}")
     ElementTree.SubElement(note, "type").text = parsed[0]
     for _ in range(parsed[1]):
         ElementTree.SubElement(note, "dot")
@@ -1358,13 +1372,18 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     changed = 0
     for correction in accepted:
         kind = _resolve_kind(correction)
-        assert kind is not None
+        if kind is None:
+            raise ValueError(
+                f"correction m{correction.get('measure')}: cannot tell what it does "
+                "(no kind, voices, events or from/to)"
+            )
         if kind == "measure-replace":
             problems = validate_corrections([correction], doc, require_acceptance=True)
             if problems:
                 raise ValueError("; ".join(problems))
-            _part_id, part, _part_problems = _resolve_patch_part(correction, doc, "correction")
-            assert part is not None
+            _part_id, part, part_problems = _resolve_patch_part(correction, doc, "correction")
+            if part is None:
+                raise ValueError("; ".join(part_problems) or "cannot resolve the part of this correction")
             _apply_measure_replace(doc, part, correction)
             changed += 1
             continue
@@ -1372,8 +1391,9 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
             problems = validate_corrections([correction], doc, require_acceptance=True)
             if problems:
                 raise ValueError("; ".join(problems))
-            _part_id, part, _part_problems = _resolve_patch_part(correction, doc, "correction")
-            assert part is not None
+            _part_id, part, part_problems = _resolve_patch_part(correction, doc, "correction")
+            if part is None:
+                raise ValueError("; ".join(part_problems) or "cannot resolve the part of this correction")
             _apply_span_replace(doc, part, correction)
             changed += 1
             continue
@@ -1582,7 +1602,8 @@ def _apply_delete(
 
 def _apply_pitch(note: ElementTree.Element, target: str) -> None:
     parsed = _parse_pitch(target)
-    assert parsed is not None
+    if parsed is None:
+        raise ValueError(f"invalid pitch {target!r} in a pitch correction")
     step, alter, octave = parsed
     pitch_el = note.find("pitch")
     if pitch_el is None:

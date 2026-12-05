@@ -190,6 +190,21 @@ def _resolve_patch_part(
     return resolved_id, part, []
 
 
+def resolve_patch_target(
+    patch: dict, doc: Document, prefix: str
+) -> tuple[str, ElementTree.Element]:
+    """``(part_id, part)`` for applying a patch, raising instead of asserting on a dead target.
+
+    The validators report an unresolvable part as a problem, and by the time a patch is applied the
+    document must still hold that part.  An ``assert`` here vanished under ``python -O`` and turned
+    "cannot resolve the part" into an ``AttributeError`` two lines further down.
+    """
+    part_id, part, problems = _resolve_patch_part(patch, doc, prefix)
+    if part is None or part_id is None:
+        raise ValueError("; ".join(problems) or f"{prefix}: cannot resolve the target part")
+    return part_id, part
+
+
 def load_patches(path: str | Path | None) -> dict:
     if not path:
         return {"patches": []}

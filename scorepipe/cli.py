@@ -142,6 +142,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    except ValueError as error:
+        # A correction or fact that cannot be applied is an operator mistake, not a crash: one line
+        # instead of a traceback.  These checks used to be ``assert``s, which ``python -O`` strips.
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
 
 def _run(argv: list[str] | None = None) -> int:

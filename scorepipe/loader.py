@@ -228,7 +228,10 @@ def merge_pages(
                 )
             page_parts.append(entries)
 
-        assert expected_part_ids is not None
+        if expected_part_ids is None:
+            # Reached when the first page carries no ``<part>`` at all: there is no part sequence to
+            # align the other pages against, so the merge cannot invent one.
+            raise ValueError(f"{first}: the first page declares no <part>; cannot merge page batch")
         divisions = _target_divisions(roots, minimum_divisions)
         root = ElementTree.Element("score-partwise", {"version": first.get("version") or "4.0"})
         root.append(ElementTree.fromstring(ElementTree.tostring(part_list)))

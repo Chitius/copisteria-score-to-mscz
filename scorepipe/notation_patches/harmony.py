@@ -142,7 +142,8 @@ def _apply_harmony(
         return changed
 
     parsed_root = _parse_step_alter(patch["root"])
-    assert parsed_root is not None
+    if parsed_root is None:
+        raise ValueError(f"harmony patch: invalid root {patch['root']!r}")
     kind = patch.get("kind") or "major"
     parsed_bass = _parse_step_alter(patch["bass"]) if patch.get("bass") is not None else None
     text = patch.get("text")

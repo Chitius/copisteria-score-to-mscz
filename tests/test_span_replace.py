@@ -127,6 +127,44 @@ class SpanReplaceValidationTest(unittest.TestCase):
 
 
 class SpanReplaceApplyTest(unittest.TestCase):
+    def test_a_span_that_lost_its_bounds_fails_even_under_python_o(self):
+        """``python -O`` strips ``assert``; a data check must not disappear with it.
+
+        The applier's guards used to be asserts, so a span-replace that slipped past validation
+        either crashed as a ``TypeError`` two lines later (``-O``) or, worse, continued with
+        ``None`` in the four-arithmetic.  It now raises a ``ValueError`` that names the problem,
+        whatever the interpreter flags are.
+        """
+        import subprocess
+        import sys
+        import tempfile
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.musicxml"
+            path.write_text(
+                HEADER + f'<part id="P1">{measure_one()}</part></score-partwise>', encoding="utf-8"
+            )
+            code = (
+                "from pathlib import Path\n"
+                "from scorepipe.core.document import Document\n"
+                "from scorepipe.corrections import _apply_span_replace\n"
+                f"doc = Document.load(Path({str(path)!r}))\n"
+                "part = doc.parts()[0]\n"
+                "doc.part_measures(part)\n"
+                "_apply_span_replace(doc, part, {'kind': 'span-replace', 'measure': 1, "
+                "'staff': 1, 'events': []})\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-O", "-c", code],
+                capture_output=True,
+                text=True,
+                cwd=str(root),
+                check=False,
+            )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("end > start", result.stderr, result.stderr)
+
     def test_a_chord_symbol_survives_the_rebuild(self):
         """The rebuild re-emits the cursor stream; a ``<harmony>`` is not part of it."""
         body = (

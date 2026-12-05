@@ -95,7 +95,7 @@ def _load(path: str) -> Document:
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
-    except RuntimeError as error:
+    except (RuntimeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

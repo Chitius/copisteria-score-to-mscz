@@ -11,6 +11,7 @@ from .common import (
     _resolve_patch_part,
     _validate_acceptance,
     _validate_evidence,
+    resolve_patch_target,
 )
 
 
@@ -43,8 +44,7 @@ def _validate_clef(patch: dict, doc: Document | None, prefix: str) -> list[str]:
 
 
 def _apply_clef(doc: Document, patch: dict) -> int:
-    _part_id, part, _problems = _resolve_patch_part(patch, doc, "clef")
-    assert part is not None
+    _part_id, part = resolve_patch_target(patch, doc, "clef")
     measures = doc.part_measures(part)
     staff = str(patch["staff"])
     changed = 0

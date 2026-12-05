@@ -18,6 +18,7 @@ from .common import (
     _resolve_patch_part,
     _validate_acceptance,
     _validate_evidence,
+    resolve_patch_target,
 )
 
 #: MusicXML ``<fifths>`` is signed: -7 (7 flats) .. +7 (7 sharps).
@@ -56,8 +57,7 @@ def _validate_key(patch: dict, doc: Document | None, prefix: str) -> list[str]:
 
 
 def _apply_key(doc: Document, patch: dict) -> int:
-    _part_id, part, _problems = _resolve_patch_part(patch, doc, "key")
-    assert part is not None
+    _part_id, part = resolve_patch_target(patch, doc, "key")
     measures = doc.part_measures(part)
     changed = 0
     from_measure = patch.get("from_measure")

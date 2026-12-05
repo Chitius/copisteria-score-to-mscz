@@ -12,6 +12,7 @@ from .common import (
     OTTAVA_SUBTYPES,
     _overlaps_range,
     _resolve_patch_part,
+    resolve_patch_target,
 )
 from .dynamic import _apply_dynamic, _validate_dynamic, _verify_dynamic
 from .fermata import _apply_fermata, _validate_fermata, _verify_fermata
@@ -206,19 +207,16 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
         elif op == "key":
             changed += _apply_key(doc, patch)
         elif op == "chord-normalize":
-            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
-            assert part is not None and part_id is not None
+            part_id, part = resolve_patch_target(patch, doc, f"patches[{index}]")
             changed += _apply_chord(doc, part_id, part, patch)
         elif op in ("tie", "slur"):
-            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
-            assert part is not None and part_id is not None
+            part_id, part = resolve_patch_target(patch, doc, f"patches[{index}]")
             if op == "tie":
                 changed += _apply_tie(doc, part_id, part, patch, trace)
             else:
                 changed += _apply_slur(doc, part_id, part, patch, trace)
         elif op in ("dynamic", "repeat", "volta", "fermata", "navigation", "ornament", "parentheses", "lyric", "harmony"):
-            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
-            assert part is not None and part_id is not None
+            part_id, part = resolve_patch_target(patch, doc, f"patches[{index}]")
             if op == "dynamic":
                 changed += _apply_dynamic(doc, part_id, part, patch)
             elif op == "repeat":
@@ -238,8 +236,7 @@ def apply_patches(doc: Document, payload: dict, *, trace: list | None = None) ->
             else:
                 changed += _apply_parentheses(doc, part_id, part, patch)
         elif op in ("ottava", "pedal", "wedge", "glissando", "arpeggio"):
-            part_id, part, _problems = _resolve_patch_part(patch, doc, f"patches[{index}]")
-            assert part is not None and part_id is not None
+            part_id, part = resolve_patch_target(patch, doc, f"patches[{index}]")
             part_counters = next_number_by_part.setdefault(part_id, {})
             if op == "ottava":
                 next_number = part_counters.get("ottava") or _next_octave_number(doc, part_id)
