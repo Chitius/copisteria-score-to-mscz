@@ -624,19 +624,21 @@ def build_layout(
     dpi: float | None = None,
     printed_offset: int = 0,
     words: Sequence[dict] | None = None,
+    ranges: Sequence[dict] | None = None,
 ) -> dict:
     """The layout of one page image, numbered from its real place in the score.
 
     With ``musicxml_dir`` (the per-page OMR MusicXML) the cells are numbered from the score's
     first measure and checked against the count the page declares; without it they start at 1.
     ``words`` are the page's text-layer words (PDF points); the bar numbers among them anchor
-    each system's first cell.
+    each system's first cell.  ``ranges`` is :func:`page_measure_ranges` already computed for
+    ``musicxml_dir``: a caller that lays out every page of a score must pass it, or every page
+    re-parses the whole per-page set.
     """
     first_measure, expected, lengths, reading = 1, None, None, None
     if musicxml_dir:
-        selected = next(
-            (entry for entry in page_measure_ranges(musicxml_dir) if entry["page"] == page), None
-        )
+        entries = ranges if ranges is not None else page_measure_ranges(musicxml_dir)
+        selected = next((entry for entry in entries if entry["page"] == page), None)
         if selected is None:
             raise RuntimeError(f"no page {page} MusicXML in {musicxml_dir}")
         first_measure = selected["start_measure"]

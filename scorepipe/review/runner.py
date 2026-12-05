@@ -402,6 +402,7 @@ def run_review(
     delivered_mscz = report["artifacts"].get("mscz")
     if delivered_mscz and Path(delivered_mscz).is_file():
         report["delivered_elements"] = count_mscz_elements(delivered_mscz)
+        report["musescore_version"] = _musescore_version(delivered_mscz)
     audit = _notehead_audit(report, args)
     if audit is not None:
         report["notehead_audit"] = audit
@@ -449,6 +450,17 @@ def run_review(
                     advisories.extend(str(note) for note in (entry.get("notes") or []))
         except Exception:  # noqa: BLE001 - best-effort summary only
             pass
+    key_audit = _key_audit(report, args)
+    if key_audit is not None:
+        report["key_audit"] = key_audit
+        if key_audit.get("available") and key_audit.get("count"):
+            advisories.extend(key_audit["notes"])
+            report["findings"].append(
+                f"key audit: {key_audit['count']} printed key-signature glyph(s) do not fit the key "
+                "of the measure they sit in -- a key signature is printed at a system start and "
+                "where the key changes, so these are probably a chord's accidentals read as a key "
+                "signature (advisory; confirm with page_probe.py crop, the audit never changes a pitch)"
+            )
     report["advisories"] = advisories
     _write(outdir / "review-report.json", report)
 
@@ -501,6 +513,8 @@ def run_review(
             "content_loss": report.get("content_loss") or {},
             "numbering": report.get("numbering") or {},
             "delivered_elements": report.get("delivered_elements"),
+            "musescore_version": report.get("musescore_version"),
+            "key_audit": report.get("key_audit"),
             "notehead_audit": report.get("notehead_audit"),
             "inferred_ties": report.get("inferred_ties") or {},
             "accepted_verifier_specs": report.get("accepted_verifier_specs") or [],
@@ -696,6 +710,99 @@ def _notehead_audit(report: dict, args) -> dict | None:
     if not audit.get("vector_layer"):
         return {"available": False, "reason": audit.get("note") or "no vector music-font noteheads"}
     return {"available": True, **audit}
+
+
+def _musescore_version(mscz) -> str | None:
+    """The MuseScore build that wrote a delivered ``.mscz``, from its ``<programVersion>``.
+
+    The layout, the text styles and several import quirks in this project are pinned to specific
+    MuseScore releases, so a delivery has to say which one rendered it.  The value is already in
+    the archive (no subprocess): MuseScore writes it when it imports the MusicXML.
+    """
+    if not mscz or not Path(mscz).is_file():
+        return None
+    try:
+        from ..core.mscz import MsczArchive
+
+        root = MsczArchive.open(mscz).document.root
+    except Exception:  # noqa: BLE001 - provenance only: a stub or damaged archive must not fail a run
+        return None
+    version = (root.findtext("programVersion") or "").strip()
+    return version or None
+
+
+def _key_audit(report: dict, args) -> dict | None:
+    """Printed key-signature glyphs versus the key each measure is in (read-only, advisory).
+
+    A key signature is printed at a system start and where the key changes; a ``keySig_*``
+    detection anywhere else is a chord's accidentals read as a key, which drops those accidentals
+    and leaves the bar sounding one key off while every verifier stays clean.  The audit names the
+    bars so a reviewer can check them on the page; it never proposes a pitch change.
+    """
+    if getattr(args, "no_key_audit", False):
+        return None
+    musicxml = (report.get("artifacts") or {}).get("musicxml")
+    page_dir = Path(getattr(args, "pages", ""))
+    if not musicxml or not Path(musicxml).is_file() or not page_dir.is_dir():
+        return None
+    sources = resolve_page_sources(page_dir)
+    images_dir = sources.get("images_dir")
+    dets_dir = sources.get("dets_dir")
+    page_xml_dir = sources.get("page_xml_dir")
+    if not (images_dir and dets_dir and page_xml_dir):
+        return {
+            "available": False,
+            "reason": "page images, detection caches or per-page MusicXML are not next to --pages",
+        }
+    try:
+        from ..bbox_probe import (
+            discover_detection_image_sizes,
+            discover_detection_paths,
+            discover_page_images,
+        )
+        from ..key_audit import audit_layout, detections_in_page_space, score_key_changes
+        from ..page_layout import build_layout, page_measure_ranges
+
+        changes = score_key_changes(musicxml)
+        pages = discover_page_images(images_dir)
+        detections = discover_detection_paths(dets_dir)
+        sizes = discover_detection_image_sizes(dets_dir)
+        ranges = page_measure_ranges(page_xml_dir)
+        page_reports = []
+        for page, image in sorted(pages.items()):
+            if page not in detections or page not in sizes:
+                continue
+            layout = build_layout(
+                image,
+                page=page,
+                dets_dir=dets_dir,
+                musicxml_dir=page_xml_dir,
+                ranges=ranges,
+            )
+            page_reports.append(
+                audit_layout(
+                    layout,
+                    detections_in_page_space(detections[page], layout["width_px"], sizes[page][0]),
+                    changes,
+                    page=page,
+                )
+            )
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        return {"available": False, "reason": str(error)}
+    notes: list[str] = []
+    for page_report in page_reports:
+        for finding in page_report["findings"]:
+            where = f"m{finding['measure']}" if finding["measure"] else "outside the measure cells"
+            notes.append(
+                f"key-audit p{page_report['page']} {where} {finding['kind']}: {finding['detail']}"
+            )
+    return {
+        "available": True,
+        "pages": page_reports,
+        "notes": notes,
+        "count": len(notes),
+        "key_changes": changes,
+    }
 
 
 def _missing_notehead_labels(audit: dict) -> list[str]:

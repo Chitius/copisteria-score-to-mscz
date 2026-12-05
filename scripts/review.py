@@ -152,6 +152,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip the read-only printed-notehead count comparison (advisory; only applies to a "
         "vector PDF whose noteheads are music-font codepoints)",
     )
+    parser.add_argument(
+        "--no-key-audit",
+        action="store_true",
+        help="skip the read-only printed key-signature comparison (advisory; names bars where a "
+        "chord's accidentals may have been read as a key signature)",
+    )
     parser.add_argument("--mechanical-dir", help="baseline directory (default: <outdir>/mechanical)")
     parser.add_argument(
         "--reuse-mechanical",
@@ -222,6 +228,7 @@ def _apply_presets(args) -> None:
         args.no_confidence = True
         args.no_triage = True
         args.no_notehead_audit = True
+        args.no_key_audit = True
         args.brief = True
         args.allow_incomplete_delivery = True
     if args.fast:
@@ -231,6 +238,7 @@ def _apply_presets(args) -> None:
         args.no_sheets = True
         args.no_triage = True
         args.no_notehead_audit = True
+        args.no_key_audit = True
         args.allow_incomplete_delivery = True
     # ``--fast`` omits more than ``--dev``; if both are passed the stronger omission set labels
     # the run, so a report never claims the baseline was reused when it was skipped.

@@ -29,6 +29,7 @@ Subcommands:
   tuplets   Count the tuplet ratios an .mscz contains, overall and per measure.
   ottava-audit  Compare printed 8va/8vb bracket candidates with the score's octave shifts.
   tuplets-audit  Compare printed tuplet numerals with the tuplets the score holds.
+  key-audit Compare printed key-signature glyphs with the key each measure is in.
   mscx      Count requested element tags of an .mscz's .mscx, and show the context of tag matches.
 """
 
@@ -1209,6 +1210,77 @@ def _build_layout(args: argparse.Namespace):
     )
 
 
+def _cmd_key_audit(args: argparse.Namespace) -> int:
+    """Judge every printed key-signature glyph against the key its measure is in (read-only)."""
+    from scorepipe.key_audit import (
+        audit_layout,
+        detections_in_page_space,
+        format_report,
+        score_key_changes,
+    )
+    from scorepipe.page_layout import detection_size_for
+
+    changes = score_key_changes(args.musicxml)
+    dets_dir = Path(args.dets_dir or args.pages_dir) if (args.dets_dir or args.pages_dir) else None
+    if dets_dir is None:
+        raise RuntimeError("key-audit needs --dets-dir (or --pages-dir when the detections live there)")
+    dets_by_page = discover_detection_paths(dets_dir)
+    if args.image:
+        pages = {int(args.page or 1): Path(args.image)}
+    else:
+        pages = discover_page_images(Path(args.pages_dir))
+        if args.page is not None:
+            if int(args.page) not in pages:
+                raise RuntimeError(f"no page {args.page} image in {args.pages_dir}")
+            pages = {int(args.page): pages[int(args.page)]}
+    reports: list[dict] = []
+    for page, image in sorted(pages.items()):
+        page_args = argparse.Namespace(**vars(args))
+        page_args.image = str(image)
+        page_args.page = page
+        page_args.dets_dir = str(dets_dir)
+        page_args.pdf = None
+        page_args.pdftotext = None
+        _, layout = _build_layout(page_args)
+        dets_path = dets_by_page.get(page)
+        if dets_path is None:
+            raise RuntimeError(f"no detections JSON for page {page} in {dets_dir}")
+        size = detection_size_for(dets_dir, page)
+        if not size or not size[0]:
+            raise RuntimeError(f"could not read the raster size of page {page} in {dets_dir}")
+        report = audit_layout(
+            layout,
+            detections_in_page_space(dets_path, layout["width_px"], size[0]),
+            changes,
+            page=page,
+        )
+        report["detections"] = str(dets_path)
+        reports.append(report)
+    if args.json:
+        text = json.dumps({"key_changes": changes, "pages": reports}, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [format_report(report) for report in reports]
+        total = sum(len(report["findings"]) for report in reports)
+        lines.append(
+            "key changes in the score: "
+            + (
+                ", ".join(f"m{measure}={_fifths_words(fifths)}" for measure, fifths in sorted(changes.items()))
+                if changes
+                else "none printed"
+            )
+        )
+        lines.append(f"{total} glyph(s) to check")
+        text = "\n".join(lines) + "\n"
+    _write_text(args.output, text)
+    return 0
+
+
+def _fifths_words(fifths: int) -> str:
+    if fifths == 0:
+        return "0"
+    return f"{fifths}s" if fifths > 0 else f"{-fifths}f"
+
+
 def _cmd_measures(args: argparse.Namespace) -> int:
     page, layout = _build_layout(args)
     if args.json:
@@ -1735,6 +1807,28 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     p_ott.set_defaults(func=_cmd_ottava_audit)
+
+    p_key = sub.add_parser(
+        "key-audit",
+        help="compare every printed key-signature glyph with the key its measure is in",
+    )
+    _add_page_source_args(p_key)
+    p_key.add_argument(
+        "--dets-dir",
+        "--dets",
+        dest="dets_dir",
+        help="directory of *_pNN.dets_*.json (defaults to --pages-dir, where the OMR writes them)",
+    )
+    p_key.add_argument("--musicxml", required=True, help="merged score MusicXML (its key changes)")
+    p_key.add_argument(
+        "--musicxml-dir", help="per-page OMR MusicXML (numbers the measure cells from the score)"
+    )
+    p_key.add_argument(
+        "--printed-offset", type=int, default=0, help="delivered measure minus printed measure"
+    )
+    p_key.add_argument("--json", action="store_true", help="print the report as JSON")
+    p_key.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_key.set_defaults(func=_cmd_key_audit)
 
     p_tua = sub.add_parser(
         "tuplets-audit",

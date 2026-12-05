@@ -1415,5 +1415,35 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
             self.assertNotIn("reused", rep3["mechanical"])
 
 
+class MusescoreVersionTest(_TempWorkMixin, unittest.TestCase):
+    """The delivery has to say which MuseScore build rendered it."""
+
+    def test_version_is_read_from_the_delivered_archive(self):
+        import zipfile
+
+        from scorepipe.review.runner import _musescore_version
+
+        work = self._work("provenance")
+        mscz = work / "score.mscz"
+        with zipfile.ZipFile(mscz, "w") as archive:
+            archive.writestr(
+                "score.mscx",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<museScore version="4.60"><programVersion>4.6.5</programVersion>'
+                "<Score/></museScore>",
+            )
+        self.assertEqual(_musescore_version(mscz), "4.6.5")
+
+    def test_a_damaged_or_missing_archive_reports_no_version(self):
+        from scorepipe.review.runner import _musescore_version
+
+        work = self._work("provenance-bad")
+        broken = work / "score.mscz"
+        broken.write_bytes(b"not a zip")
+        self.assertIsNone(_musescore_version(broken))
+        self.assertIsNone(_musescore_version(work / "absent.mscz"))
+        self.assertIsNone(_musescore_version(None))
+
+
 if __name__ == "__main__":
     unittest.main()
