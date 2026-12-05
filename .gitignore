@@ -9,7 +9,9 @@ env.local.json
 out/
 # The README/SKILL examples write their delivery into review/ (`--outdir review/score`,
 # `review/facts/agent-page*.json`), so a documented run leaves untracked files unless it is ignored.
-review/
+# Anchored: an unanchored `review/` also matched the source package `scorepipe/review/`, and
+# `git add scorepipe/review/stages.py` was silently skipped ("paths are ignored").
+/review/
 
 # Local private planning notes
 TODO.md
