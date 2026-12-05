@@ -7,6 +7,9 @@ tests/.runs/
 pytest-cache-files-*/
 env.local.json
 out/
+# The README/SKILL examples write their delivery into review/ (`--outdir review/score`,
+# `review/facts/agent-page*.json`), so a documented run leaves untracked files unless it is ignored.
+review/
 
 # Local private planning notes
 TODO.md

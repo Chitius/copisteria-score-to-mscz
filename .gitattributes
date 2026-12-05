@@ -1,0 +1,17 @@
+# Normalise line endings on checkout so the Windows and Linux CI runs see the same bytes, and keep
+# the binary fixtures out of any text conversion (`tests/corpus/*/input.pdf`, `.mxl`, the demo PNGs).
+* text=auto eol=lf
+
+*.pdf binary
+*.mxl binary
+*.png binary
+*.mscz binary
+*.jpg binary
+
+# CI and the docs quote exact line counts, and `.musicxml` fixtures are diffed by hand.
+*.musicxml text eol=lf
+*.mscx text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
