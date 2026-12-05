@@ -6,7 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from scorepipe.core.document import Document
-from scorepipe.core.invariants import measure_lengths
+from scorepipe.core.invariants import direction_conflicts, measure_lengths
 from scorepipe.core.pass_base import Context
 from scorepipe.core.pairing import Endpoint, pair_endpoints
 from scorepipe.core.pipeline import run_pipeline
@@ -618,6 +618,103 @@ class PageRestoreTest(unittest.TestCase):
             structural_phase = next(p for p in report.phases if p.phase == "structural")
             self.assertTrue(structural_phase.stable)
             self.assertLessEqual(structural_phase.rounds, 5)
+
+
+class PedalDirectionPlacementTest(unittest.TestCase):
+    """Pedal marks must land on the beat the page prints, and in playing order."""
+
+    @staticmethod
+    def _page(tmp: str, measure1: str) -> Path:
+        page = Path(tmp) / "page1.musicxml"
+        page.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>'
+            '<part id="P1">'
+            + measure1
+            + '<measure number="2"><attributes><divisions>4</divisions></attributes>'
+            '<note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration>'
+            "<voice>1</voice></note></measure>"
+            "</part></score-partwise>",
+            encoding="utf-8",
+        )
+        return page
+
+    def test_a_pedal_on_a_padded_pickup_bar_stays_on_beat_one(self):
+        """``mark_pickup`` pads the short first bar with a ``<forward>``.
+
+        The pass used to insert the page's pedal in front of the first *note*, i.e. after that
+        padding, so a bar-head pedal was read back three beats late; every round rewrote it there
+        and the structural phase never reached a fixed point (a real score needed 32 rounds and
+        still ended ``stable=False``).
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self._page(
+                tmp,
+                '<measure number="1"><attributes><divisions>4</divisions>'
+                "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+                '<direction placement="below"><direction-type><pedal type="start"/></direction-type>'
+                "<staff>2</staff></direction>"
+                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>'
+                "<voice>1</voice></note></measure>",
+            )
+            merged = merge_pages([page])
+            context = Context(pages=merged)
+            report = run_pipeline(
+                merged.document, context, structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+            again = run_pipeline(
+                merged.document, Context(), structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+
+        self.assertTrue(all(phase.stable for phase in report.phases))
+        self.assertEqual(again.changes, 0, "the pedal placement never settles")
+        onsets = [
+            entry["onset"]
+            for entry in _direction_entries(
+                merged.document.measures()[0], "direction-type/pedal", 4.0
+            )
+        ]
+        self.assertEqual(onsets, [0.0])
+
+    def test_two_pedal_changes_in_one_bar_are_written_in_playing_order(self):
+        """The page lists the marks in engraving order, which can be out of playing order.
+
+        ``start@1, stop@3, stop@2, start@2`` read as printed is "stop with no active pedal" plus
+        "overlapping pedal start"; sorted by onset, with the release first at a shared beat, it is
+        the ordinary change pedal `start@1 stop@2 start@2 stop@3`.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self._page(
+                tmp,
+                '<measure number="1"><attributes><divisions>4</divisions>'
+                "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+                '<direction placement="below"><direction-type><pedal type="start"/></direction-type>'
+                "<offset>4</offset><staff>2</staff></direction>"
+                '<direction placement="below"><direction-type><pedal type="stop"/></direction-type>'
+                "<offset>12</offset><staff>2</staff></direction>"
+                '<direction placement="below"><direction-type><pedal type="stop"/></direction-type>'
+                "<offset>8</offset><staff>2</staff></direction>"
+                '<direction placement="below"><direction-type><pedal type="start"/></direction-type>'
+                "<offset>8</offset><staff>2</staff></direction>"
+                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration>'
+                "<voice>1</voice></note>"
+                "</measure>",
+            )
+            merged = merge_pages([page])
+            run_pipeline(
+                merged.document, Context(pages=merged), structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+            measure = merged.document.measures()[0]
+            stream = [
+                (entry["type"], entry["onset"])
+                for entry in _direction_entries(measure, "direction-type/pedal", 4.0)
+            ]
+            violations = direction_conflicts(merged.document, Context())
+
+        self.assertEqual(
+            stream, [("start", 1.0), ("stop", 2.0), ("start", 2.0), ("stop", 3.0)]
+        )
+        self.assertEqual([violation.detail for violation in violations], [])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ...core.document import Document
+from ...core.directions import direction_insertion_index, set_direction_offset
 from ...core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .common import (
     PageRestoreMixin,
@@ -16,6 +17,9 @@ from .common import (
     _pitch_name,
     page_root,
 )
+
+
+_RELEASE_TYPES = frozenset({"stop"})
 
 
 def _int_text(text: str | None) -> int:
@@ -104,36 +108,43 @@ def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassRe
         part = parts_by_id[part_id]
         measure = measures[measure_number - 1]
         divisions = doc.effective_divisions(measure, part)
-        wanted = sorted(
-            (entry["type"], entry["staff"], round(entry["onset"], 4), entry["number"])
-            for entry in entries
+        # Write the marks in playing order.  The page keeps them in engraving order (one voice at a
+        # time), so two pedal changes inside one bar would otherwise reach the score as
+        # ``start, stop, stop, start``: the verifier reads that stream as a stop with no active
+        # pedal followed by an overlapping start.  At one onset a release is written before the
+        # next press (``*Ped.`` is one printed column), which is what MuseScore's own pedal
+        # changes look like.  The comparison is *ordered* on purpose: an already-correct set of
+        # marks in the wrong document order is exactly the state this pass has to rewrite.
+        ordered_entries = sorted(
+            entries,
+            key=lambda entry: (round(entry["onset"], 4), 0 if entry["type"] in _RELEASE_TYPES else 1),
         )
-        existing = sorted(
+        wanted = [
+            (entry["type"], entry["staff"], round(entry["onset"], 4), entry["number"])
+            for entry in ordered_entries
+        ]
+        existing = [
             (entry["type"], entry["staff"], round(entry["onset"], 4), entry["number"])
             for entry in _direction_entries(measure, xpath, divisions)
-        )
+        ]
         if wanted == existing:
             continue
         for direction in list(measure.findall("direction")):
             if direction.find(xpath) is not None:
                 measure.remove(direction)
                 changed += 1
-        for entry in entries:
+        for entry in ordered_entries:
             direction = ElementTree.Element("direction", {"placement": entry["placement"]})
             direction_type = ElementTree.SubElement(direction, "direction-type")
             ElementTree.SubElement(
                 direction_type, direction_tag, {"type": entry["type"], "number": entry["number"]}
             )
-            if entry["onset"]:
-                ElementTree.SubElement(direction, "offset").text = str(
-                    int(round(entry["onset"] * divisions))
-                )
             ElementTree.SubElement(direction, "staff").text = entry["staff"]
-            index = next(
-                (position for position, child in enumerate(measure) if child.tag == "note"),
-                len(measure),
-            )
-            measure.insert(index, direction)
+            # Cursor 0 plus an <offset> is the only position that survives a measure whose first
+            # beat is padded by a <forward> (a pickup bar): inserting in front of the first note
+            # would put the mark *after* the padding and no round could ever settle.
+            set_direction_offset(direction, int(round(entry["onset"] * divisions)))
+            measure.insert(direction_insertion_index(measure), direction)
             changed += 1
     return PassResult(changed=changed)
 
