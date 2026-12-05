@@ -467,6 +467,31 @@ class BboxEvidenceGateTest(unittest.TestCase):
             result = self._run("validate", "--facts", str(facts), "--pages", "1", "--strict-bbox")
             self.assertNotIn("bbox check did not run", result.stdout)
 
+    def test_detections_without_page_images_do_not_crash_the_bbox_check(self):
+        """The check can work from detections alone; it used to open a ``None`` image."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            facts = self._facts(root)
+            dets = root / "dets"
+            dets.mkdir()
+            (dets / "score_p01.dets_v7_1.json").write_text(
+                json.dumps([{"cls": "noteheadBlack", "xyxy": [10, 20, 30, 40], "conf": 0.9}]),
+                encoding="utf-8",
+            )
+
+            result = self._run(
+                "validate",
+                "--facts",
+                str(facts),
+                "--pages",
+                "1",
+                "--dets-dir",
+                str(dets),
+                "--strict-bbox",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

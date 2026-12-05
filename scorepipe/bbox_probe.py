@@ -48,6 +48,9 @@ def image_dpi(image_or_path, fallback: float = DEFAULT_DPI) -> float:
     """
     from PIL import Image
 
+    if image_or_path is None:
+        # "no page image" is a legal state: a bbox can be checked against detections alone.
+        return float(fallback)
     if isinstance(image_or_path, Image.Image):
         return _dpi_from_info(getattr(image_or_path, "info", None), fallback)
     try:
