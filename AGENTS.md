@@ -49,12 +49,13 @@
 - **MuseScore 多页导出排序**：超过 9 页时 MuseScore 输出 `-1.svg` .. `-10.svg`（不补零），必须用 `proof_sheet._page_sort_key` 数值排序，不能直接字典序 `sorted()`。
 - **循环变量作用域**：在 `scorepipe/passes/page_restore/` 等多段循环同函数里注意避免沿用上一段循环变量（如 `pitch` vs `start_pitch`）；处理 `direction` cursor 时务必覆盖 `note`、`backup`、`forward` 三类标签。
 - **环境配置一致性**：`preflight.py`、`convert.py`、`review.py`、`review_sheet.py` 均支持 `--env` 及自动读取 `env.local.json`，优先级为 `CLI 参数 > 环境变量 > env.local.json > 自动探测`；显式 `--env` 指向不存在的文件要报错退出，自动探测缺失则视为无配置。
-- **页图 dpi**：`pdf-points` bbox 换算像素用的 dpi 是**目标页图**的渲染 dpi（`agent_facts.py prepare` 默认 150；copisteria 页图固定 300，超大页被 `page_render_dpi` 压低）。`bbox_probe` 的 `dpi` 参数默认 `None`，表示从页图 PNG 的 pHYs 块推断（`image_dpi`），读不到回退 150；copisteria 现在会把真实 dpi 写进页图，但历史上用 `grey.save()` 写出的旧页图没有 pHYs，对它们要显式传 `--dpi 300`。
+- **页图 dpi**：`pdf-points` bbox 换算像素用的 dpi 是**目标页图**的渲染 dpi（copisteria 页图固定 300，超大页被 `page_render_dpi` 压低）。`--dpi` 现在一律默认 `None`＝从页图 PNG 的 pHYs 块推断（`bbox_probe.image_dpi`），读不到回退 150；`agent_facts.py prepare` 的 `--dpi` 表示**渲染**分辨率（缺省 150），带 `--images` 时改按图片实测写进 `manifest.json`。历史上用 `grey.save()` 写出的旧页图没有 pHYs，对它们要显式传 `--dpi 300`。
 - **Schema 同步**：修改 `scorepipe/agent_facts.py` 或 `scorepipe/notation_patches/` 包的字段/枚举时，同步更新 `schemas/facts.schema.json` / `schemas/notation-patches.schema.json`，并运行 `tests/test_schema.py` 验证同步。
 - **Windows / 非 ASCII 路径**：向 OpenCV / `pdfimages` / `copisteria` 传递的提取图片名保持纯 ASCII（`copisteria.safe_page_stem`）。
 - **控制台编码**：每个 operator 脚本入口都调用 `scorepipe.console.harden_stdout()`（`tests/test_console.py` 强制检查）；GBK 控制台下 `print` 到不可编码字符会抛 `UnicodeEncodeError`（`preflight.py` 曾因此在打印表格前崩掉）。只替换不可编码字符，不要改控制台编码，否则中文路径会变乱码。
 - **长度类 verifier code**：`measure-length` / `mscx-measure-length` / `tuplet-length` / `mscx-tuplet-length` 都表示"这一小节写出来的时值不对"（同一处超拍病灶的两个层级）。需要分组时**一律用** `scorepipe.core.invariants.LENGTH_CODES`——放过门（`review/helpers._only_overfull_violations`）、`timing-report`、对照图 `≠` 三处共用，禁止再手写 code 列表。
 - **review 报告的退出码口径**：`pipeline_exit` 是"产出根产物的那次运行"（forced 副本升为交付时即 forced 的退出码）；未截断 reviewed 运行的退出码在 `reviewed_pipeline_exit`，其 verifier code 在 `reviewed_verifier_codes`。两者不能互相覆盖。
+- **页面运行里 slur 的归属**：`restore_page_slurs` 按页面重建**整份** slur 集合，所以任何"发明" slur 的 pass 在 page run（`ctx.pages` 非空）里必须跳过——`sanitize_slurs` 与 `reconcile_tie_slurs` 的 tie↔slur 两处转换都已有守卫。否则第 N 轮发明的 slur 在第 N+1 轮被清掉，而它替换掉的 tie 早已删除，最终两个 articulation 都没了，报告却仍是 `stable=True`。可疑 tie 留在谱面上（review 可见），由 accepted 的 `tie`/`slur` patch 定夺。
 - **CJK 字体选择**：逐 run 绘制的实现集中在 `scorepipe/core/text_face.py`（`proof_sheet/compose.py` 与 `confidence/paint.py` 的 `_font` 都委托它；`compose._font` 等旧名保留为别名/薄包装，测试靠 patch 它们拦截）。`font(size, text)` 先按文字脚本排序候选（Han → msyh/simsun、谚文 → malgun、假名 → YuGothic），再用 `.notdef` 位图比对拒绝"能加载但不含该字形"的字体；Malgun 会把简体中文画成方框（实测"简体中文"四个方框）。本机没有任何单一字体同时覆盖简体汉字与谚文，所以含 CJK 的文本**一律走 `text_runs` + `draw_left/draw_right/draw_caption`**（按脚本切 run、各选字体、共享基线），不要整串选一个字体再 `draw.text`。
 
 ---
