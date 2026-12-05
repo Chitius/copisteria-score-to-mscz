@@ -82,17 +82,20 @@ To explicitly accept a specific human-verified verifier finding (such as a sourc
 `--page-breaks-from-scan` copies the printed edition's page lengths (measures per scan page) into
 the delivered `.mscz` as explicit `LayoutBreak` elements, so `score.pdf` turns pages like the book.
 It is opt-in: the default keeps MuseScore's own pagination, which is usually a page or two longer
-and may suit the reader better. The step runs after the delivered copy is chosen, then redraws
-`score.pdf` and `rendered/` because both describe the old layout; the proof sheets keep their own
-pagination and are unaffected. `review-report.json` records `page_breaks` (`page_counts`, `pages`,
-`measures`, `rendered_pages`, `path`). A page count that does not add up to the score's measures, or
+and may suit the reader better. Only the delivered file changes: the proof sheets and the viewer
+paginate their own render copy (`prepare_paginated_mscz` strips the breaks again and reapplies
+them), so no review artifact depends on the delivery carrying the scan's page turns. The step runs
+after the delivered copy is chosen, then redraws `score.pdf` and `rendered/` because both describe
+the old layout. `review-report.json` records `page_breaks` (`page_counts`, `pages`, `measures`,
+`rendered_pages`, `applied`, `path`). A page count that does not add up to the score's measures, or
 a render that produces no PDF, is a blocker — never a silently stale `score.pdf`.
 
 The scan's page lengths only fit when the score's staff size and spacing need no more room per page
 than the print. When MuseScore still lays the forced pages out over more sheets (measured: 6 scanned
-pages → 12 PDF pages on a large-staff setting), the run stays ready but records a finding naming
-both counts: drop the flag, or change the page style, rather than shipping a PDF whose page turns
-look arbitrary.
+pages → 12 PDF pages on a large-staff setting), the forced breaks cost pages instead of saving them:
+the delivered `.mscz` is restored to its own pagination, `score.pdf` is redrawn from it, and the run
+records a finding naming both counts with `page_breaks.applied: false`. Change the page style (see
+`--fit-pages`) rather than shipping a PDF whose page turns look arbitrary.
 
 `--fit-pages` (implies `--page-breaks-from-scan`) makes that choice for you: it shrinks the style's
 `<spatium>` until a render reaches the scan's page count, then bisects back up to the largest size

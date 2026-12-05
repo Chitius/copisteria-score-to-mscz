@@ -125,8 +125,13 @@ class PaginateDeliveryTest(unittest.TestCase):
             with zipfile.ZipFile(mscz) as archive:
                 self.assertEqual(archive.read("score.mscx").decode("utf-8").count("<LayoutBreak>"), 0)
 
-    def test_an_overflowing_pagination_is_reported_not_hidden(self):
-        """The scan's page lengths only fit when the score needs no more room than the print."""
+    def test_an_overflowing_pagination_keeps_the_score_layout(self):
+        """The scan's page lengths only fit when the score needs no more room than the print.
+
+        When they do not, the forced breaks cost pages instead of saving them, so the delivered
+        archive goes back to MuseScore's own pagination and the mismatch is reported; the review
+        sheets paginate their own copy and are unaffected.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             outdir = work / "out"
@@ -136,8 +141,12 @@ class PaginateDeliveryTest(unittest.TestCase):
             pages = work / "pages"
             write_pages(pages, [2, 1])
 
+            renders: list[Path] = []
+
             def fake_run(command: list[str], cwd: Path) -> int:
-                Path(command[command.index("-o") + 1]).write_bytes(b"%PDF-1.4")
+                rendered = Path(command[command.index("-o") + 1])
+                rendered.write_bytes(b"%PDF-1.4")
+                renders.append(rendered)
                 return 0
 
             report = {"artifacts": {"mscz": str(mscz)}, "ready": True, "blockers": [], "findings": []}
@@ -156,11 +165,17 @@ class PaginateDeliveryTest(unittest.TestCase):
             )
 
             self.assertTrue(report["ready"], "an optional pagination mismatch is not a blocker")
+            self.assertFalse(report["page_breaks"]["applied"])
             self.assertEqual(report["page_breaks"]["rendered_pages"], 4)
             self.assertTrue(
-                any("laid out 4" in finding for finding in report["findings"]),
+                any("keeps MuseScore's pagination" in finding for finding in report["findings"]),
                 report["findings"],
             )
+            with zipfile.ZipFile(mscz) as archive:
+                self.assertEqual(archive.read("score.mscx").decode("utf-8").count("<LayoutBreak>"), 0)
+            self.assertTrue((outdir / "score.pdf").is_file())
+            self.assertFalse((outdir / "score.unpaginated.mscz").exists())
+            self.assertEqual(len(renders), 2, "the PDF is redrawn for the restored layout")
 
     def test_a_failed_render_blocks_rather_than_shipping_a_stale_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:

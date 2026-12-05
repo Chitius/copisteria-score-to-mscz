@@ -38,12 +38,17 @@ def _paginate_delivery(
     hooks: ReviewHooks,
     root: Path,
 ) -> None:
-    """Replace the delivered ``.mscz`` with one whose page breaks match the scan's pages.
+    """Turn the delivered ``.mscz`` into one whose page breaks match the scan's pages.
 
-    Opt-in: MuseScore's own pagination is usually a page or two longer than the printed edition,
-    and forcing the print's page lengths changes the layout the reader sees.  The breaks are written
-    by :func:`scorepipe.page_breaks.apply_scan_page_breaks` (the proof sheets' own implementation),
-    then the delivered PDF and its raster pages are redrawn because both describe the old layout.
+    Opt-in, and only for the delivered file: the proof sheets and the viewer already paginate their
+    own render copy (:func:`scorepipe.proof_sheet.render.prepare_paginated_mscz` strips the breaks
+    again and reapplies them), so nothing downstream of this step depends on the delivery carrying
+    the scan's page turns.
+
+    Forcing the print's page lengths only works when this score's staff size and spacing fit the
+    same amount of music per page.  When they do not, the forced breaks add pages instead of
+    removing them, so the delivery keeps MuseScore's own pagination and the mismatch is reported;
+    an operator who wants the print's page turns must re-engrave with a fitted page style first.
     """
     mscz = report["artifacts"].get("mscz")
     if not mscz or not Path(mscz).is_file():
@@ -51,25 +56,34 @@ def _paginate_delivery(
         return
     from ..page_breaks import apply_scan_page_breaks
 
-    target = Path(mscz).with_name("score.paginated.mscz")
+    mscz_path = Path(mscz)
+    backup = mscz_path.with_name("score.unpaginated.mscz")
+    backup.write_bytes(mscz_path.read_bytes())
+    target = mscz_path.with_name("score.paginated.mscz")
     try:
-        info = apply_scan_page_breaks(mscz, page_dir, target)
+        info = apply_scan_page_breaks(mscz_path, page_dir, target)
     except (ValueError, RuntimeError) as exc:
+        backup.unlink(missing_ok=True)
         report["ready"] = False
         report["blockers"].append(f"page breaks from the scan: {exc}")
         return
-    target.replace(mscz)
-    report["page_breaks"] = {"source": "scan", "path": str(mscz), **info}
+    target.replace(mscz_path)
+    report["page_breaks"] = {"source": "scan", "path": str(mscz_path), "applied": False, **info}
     if getattr(args, "no_pdf", False):
+        report["page_breaks"]["applied"] = True
+        backup.unlink(missing_ok=True)
         return
     if not musescore:
+        report["page_breaks"]["applied"] = True
+        backup.unlink(missing_ok=True)
         report["findings"].append(
             "page breaks from the scan were applied, but no MuseScore is available to redraw score.pdf"
         )
         return
-    pdf_out = Path(mscz).with_name("score.pdf")
-    exit_code = hooks.run([musescore, "-f", "-o", str(pdf_out), str(mscz)], root)
+    pdf_out = Path(mscz_path).with_name("score.pdf")
+    exit_code = hooks.run([musescore, "-f", "-o", str(pdf_out), str(mscz_path)], root)
     if exit_code != 0 or not pdf_out.is_file() or pdf_out.stat().st_size == 0:
+        backup.unlink(missing_ok=True)
         report["ready"] = False
         report["blockers"].append(
             f"page breaks from the scan: renderer exited {exit_code} without a non-empty score.pdf"
@@ -88,7 +102,7 @@ def _paginate_delivery(
         rendered_pages = _fit_page_style(
             report=report,
             args=args,
-            mscz=Path(mscz),
+            mscz=mscz_path,
             pdf_out=pdf_out,
             target_pages=info["pages"],
             rendered_pages=rendered_pages,
@@ -98,16 +112,27 @@ def _paginate_delivery(
         )
         report["page_breaks"]["rendered_pages"] = rendered_pages
     if rendered_pages is not None and rendered_pages != info["pages"]:
-        # The page lengths only reproduce the print when the score's own staff size and spacing
-        # fit the same amount of music per page.  A 21-measure page of this layout may need two
-        # PDF pages, and the delivery must say so instead of claiming the print's pagination.
+        # The forced breaks did not reproduce the print; keep the layout MuseScore produced and
+        # redraw score.pdf, because the paginated one described a file that is no longer shipped.
+        backup.replace(mscz_path)
+        exit_code = hooks.run([musescore, "-f", "-o", str(pdf_out), str(mscz_path)], root)
+        if exit_code != 0 or not pdf_out.is_file() or pdf_out.stat().st_size == 0:
+            report["ready"] = False
+            report["blockers"].append(
+                "page breaks from the scan: the renderer exited "
+                f"{exit_code} without a non-empty score.pdf after the unpaginated layout was restored"
+            )
+            return
+        rendered_pages = hooks.pdf_pages(pdf_out)
+        report["page_breaks"]["rendered_pages"] = rendered_pages
         report["findings"].append(
-            f"page breaks from the scan asked for {info['pages']} page(s) but MuseScore laid out "
-            f"{rendered_pages}: the scan's page lengths overflow this score's staff size, so "
-            "score.pdf still turns pages differently from the print (drop --page-breaks-from-scan "
-            "or adjust the page style)"
+            f"the scan's page lengths need {info['pages']} page(s) but this score's own layout "
+            f"takes {rendered_pages}, so the delivered .mscz keeps MuseScore's pagination; the "
+            "review sheets still follow the scan"
         )
     else:
+        backup.unlink(missing_ok=True)
+        report["page_breaks"]["applied"] = True
         if rendered_pages is not None:
             report["findings"].append(
                 f"score.pdf turns its {info['pages']} page(s) like the printed edition "
