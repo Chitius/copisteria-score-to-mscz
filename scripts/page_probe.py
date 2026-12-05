@@ -40,6 +40,7 @@ import math
 import re
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Sequence
 
@@ -199,6 +200,37 @@ def _parse_bbox(
     return (values[0], values[1], values[2], values[3])
 
 
+def _output_path(path: str) -> Path:
+    """``--output`` with its parent directory created: a probe run is told where to write."""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _write_text(output: str | None, text: str, *, note: str = "") -> Path | None:
+    """Write ``text`` to ``--output`` (creating parents) or print it to stdout.
+
+    Eleven subcommands end this way and the copies had already started to drift.  The details a
+    copy forgets are the ones that matter: utf-8 bytes (the console may be a GBK code page, which
+    cannot encode Japanese paths or music glyphs) and ``end=""`` on the stdout branch, so text
+    that already ends in a newline is not followed by a blank line.
+    """
+    if not output:
+        print(text, end="")
+        return None
+    out = _output_path(output)
+    out.write_text(text, encoding="utf-8")
+    print(f"wrote {out}{note}")
+    return out
+
+
+def _save_image(output: str, image: Image.Image) -> Path:
+    """Save a probe render (crop / ruler / grid / annotate / stack) to ``--output``."""
+    out = _output_path(output)
+    image.save(out)
+    return out
+
+
 def _cmd_crop(args: argparse.Namespace) -> int:
     if getattr(args, "measure", None) is not None:
         if not getattr(args, "render_dir", None):
@@ -224,9 +256,7 @@ def _cmd_crop(args: argparse.Namespace) -> int:
         zoom=args.zoom,
         staff_guides=bool(getattr(args, "staff_guides", False)),
     )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
+    out = _save_image(args.output, out_img)
     print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
     return 0
 
@@ -261,9 +291,7 @@ def _crop_delivered_measure(args: argparse.Namespace) -> int:
         zoom=args.zoom,
         staff_guides=bool(getattr(args, "staff_guides", False)),
     )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
+    out = _save_image(args.output, out_img)
     print(
         f"wrote {out} ({out_img.width}x{out_img.height}px): measure {wanted}, "
         f"render page {entry['page']} system {entry['system']} from {Path(entry['image']).name}"
@@ -296,50 +324,37 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
             "`crop --render-dir DIR --measure N`"
         )
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
+    return 0
+
+
+def _draw_band(render: Callable[..., Image.Image], args: argparse.Namespace) -> int:
+    """The body ``ruler`` and ``grid`` share: they differ only in the renderer.
+
+    ``render_ruler`` and ``render_grid`` take the same keywords, so keeping two copies of the body
+    only meant that a new flag (or a fix to ``_save_image``) could reach one and miss the other.
+    """
+    image = _resolve_page_image(args)
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    out_img = render(
+        image,
+        bbox,
+        bbox_space=args.bbox_space,
+        dpi=args.dpi,
+        step=args.step,
+        zoom=args.zoom,
+    )
+    out = _save_image(args.output, out_img)
+    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
     return 0
 
 
 def _cmd_ruler(args: argparse.Namespace) -> int:
-    image = _resolve_page_image(args)
-    bbox = _parse_bbox(args.bbox, flag="--bbox")
-    out_img = render_ruler(
-        image,
-        bbox,
-        bbox_space=args.bbox_space,
-        dpi=args.dpi,
-        step=args.step,
-        zoom=args.zoom,
-    )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
-    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
-    return 0
+    return _draw_band(render_ruler, args)
 
 
 def _cmd_grid(args: argparse.Namespace) -> int:
-    image = _resolve_page_image(args)
-    bbox = _parse_bbox(args.bbox, flag="--bbox")
-    out_img = render_grid(
-        image,
-        bbox,
-        bbox_space=args.bbox_space,
-        dpi=args.dpi,
-        step=args.step,
-        zoom=args.zoom,
-    )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
-    print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
-    return 0
+    return _draw_band(render_grid, args)
 
 
 def _cmd_columns(args: argparse.Namespace) -> int:
@@ -427,9 +442,7 @@ def _cmd_annotate(args: argparse.Namespace) -> int:
         zoom=args.zoom,
         start_measure=args.start_measure,
     )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
+    out = _save_image(args.output, out_img)
     print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
     return 0
 
@@ -481,9 +494,7 @@ def _cmd_stack(args: argparse.Namespace) -> int:
         dst_dpi=args.dst_dpi,
         width=args.width,
     )
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out_img.save(out)
+    out = _save_image(args.output, out_img)
     print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
     return 0
 
@@ -567,13 +578,7 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
     else:
         text = excerpt["xml"]
 
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out} (m{start_measure}-{end_measure})")
-    else:
-        print(text, end="")
+    _write_text(args.output, text, note=f" (m{start_measure}-{end_measure})")
     return 0
 
 
@@ -622,13 +627,7 @@ def _cmd_vector_spans(args: argparse.Namespace) -> int:
         lines.extend(f"  note: {note}" for note in report["notes"])
         lines.append("  all spans are proposed evidence; confirm subtype and measure anchors before writing a patch/mark")
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -789,13 +788,7 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
             )
         lines.extend(_detail_lines(report.get("detail")))
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     emit = getattr(args, "emit_corrections", None)
     if emit:
         from scorepipe.notehead_audit import propose_notehead_corrections
@@ -804,8 +797,7 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
             print("error: --emit-corrections needs --musicxml (the chord a notehead joins)")
             return 1
         proposal = propose_notehead_corrections(report, args.musicxml)
-        target = Path(emit)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target = _output_path(emit)
         target.write_text(
             json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -935,13 +927,7 @@ def _cmd_glyphs(args: argparse.Namespace) -> int:
         lines.append("  note: " + str(report["note"]))
         lines.append("  all positions are proposed evidence (pdf-points); confirm with a crop before writing a fact or patch")
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1023,13 +1009,7 @@ def _cmd_survey(args: argparse.Namespace) -> int:
             f"bracket_measures={len(tup['measures_with_brackets'])}"
         )
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1065,13 +1045,7 @@ def _cmd_words(args: argparse.Namespace) -> int:
             f"p{row['page']:02d} [{row['x0']:6.1f}, {row['y0']:6.1f}, {row['x1']:6.1f}, {row['y1']:6.1f}]  {row['text']}"
             for row in rows
         ) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1139,13 +1113,7 @@ def _cmd_measures(args: argparse.Namespace) -> int:
         for warning in layout["warnings"]:
             lines.append(f"warning: {warning}")
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1236,20 +1204,13 @@ def _cmd_ottava_audit(args: argparse.Namespace) -> int:
             if page["layout_ok"] is False:
                 lines.append(f"  p{page['page']:02d}: measure numbers withheld (layout count mismatch)")
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     emit = getattr(args, "emit_patches", None)
     if emit:
         from scorepipe.ottava_audit import propose_ottava_patches
 
         proposal = propose_ottava_patches(report)
-        target = Path(emit)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target = _output_path(emit)
         target.write_text(
             json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -1295,13 +1256,7 @@ def _cmd_tuplets_audit(args: argparse.Namespace) -> int:
             if page["layout_ok"] is False:
                 lines.append(f"  p{page['page']:02d}: measure numbers withheld (layout count mismatch)")
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1385,13 +1340,7 @@ def _cmd_place(args: argparse.Namespace) -> int:
                 "(pass --dets-dir so the barlines come from the OMR detections)"
             )
         text = "\n".join(lines) + "\n"
-    if args.output:
-        out = Path(args.output)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
-        print(f"wrote {out}")
-    else:
-        print(text, end="")
+    _write_text(args.output, text)
     return 0
 
 
@@ -1831,8 +1780,7 @@ def main(argv: list[str] | None = None) -> int:
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = _run_command(args)
-        out = Path(capture)
-        out.parent.mkdir(parents=True, exist_ok=True)
+        out = _output_path(capture)
         out.write_text(buffer.getvalue(), encoding="utf-8")
         print(f"wrote {out}")
         return code
