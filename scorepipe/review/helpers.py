@@ -149,16 +149,31 @@ def _timing_report(baseline: dict | None, reviewed: dict | None) -> dict:
     }
 
 
-def _truncation_notes(report_path: Path) -> list[str]:
+#: The display pass whose edits decide whether the trimmed copy is the delivery.
+TRUNCATION_PASS = "truncate_overfull_mscx"
+
+
+def _truncation_trace(report_path: Path) -> dict:
+    """The truncation pass's notes and its own counters from one pipeline run report.
+
+    ``notes`` are the human log, deferred/refused lines included.  ``counters`` carries how many
+    voices were really trimmed: ``review`` decides whether the trimmed copy ships, and it used to
+    decide that by matching the wording of those notes, so improving a message changed the decision.
+    Old run reports have no counters; the caller falls back to the text for those.
+    """
     if not report_path.is_file():
-        return []
+        return {"notes": [], "counters": {}}
     data = json.loads(report_path.read_text(encoding="utf-8"))
-    return [
-        note
-        for entry in data.get("trace") or []
-        if entry.get("pass") == "truncate_overfull_mscx"
-        for note in entry.get("notes") or []
-    ]
+    notes: list[str] = []
+    counters: dict[str, int] = {}
+    for entry in data.get("trace") or []:
+        if entry.get("pass") != TRUNCATION_PASS:
+            continue
+        notes.extend(entry.get("notes") or [])
+        for name, value in (entry.get("counters") or {}).items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                counters[name] = counters.get(name, 0) + value
+    return {"notes": notes, "counters": counters}
 
 
 def _tie_audit_key(text: str) -> tuple | None:
@@ -242,15 +257,24 @@ def _inferred_tie_summary(report_path: Path) -> dict:
     }
 
 
-def _truncation_performed(operations: list[str]) -> bool:
+def _truncation_performed(operations: list[str], truncated: int | None = None) -> bool:
     """True when a voice was really trimmed, not only normalized.
 
-    The truncation pass reports ``m82 staff 1: 3.25->3 beats; remove 0.25`` for a real edit and
-    ``DEFERRED``/``UNRESOLVED`` for the cases it refuses; the duration normalization that runs
-    with it reports ``normalized ...``/``converted ...``.  Only the first form changes what the
-    user sees, so only that form makes the editable copy the delivery.
+    ``truncated`` is the pass's own counter (``counters["truncated_voices"]``), which wins: the
+    notes are a message, and matching their wording made the delivery decision depend on it.  The
+    text fallback keeps run reports written before the counters existed working.
     """
+    if truncated is not None:
+        return truncated > 0
     return bool(content_loss_summary({"operations": operations})["count"])
+
+
+def forced_truncated_voices(forced: dict | None) -> int | None:
+    """The ``truncated_voices`` counter of a forced tree, or ``None`` when the report predates it."""
+    if not isinstance(forced, dict):
+        return None
+    value = (forced.get("counters") or {}).get("truncated_voices")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 _TRIM_OPERATION_RE = re.compile(r"^m(\d+) staff (\d+): ")
@@ -264,16 +288,21 @@ def content_loss_summary(forced: dict | None) -> dict:
     beat of music.  Every operation of the same form ``_truncation_performed`` accepts as a real
     edit is listed here, grouped by measure, so the report, the delivery note and the brief
     summary can say it plainly instead of leaving it inside ``truncation-report.json``.
+
+    The count comes from the pass's counter when the report carries one; the listed operations
+    always come from the text, because they are what the reader needs to see.
     """
     operations = list((forced or {}).get("operations") or [])
     trims = [operation for operation in operations if _TRIM_OPERATION_RE.match(operation)]
+    counted = ((forced or {}).get("counters") or {}).get("truncated_voices")
+    count = counted if isinstance(counted, int) and not isinstance(counted, bool) else len(trims)
     measures = sorted({int(_TRIM_OPERATION_RE.match(operation).group(1)) for operation in trims})
     return {
-        "count": len(trims),
+        "count": count,
         "measures": measures,
         "operations": trims,
         "spanner_risks": [operation for operation in trims if "[spanner-risk:" in operation],
-        "delivered_mscz_is_truncated": bool(trims),
+        "delivered_mscz_is_truncated": count > 0,
     }
 
 

@@ -567,6 +567,73 @@ FORCED_SOURCE_LENGTH = {"verifier": [], "source_verifier": REVIEWED_LENGTH, "tra
 
 
 class ForcedTruncationGateTest(_ReviewHarness):
+    def test_the_pass_counters_decide_promotion_not_the_note_wording(self):
+        """The notes are a message; a reworded one must not change which tree ships.
+
+        The trimmed copy becomes the delivery only when a voice was really trimmed.  That used to be
+        read from the note text with ``^m(\\d+) staff (\\d+): ``; the note below says the same thing
+        in better words, and the old rule would have decided "nothing was trimmed" and quietly kept
+        the overfull reviewed tree at the root.
+        """
+        forced = {
+            "verifier": [],
+            "source_verifier": REVIEWED_LENGTH,
+            "trace": [
+                {
+                    "pass": "truncate_overfull_mscx",
+                    "notes": ["m12 staff 1 bar 3: 4.25->4 beats; remove 0.25"],
+                    "counters": {
+                        "truncated_voices": 1,
+                        "deferred_voices": 0,
+                        "unresolved_voices": 0,
+                    },
+                }
+            ],
+        }
+        code, report, delivery, outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload=forced,
+            forced_exit=0,
+        )
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertEqual(report["forced_truncation"]["status"], "applied")
+        self.assertFalse(report["semantic_authority"])
+        self.assertTrue((outdir / "semantic" / "score.musicxml").is_file())
+        self.assertEqual(report["forced_truncation"]["counters"]["truncated_voices"], 1)
+        self.assertTrue(report["content_loss"]["delivered_mscz_is_truncated"])
+
+    def test_a_deferred_only_run_is_noop_and_leaves_the_reviewed_tree_at_the_root(self):
+        forced = {
+            "verifier": [],
+            "trace": [
+                {
+                    "pass": "truncate_overfull_mscx",
+                    "notes": [
+                        "DEFERRED m12 staff 1: overlapping Chord/Rest; canonicalization owns the repair"
+                    ],
+                    "counters": {
+                        "truncated_voices": 0,
+                        "deferred_voices": 1,
+                        "unresolved_voices": 0,
+                    },
+                }
+            ],
+        }
+        code, report, delivery, outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": []},
+            forced_payload=forced,
+            forced_exit=0,
+            extra_args=("--always-forced-truncation",),
+        )
+
+        self.assertEqual(code, 0, report["blockers"])
+        self.assertEqual(report["forced_truncation"]["status"], "noop")
+        self.assertTrue(report["semantic_authority"])
+        self.assertFalse((outdir / "semantic").exists(), "nothing was trimmed, so nothing is promoted")
+        self.assertFalse(report["content_loss"]["delivered_mscz_is_truncated"])
+
     def test_length_only_source_findings_let_the_forced_copy_promote(self):
         code, report, delivery, outdir, _calls = self._run_review(
             reviewed_payload={"verifier": REVIEWED_LENGTH},

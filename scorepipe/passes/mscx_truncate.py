@@ -38,6 +38,11 @@ class TruncateOverfullMscx:
     def run(self, doc: MsxcDocument, ctx: Context) -> PassResult:
         changed = 0
         notes: list[str] = []
+        # A voice is either trimmed (the delivery-visible edit), or deferred/unresolved (the pass
+        # refused).  ``review`` decides whether the trimmed copy may become the delivery, and it used
+        # to do that by matching the text below -- so improving a message silently changed the
+        # decision.  The totals are recorded here, where the difference is actually known.
+        counters = {"truncated_voices": 0, "deferred_voices": 0, "unresolved_voices": 0}
         for staff, index, measure, meter in iter_measures_with_meter(doc):
             staff_label = staff.get("id") or "?"
             target = Fraction(measure.get("len")) if measure.get("len") else meter
@@ -59,6 +64,7 @@ class TruncateOverfullMscx:
                         f"DEFERRED m{index} staff {staff_label}: "
                         "overlapping Chord/Rest; canonicalization owns the repair"
                     )
+                    counters["deferred_voices"] += 1
                     continue
                 if before.invalid_tuplets:
                     # Canonicalization owns tuplet retiming/filling.
@@ -66,6 +72,7 @@ class TruncateOverfullMscx:
                         f"DEFERRED m{index} staff {staff_label}: "
                         "tuplet is not full; canonicalization will retime it"
                     )
+                    counters["deferred_voices"] += 1
                     continue
                 has_other_voice = any(
                     other is not voice and (other.findall("Chord") or other.findall("Rest"))
@@ -85,6 +92,7 @@ class TruncateOverfullMscx:
                         f"UNRESOLVED m{index} staff {staff_label}: {reason}; "
                         "tuplet/positional-rest tail is protected"
                     )
+                    counters["unresolved_voices"] += 1
                     continue
                 if not edits:
                     continue
@@ -94,8 +102,9 @@ class TruncateOverfullMscx:
                     f"m{index} staff {staff_label}: {float(before.end) * 4:g}->"
                     f"{float(target) * 4:g} beats; {detail}"
                 )
+                counters["truncated_voices"] += 1
             changed += drop_emptied_voices(measure)
-        return PassResult(changed=changed, notes=notes)
+        return PassResult(changed=changed, notes=notes, counters=counters)
 
 
 def _action_text(action: tuple[str, object, Fraction, Fraction | None]) -> str:

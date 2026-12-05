@@ -16,6 +16,7 @@ from .helpers import (
     _write,
     collect_accepted_verifiers,
     content_loss_summary,
+    forced_truncated_voices,
     measure_label,
 )
 from .stages import (
@@ -308,7 +309,9 @@ def run_review(
         tolerated = (
             forced is not None
             and forced.get("ready")
-            and _truncation_performed(forced.get("operations") or [])
+            and _truncation_performed(
+                forced.get("operations") or [], forced_truncated_voices(forced)
+            )
             and reviewed_only_overfull
         )
         if reviewed_all_accepted:

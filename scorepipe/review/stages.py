@@ -31,7 +31,7 @@ from .helpers import (
     _source_verifier,
     _timing,
     _timing_report,
-    _truncation_notes,
+    _truncation_trace,
     _truncation_performed,
     _unstable_phases,
     _verifier_codes,
@@ -731,7 +731,9 @@ def run_forced_truncation(
         forced_command.extend(["--musescore", str(musescore)])
     print("+ forced-truncation copy (editable only; semantic_authority=false)")
     forced_exit = hooks.run(forced_command, root)
-    operations = _truncation_notes(forced_report)
+    truncation = _truncation_trace(forced_report)
+    operations = truncation["notes"]
+    truncated_voices = truncation["counters"].get("truncated_voices")
     unresolved = [note for note in operations if note.startswith("UNRESOLVED")]
     irregular = [note for note in operations if "[explicit-duration]" in note]
     spanner_risks = [note for note in operations if "[spanner-risk:" in note]
@@ -793,7 +795,7 @@ def run_forced_truncation(
             else "unresolved"
             if unresolved
             else "applied"
-            if operations
+            if _truncation_performed(operations, truncated_voices)
             else "noop"
         ),
         "purpose": "make overfull measures editable; may remove or shorten notes/rests",
@@ -806,6 +808,8 @@ def run_forced_truncation(
         "render_exit": forced_render_exit,
         "render_error": forced_render_error,
         "operations": operations,
+        #: The pass's own totals; ``content_loss`` counts from these, never from the note wording.
+        "counters": truncation["counters"],
         "unresolved": unresolved,
         "irregular_durations": irregular,
         "spanner_risks": spanner_risks,
@@ -842,7 +846,7 @@ def run_forced_truncation(
     if not forced["ready"]:
         report["ready"] = False
         report["blockers"].append("forced-truncation copy is not clean/complete")
-    elif _truncation_performed(operations):
+    elif _truncation_performed(operations, truncated_voices):
         # The editable copy is what the user opens, so it becomes the delivery root and the
         # page comparison is rasterized from it.  The untruncated reviewed tree moves to
         # semantic/ because the trim is not a semantic repair (semantic_authority=false).

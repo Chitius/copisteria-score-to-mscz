@@ -89,6 +89,8 @@ class TraceEntry:
     notes: list[str] = field(default_factory=list)
     #: ``tag -> count change`` for the notation tags this pass added or removed.
     deltas: dict[str, int] = field(default_factory=dict)
+    #: The pass's own machine-readable totals (see :attr:`PassResult.counters`).
+    counters: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -192,6 +194,7 @@ def run_phase(
                         hash_after=state_hash[:12],
                         notes=list(result.notes),
                         deltas=deltas,
+                        counters=dict(result.counters),
                     )
                 )
         report.changes += round_changes

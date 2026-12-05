@@ -34,6 +34,12 @@ class PassSpec:
 class PassResult:
     changed: int = 0
     notes: list[str] = field(default_factory=list)
+    #: Machine-readable totals a pass wants carried into the run report.
+    #:
+    #: ``notes`` are for humans: their wording is a message, not an interface, and a later stage
+    #: that decides something by parsing them silently breaks when the message improves.  Anything
+    #: a decision depends on (how many voices were really trimmed, say) belongs in ``counters``.
+    counters: dict[str, int] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return self.changed > 0

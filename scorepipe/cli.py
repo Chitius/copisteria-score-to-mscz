@@ -568,6 +568,7 @@ def _write_report(
                 "changed": entry.changed,
                 "notes": entry.notes,
                 **({"deltas": entry.deltas} if entry.deltas else {}),
+                **({"counters": entry.counters} if entry.counters else {}),
             }
             for entry in report.trace
         ],

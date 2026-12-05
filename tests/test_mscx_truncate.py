@@ -142,6 +142,27 @@ class TruncateOverfullMscxTest(unittest.TestCase):
         result = TruncateOverfullMscx().run(doc, Context())
         self.assertIn("spanner-risk:Tie", " ".join(result.notes))
 
+    def test_the_run_counts_what_it_trimmed_and_what_it_refused(self):
+        """``review`` decides whether the trimmed copy ships; the totals must not be read from text."""
+        trimmed = TruncateOverfullMscx().run(score(chord("whole") + rest("half")), Context())
+        self.assertEqual(trimmed.counters["truncated_voices"], 1)
+        self.assertEqual(trimmed.counters["deferred_voices"], 0)
+        self.assertEqual(trimmed.counters["unresolved_voices"], 0)
+
+        underfull = TruncateOverfullMscx().run(score(chord("quarter")), Context())
+        self.assertEqual(underfull.counters, {"truncated_voices": 0, "deferred_voices": 0, "unresolved_voices": 0})
+
+        # A tuplet the pass will not retime is a refusal, not an edit.
+        tuplet = score(
+            "<Tuplet><actualNotes>3</actualNotes><normalNotes>2</normalNotes></Tuplet>"
+            + "".join(chord() for _ in range(7))
+            + "<endTuplet/>"
+            + rest("eighth")
+        )
+        refused = TruncateOverfullMscx().run(tuplet, Context())
+        self.assertEqual(refused.counters["truncated_voices"], 0)
+        self.assertEqual(refused.counters["deferred_voices"] + refused.counters["unresolved_voices"], 1)
+
     def test_per_staff_meters_are_independent(self):
         four = "<Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note></Chord>"
         doc = MsxcDocument(

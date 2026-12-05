@@ -74,6 +74,7 @@ def export_and_display(
         if options.get("truncate_overfull"):
             before = archive.document.state_hash()
             notes: list[str] = []
+            counters: dict[str, int] = {}
             total_changed = 0
             rounds = 0
             unresolved = False
@@ -84,6 +85,8 @@ def export_and_display(
                 total_changed += result.changed
                 last_changed = result.changed
                 notes.extend(result.notes)
+                for name, value in result.counters.items():
+                    counters[name] = counters.get(name, 0) + value
                 unresolved = any(note.startswith("UNRESOLVED") for note in result.notes)
                 if unresolved or not result.changed:
                     break
@@ -107,6 +110,7 @@ def export_and_display(
                         hash_before=before[:12],
                         hash_after=archive.document.state_hash()[:12],
                         notes=notes,
+                        counters=counters,
                     )
                 )
                 report.phases.append(
