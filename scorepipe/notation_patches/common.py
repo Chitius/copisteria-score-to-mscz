@@ -443,6 +443,22 @@ def _overlaps_range(span_start, span_end, start, end) -> bool:
     return first < patch_end and patch_start < last
 
 
+def _patch_bounds(patch: dict) -> tuple[tuple[int, float], tuple[int, float]] | None:
+    """``(start, end)`` points of a span patch, or ``None`` when either anchor is not a point.
+
+    Shared by the span operations (ottava, pedal, wedge, glissando): a patch carries its range as
+    two ``{"measure", "beat"}`` anchors, and an anchor that is not a complete point must degrade to
+    "no range" instead of half-applying.  Callers treat ``None`` as "the whole staff".
+    """
+    start = patch.get("start")
+    end = patch.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    if not isinstance(start.get("measure"), int) or not isinstance(end.get("measure"), int):
+        return None
+    return _anchor_point(start), _anchor_point(end)
+
+
 def _next_direction_number(doc: Document, tag: str, part_id: str | None = None) -> int:
     used = []
     scope = doc.part_by_id(part_id) if part_id is not None else doc.root

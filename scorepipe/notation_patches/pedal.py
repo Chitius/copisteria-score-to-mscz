@@ -11,6 +11,7 @@ from .common import (
     _direction_insertion_index,
     _next_direction_number,
     _overlaps_range,
+    _patch_bounds,
     _positive_integer,
     _resolve_patch_part,
     _validate_acceptance,
@@ -307,16 +308,6 @@ def _pedal_spans(
     for stack in open_unnumbered.values():
         spans.extend(stack)
     return spans
-
-
-def _patch_bounds(patch: dict) -> tuple[tuple[int, float], tuple[int, float]] | None:
-    start = patch.get("start")
-    end = patch.get("end")
-    if not isinstance(start, dict) or not isinstance(end, dict):
-        return None
-    if not isinstance(start.get("measure"), int) or not isinstance(end.get("measure"), int):
-        return None
-    return _anchor_point(start), _anchor_point(end)
 
 
 def remove_pedals(

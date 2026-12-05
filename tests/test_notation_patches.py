@@ -7,7 +7,18 @@ from xml.etree import ElementTree
 from scorepipe.core.document import Document
 from scorepipe.core.invariants import VERIFIERS
 from scorepipe.core.pass_base import Context
-from scorepipe.notation_patches import apply_patches, score_map, validate_patches, verify_patches
+from scorepipe.notation_patches import (
+    apply_patches,
+    common,
+    glissando,
+    list_pedals,
+    ottava,
+    pedal,
+    score_map,
+    validate_patches,
+    verify_patches,
+    wedge,
+)
 from scorepipe.notation_patches.keysig import list_keys
 
 TINY = Path(__file__).parent / "fixtures" / "tiny.musicxml"
@@ -1168,6 +1179,52 @@ class NotationPatchesTest(unittest.TestCase):
         apply_patches(doc, remove)
         self.assertEqual(list(doc.root.iter("pedal")), [])
         self.assertEqual(verify_patches(doc, remove), [])
+
+    def test_span_ops_resolve_bounds_through_one_helper(self):
+        """A span op narrows to its start/stop range, and all four share one bounds resolver."""
+        doc = Document.load(TINY)
+        envelope = {
+            "op": "pedal",
+            "staff": 1,
+            "status": "accepted",
+            "page": 1,
+            "bbox": [10, 20, 40, 40],
+            "evidence": "Ped. line under the staff",
+        }
+        add = {
+            "patches": [
+                {**envelope, "start": {"measure": 1, "beat": 0}, "end": {"measure": 1, "beat": 2}},
+                {**envelope, "start": {"measure": 2, "beat": 0}, "end": {"measure": 2, "beat": 2}},
+            ]
+        }
+        self.assertEqual(validate_patches(add, doc, require_acceptance=True), [])
+        apply_patches(doc, add)
+        self.assertEqual([p["measure"] for p in list_pedals(doc)], [1, 1, 2, 2])
+
+        # Removing m1 must leave the pedal under m2 alone: a span op acts on its start/stop range,
+        # not on the whole staff.  Verification resolves that same pair through the shared bounds
+        # helper, so an op that ignored the range would report the surviving m2 pedal as leftover.
+        remove = {
+            "patches": [
+                {
+                    **envelope,
+                    "mode": "remove",
+                    "start": {"measure": 1, "beat": 0},
+                    "end": {"measure": 1, "beat": 4},
+                }
+            ]
+        }
+        self.assertEqual(validate_patches(remove, doc, require_acceptance=True), [])
+        self.assertEqual(apply_patches(doc, remove), 2)
+        self.assertEqual([p["measure"] for p in list_pedals(doc)], [2, 2])
+        self.assertEqual(verify_patches(doc, remove), [])
+
+        # The four span ops bind that same resolver, so they cannot drift apart again.
+        payload = {"op": "ottava", "start": {"measure": 1, "beat": 0}, "end": {"measure": 2, "beat": 1.5}}
+        for module in (glissando, ottava, pedal, wedge):
+            self.assertIs(module._patch_bounds, common._patch_bounds)
+            self.assertEqual(module._patch_bounds(payload), ((1, 0.0), (2, 1.5)))
+        self.assertIsNone(common._patch_bounds({"start": {"measure": 1, "beat": 0}}))
 
     def test_wedge_patch_add_replace_remove_and_verify(self):
         doc = Document.load(TINY)
