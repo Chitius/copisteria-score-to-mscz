@@ -377,6 +377,123 @@ def line_words_as_staff_text(doc: MsxcDocument, ctx: Context) -> list[Violation]
     return out
 
 
+def gradual_spans_cross_tempo(doc: MsxcDocument, ctx: Context) -> list[Violation]:
+    """Advisory: a gradual tempo span that reaches past a ``Tempo`` changes the tempo after it.
+
+    MuseScore ramps a ritardando/accelerando from the tempo in force where the spanner starts to
+    the one in force where it ends.  A span that ends *after* a ``Tempo`` therefore leaves the
+    following bars at the older tempo: the score plays at the wrong speed for the rest of the
+    section, with no wrong note for the verifier to point at.  The ramp belongs on the side of the
+    tempo change it slows into, i.e. it should end on the barline the new tempo starts at.
+
+    Positions come from the same tick model the length checks use, so a span written across a
+    metre change is still read the way MuseScore reads it.
+    """
+    out: list[Violation] = []
+    for staff in doc.staves():
+        measures = staff.findall("Measure")
+        if not measures:
+            continue
+        meters = {
+            index: meter
+            for current, index, _measure, meter in iter_measures_with_meter(doc)
+            if current is staff
+        }
+        starts: list[tuple[int, Fraction]] = []
+        ticks = Fraction(0)
+        for index in range(1, len(measures) + 1):
+            starts.append((index, ticks))
+            ticks += meters.get(index, Fraction(4, 4)) * 4
+        tempos = _tempo_positions(doc, measures, starts, meters)
+        if not tempos:
+            continue
+        for measure_index, measure_start in starts:
+            measure = measures[measure_index - 1]
+            meter = meters.get(measure_index, Fraction(4, 4))
+            for voice in doc.voices(measure):
+                for spanner in voice.findall("Spanner"):
+                    if spanner.get("type") != "GradualTempoChange":
+                        continue
+                    cursor = _voice_cursor(voice, spanner, meter)
+                    if cursor is None:
+                        continue
+                    start = measure_start + cursor
+                    end = _spanner_end(spanner, start, meter)
+                    if end is None:
+                        continue
+                    text = (spanner.findtext("GradualTempoChange/beginText") or "").strip()
+                    for tick, tempo_index, label in tempos:
+                        if start < tick < end:
+                            out.append(
+                                Violation(
+                                    "mscx-gradual-crosses-tempo",
+                                    measure_index,
+                                    f"'{text or 'gradual'}' runs past the tempo change at "
+                                    f"m{tempo_index}{label}",
+                                )
+                            )
+                            break
+    return out
+
+
+def _tempo_positions(doc, measures, starts, meters) -> list[tuple[Fraction, int, str]]:
+    """``(tick, measure, ' (q = N)')`` for every ``Tempo`` on one staff."""
+    out: list[tuple[Fraction, int, str]] = []
+    for (index, measure_start), measure in zip(starts, measures):
+        meter = meters.get(index, Fraction(4, 4))
+        for voice in doc.voices(measure):
+            for node in voice.findall("Tempo"):
+                cursor = _voice_cursor(voice, node, meter)
+                if cursor is None:
+                    continue
+                label = ""
+                try:
+                    label = f" (q = {round(float(node.findtext('tempo') or 0) * 60)})"
+                except (TypeError, ValueError):
+                    pass
+                out.append((measure_start + cursor, index, label))
+    return out
+
+
+def _voice_cursor(voice, node, meter: Fraction) -> Fraction | None:
+    """The quarter-note position of ``node`` inside ``voice``, or ``None`` when it is not there."""
+    from .musescore_ticks import element_written
+
+    position = Fraction(0)
+    for child in voice:
+        if child is node:
+            return position
+        if child.tag in ("Chord", "Rest"):
+            written = element_written(child, meter)
+            if written:
+                position += written * 4
+        elif child.tag == "location":
+            position += _fraction_quarters(child.findtext("fractions") or "")
+    return None
+
+
+def _spanner_end(spanner, start: Fraction, meter: Fraction) -> Fraction | None:
+    """The tick a spanner ends at, from its ``<next><location>`` (measures + whole-note offset)."""
+    location = spanner.find("next/location")
+    if location is None:
+        return None
+    try:
+        delta_measures = int(location.findtext("measures") or 0)
+    except ValueError:
+        delta_measures = 0
+    return start + delta_measures * meter * 4 + _fraction_quarters(
+        location.findtext("fractions") or ""
+    ) * 4
+
+
+def _fraction_quarters(text: str) -> Fraction:
+    """``"3/4"`` (of a whole note) as quarter notes; an unreadable value counts as zero."""
+    try:
+        return Fraction(text.strip()) * 4
+    except (ValueError, ZeroDivisionError):
+        return Fraction(0)
+
+
 def _text_of(node) -> str:
     text_element = node.find("text")
     return "".join(text_element.itertext()).strip() if text_element is not None else ""
@@ -515,4 +632,4 @@ MSCX_VERIFIERS = (
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the exporter
 #: writes their findings into the report's ``analysis`` section for the reviewer.
-ADVISORY_MSCX_VERIFIERS = (line_words_as_staff_text,)
+ADVISORY_MSCX_VERIFIERS = (line_words_as_staff_text, gradual_spans_cross_tempo)

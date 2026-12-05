@@ -132,6 +132,12 @@ The spanner is drawn as a dashed line even when the page prints only the word (`
 line): that line is MuseScore's object for a gradual tempo change, and the printed word is kept as
 its `beginText`. It is not a missing element to delete.
 
+Keep the span on its own side of a tempo change. MuseScore ramps from the tempo in force where the
+spanner starts to the one in force where it ends, so a span that runs past a `Tempo` leaves the
+following bars at the *older* tempo — the score then plays the whole section at the wrong speed with
+no wrong note for the verifier to find. End the ramp on the barline the next tempo starts at, and
+the advisory `mscx-gradual-crosses-tempo` names any span that still crosses one.
+
 The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). `producer.pdf_sha256` and `producer.musicxml_sha256` (as well as root `source_pdf_sha256` / `musicxml_sha256` on notation patch files) can be used to bind evidence to exact source files; use `python scripts/page_probe.py excerpt --musicxml ... --pages-dir ... --page N` to export a page `<review>` XML excerpt with `<inherited-attributes>` and SHA-256 digests.
 
 ## Producers

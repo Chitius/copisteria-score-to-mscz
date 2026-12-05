@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 from scorepipe.core.mscx import MsxcDocument
 from scorepipe.core.mscx_invariants import (
     empty_voices,
+    gradual_spans_cross_tempo,
     hidden_non_measure_rests,
     measure_lengths,
     padding_voices,
@@ -230,6 +231,51 @@ def _doc_with_voices(voices: str) -> MsxcDocument:
             + "</Measure></Staff></Score></museScore>"
         )
     )
+
+
+class GradualCrossesTempoTest(unittest.TestCase):
+    """A ramp that ends after a Tempo leaves the following bars at the older tempo."""
+
+    def _doc(self, fractions: str, start_measure: int = 2) -> MsxcDocument:
+        measures = [
+            "<Measure><voice>" + chord("whole") + "</voice></Measure>"
+            for _index in range(4)
+        ]
+        spanner = (
+            '<Spanner type="GradualTempoChange"><GradualTempoChange>'
+            "<tempoChangeType>accelerando</tempoChangeType>"
+            "<beginText>accel.</beginText></GradualTempoChange>"
+            "<next><location><measures>1</measures>"
+            + (f"<fractions>{fractions}</fractions>" if fractions else "")
+            + "</location></next></Spanner>"
+        )
+        tempo = (
+            "<Tempo><tempo>2.15</tempo>"
+            "<text><sym>noteQuarterUp</sym> = 129</text></Tempo>"
+        )
+        measures[start_measure - 1] = (
+            "<Measure><voice>" + spanner + chord("whole") + "</voice></Measure>"
+        )
+        measures[start_measure] = (
+            "<Measure><voice>" + tempo + chord("whole") + "</voice></Measure>"
+        )
+        return MsxcDocument(
+            ElementTree.fromstring(
+                "<museScore><Score><Staff id='1'>"
+                + "".join(measures)
+                + "</Staff></Score></museScore>"
+            )
+        )
+
+    def test_a_span_that_reaches_into_the_next_tempo_is_reported(self):
+        found = gradual_spans_cross_tempo(self._doc("1/4"), Context())
+        self.assertEqual([violation.code for violation in found], ["mscx-gradual-crosses-tempo"])
+        self.assertEqual(found[0].measure, 2)
+        self.assertIn("accel.", found[0].detail)
+        self.assertIn("m3", found[0].detail)
+
+    def test_a_span_that_ends_on_the_barline_is_clean(self):
+        self.assertEqual(gradual_spans_cross_tempo(self._doc("-1/2"), Context()), [])
 
 
 if __name__ == "__main__":

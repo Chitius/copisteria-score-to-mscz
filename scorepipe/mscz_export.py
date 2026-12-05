@@ -131,7 +131,7 @@ def export_and_display(
         ]
         if advisory:
             report.analysis.append(
-                {"phase": "advisories", "pass": "display-text-lines", "notes": advisory}
+                {"phase": "advisories", "pass": "display-advisories", "notes": advisory}
             )
         archive.save(destination)
         return report
