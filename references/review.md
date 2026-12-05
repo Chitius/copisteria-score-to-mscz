@@ -79,16 +79,23 @@ To explicitly accept a specific human-verified verifier finding (such as a sourc
 
 ### Pagination from the scan
 
+**Do not enable this by default.** Only the review material needs to agree with the print page for
+page, and `review-sheets.pdf` / `review-viewer.html` already repaginate their own render copy, so a
+normal delivery should keep MuseScore's own pagination. Turn the flag on when the user explicitly
+asks for a delivered `.mscz`/`score.pdf` that turns pages like the printed edition.
+
 `--page-breaks-from-scan` copies the printed edition's page lengths (measures per scan page) into
 the delivered `.mscz` as explicit `LayoutBreak` elements, so `score.pdf` turns pages like the book.
 It is opt-in: the default keeps MuseScore's own pagination, which is usually a page or two longer
-and may suit the reader better. Only the delivered file changes: the proof sheets and the viewer
-paginate their own render copy (`prepare_paginated_mscz` strips the breaks again and reapplies
-them), so no review artifact depends on the delivery carrying the scan's page turns. The step runs
-after the delivered copy is chosen, then redraws `score.pdf` and `rendered/` because both describe
-the old layout. `review-report.json` records `page_breaks` (`page_counts`, `pages`, `measures`,
-`rendered_pages`, `applied`, `path`). A page count that does not add up to the score's measures, or
-a render that produces no PDF, is a blocker — never a silently stale `score.pdf`.
+and may suit the reader better. The breaks it writes are hard ones: they stay on the staves when the
+user later changes the page style or the staff size, so a delivered file carrying them is worse to
+re-engrave. Only the delivered file changes: the proof sheets and the viewer paginate their own
+render copy (`prepare_paginated_mscz` strips the breaks again and reapplies them), so no review
+artifact depends on the delivery carrying the scan's page turns. The step runs after the delivered
+copy is chosen, then redraws `score.pdf` and `rendered/` because both describe the old layout.
+`review-report.json` records `page_breaks` (`page_counts`, `pages`, `measures`, `rendered_pages`,
+`applied`, `path`). A page count that does not add up to the score's measures, or a render that
+produces no PDF, is a blocker — never a silently stale `score.pdf`.
 
 The scan's page lengths only fit when the score's staff size and spacing need no more room per page
 than the print. When MuseScore still lays the forced pages out over more sheets (measured: 6 scanned

@@ -40,10 +40,12 @@ def _paginate_delivery(
 ) -> None:
     """Turn the delivered ``.mscz`` into one whose page breaks match the scan's pages.
 
-    Opt-in, and only for the delivered file: the proof sheets and the viewer already paginate their
-    own render copy (:func:`scorepipe.proof_sheet.render.prepare_paginated_mscz` strips the breaks
-    again and reapplies them), so nothing downstream of this step depends on the delivery carrying
-    the scan's page turns.
+    Opt-in and off by default, and normally it should stay off: page-for-page agreement is a
+    review-material concern, the proof sheets and the viewer already paginate their own render copy
+    (:func:`scorepipe.proof_sheet.render.prepare_paginated_mscz` strips the breaks again and
+    reapplies them), and the hard ``LayoutBreak`` elements it writes into the delivered file fight
+    every later re-layout.  Only run it when the user explicitly asked for a delivered
+    ``.mscz``/``.pdf`` that turns pages like the printed edition.
 
     Forcing the print's page lengths only works when this score's staff size and spacing fit the
     same amount of music per page.  When they do not, the forced breaks add pages instead of

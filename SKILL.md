@@ -195,7 +195,9 @@ python scripts/review.py "score.pdf" --pages path/to/omr-pages \
 缺页、`unresolved`、proposed correction 或 patch 校验失败会默认阻断 reviewed pipeline。
 `--allow-unresolved` / `--allow-corrections` 只用于临时试跑，覆盖项仍留在报告中。若某条 `unresolved` 经人工看过原页确认“这处确实无法从扫描件读出”，用 `--accept-unresolved <小节>[:<页>] --accept-reason "<理由>"` 接受它：条目保留原证据并记录进 `accepted_unresolved`，`known-defects.md` 标为 “unresolved (accepted)”，交付仍 `ready` 且不再因为这一条被打成 interim；未被接受的未决项照旧阻断。选择器匹配不到任何未决项会直接报错（防止把 `m63` 的笔误当成已接受）。
 
-需要交付 PDF 与印刷版同分页时用 `--page-breaks-from-scan`（只改交付 `.mscz`；对照图与 HTML 本来就在自己的渲染副本上分页，不依赖这一步）。若谱面 staff 尺寸装不下扫描页的小节数，强制分页只会把页数变多，此时交付件会退回 MuseScore 自己的分页并在 `page_breaks.applied=false` 记一条 finding；要真正同分页就加 `--fit-pages` 自动按 `<spatium>` 缩放页样式并二分回退到“仍能装下且尽量大”的字号，尝试次数与最终字号记录在 `review-report.json` 的 `page_breaks.fit`，并会自动补一条“排版比印刷版更密”的 finding（细节见 [`references/review.md`](references/review.md)）。
+**默认不要开 `--page-breaks-from-scan`。** 它把扫描页的分页（每页小节数）写成硬分页符（`LayoutBreak`）塞进交付 `.mscz`；逐页完全对齐是对照材料的诉求——`review-sheets.pdf` 与 `review-viewer.html` 本来就在自己的渲染副本上分页，不依赖这一步；交付件用 MuseScore 自己的分页更好读，也不会给用户后续重排版留下会打架的硬断点（MuseScore 编辑界面还会在谱表上显示分页符标记）。**只有用户明确要求“交付的 `.mscz`/`score.pdf` 与印刷版逐页对齐”时才加这个参数**，别把它当成默认的质量改进。
+
+用户确实要同分页时再用：若谱面 staff 尺寸装不下扫描页的小节数，强制分页只会把页数变多，此时交付件会退回 MuseScore 自己的分页并在 `page_breaks.applied=false` 记一条 finding；要真正同分页就加 `--fit-pages` 自动按 `<spatium>` 缩放页样式并二分回退到“仍能装下且尽量大”的字号，尝试次数与最终字号记录在 `review-report.json` 的 `page_breaks.fit`，并会自动补一条“排版比印刷版更密”的 finding（细节见 [`references/review.md`](references/review.md)）。
 若某条 verifier finding 已由人工核对确认属于原谱自身特性或已知可接受尾差，可用 `--accept-verifier <measure:code>[,...]` 与 `--accept-reason "<原因>"` 显式记入 `review-report.json` 的 `accepted_findings`；若末小节所有声部均提前结束，可按需传 `--pad-last-measure`。
 
 review 自动生成两类辅助图：

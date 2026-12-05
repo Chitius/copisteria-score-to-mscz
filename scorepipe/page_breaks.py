@@ -1,11 +1,14 @@
-"""Bake the scan's page boundaries into the delivered ``.mscz`` (opt-in).
+"""Bake the scan's page boundaries into the delivered ``.mscz`` (opt-in, normally not wanted).
 
 The delivered score keeps MuseScore's own pagination, which is usually a page or two longer than
-the printed edition.  An operator who wants the PDF to turn pages like the book can copy the scan's
-page lengths (measures per page, from the per-page OMR MusicXML) into explicit ``LayoutBreak``
-elements.  The break insertion itself lives in :func:`scorepipe.proof_sheet.render.prepare_paginated_mscz`
-(one implementation, already used by the proof sheets); this module only derives the page lengths
-and wraps the call with the checks a delivery needs.
+the printed edition.  That default is deliberate: page-for-page agreement is what the review material
+needs, and the proof sheets already paginate their own render copy, while hard ``LayoutBreak``
+elements in the delivered file fight every later re-layout (page size, staff size, added measures)
+and leave break markers on the staves.  Call this only when the user explicitly asks for a delivered
+``.mscz``/``.pdf`` that turns pages like the print.  The break insertion itself lives in
+:func:`scorepipe.proof_sheet.render.prepare_paginated_mscz` (one implementation, already used by the
+proof sheets); this module only derives the page lengths and wraps the call with the checks a
+delivery needs.
 """
 
 from __future__ import annotations

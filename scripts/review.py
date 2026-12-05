@@ -143,16 +143,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "with --page-breaks-from-scan (implied), shrink the page style when the scan's page "
             "lengths overflow the score, and record the staff size it settled on; the engraving "
-            "gets denser than the print, which the report states"
+            "gets denser than the print, which the report states. Same opt-in caveat as "
+            "--page-breaks-from-scan: it only exists for a delivery the user asked to match the "
+            "printed edition"
         ),
     )
     parser.add_argument(
         "--page-breaks-from-scan",
         action="store_true",
         help=(
-            "bake the scan's page lengths into the delivered .mscz so score.pdf turns pages like "
-            "the printed edition; score.pdf and rendered/ are redrawn, the proof sheets keep their "
-            "own pagination"
+            "write hard page breaks (LayoutBreak) into the delivered .mscz so score.pdf turns pages "
+            "like the printed edition. OFF by default and normally NOT wanted: page-for-page "
+            "agreement is a review-material concern, and review-sheets.pdf / review-viewer.html "
+            "already paginate their own render copy, so the delivered .mscz/score.pdf are better "
+            "left on MuseScore's pagination (easier to re-layout later, no break markers on the "
+            "staves). Enable it only when the user explicitly asks for a delivered score that "
+            "turns pages like the print"
         ),
     )
     parser.add_argument("--export-midi", action="store_true", help="also export score.mid from the delivered score")
