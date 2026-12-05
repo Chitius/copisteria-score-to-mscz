@@ -142,6 +142,8 @@ python scripts/page_probe.py crop --pages-dir review/facts --page 1 --system 1 -
 python scripts/page_probe.py triage --musicxml out/score/score.musicxml --sheets-dir review/score/review/sheets \
   --report review/score/review-report.json -o review/triage
 python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox "60,60,300,180" --json
+# 查“这块区域被识别成了什么”：按坐标窗列出 OMR 检出（--cls-prefix all 看全部类别，默认只看 note*）
+python scripts/page_probe.py notes --dets-dir out/score/work/pages --page 1 --bbox "2200,3040,2960,3660" --bbox-space image-px --cls-prefix all --json
 
 # 3.3 严格校验并合并（含 bbox 墨迹/检出框检查与页覆盖）
 python scripts/agent_facts.py validate --facts review/facts/agent-page01.json --pages 2 --dets-dir out/score/work/pages --strict-bbox
