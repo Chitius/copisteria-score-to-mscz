@@ -107,6 +107,47 @@ def test_build_page_writes_image_json_and_respects_top():
     assert report["all_suspects"][0]["staff"] == 0 and report["all_suspects"][0]["bar"] == 2
 
 
+def test_a_page_layout_names_the_measure_of_each_suspect():
+    # The OMR's `bar` is system-local; with the page layout the list can say "m7" instead of
+    # "staff 1 bar 2 (system-local)", which is what a reviewer needs to open the right bar.
+    root = workspace("layout")
+    read = reading(
+        root / "sheet-1.reading.json",
+        {"1": {"real": {"p": 0.5}}},
+        changes=[{"sym": 1, "box": [10, 110, 40, 130], "staff": 0, "bar": 1}],
+    )
+    layout = {
+        "systems": [
+            {
+                "system": 1,
+                "bbox_px": [0, 100, 400, 140],
+                "cells": [
+                    {"measure": 6, "bbox_px": [0, 100, 200, 140]},
+                    {"measure": 7, "bbox_px": [200, 100, 400, 140]},
+                ],
+            }
+        ]
+    }
+    job = confidence.PageJob(stem="sheet-1", reading=read, page=page(root / "sheet-1.png"))
+    report = confidence.build_page(job, root / "out", top=1, crops=0, layout=layout)
+
+    assert report["all_suspects"][0]["measure"] == 7, report["all_suspects"][0]
+    (root / "review").mkdir()
+    confidence.render_markdown([report], root / "review")
+    markdown = (root / "review" / "review.md").read_text(encoding="utf-8")
+    assert "m7" in markdown, markdown
+    assert "system-local" not in markdown, markdown
+
+
+def test_without_a_layout_the_position_stays_system_local():
+    from scorepipe.confidence.report import _measure_for_box
+
+    assert _measure_for_box(None, [10, 110, 40, 130], 1) is None
+    # A bar index past the system's cells is not a neighbouring measure.
+    layout = {"systems": [{"bbox_px": [0, 100, 400, 140], "cells": [{"measure": 6}]}]}
+    assert _measure_for_box(layout, [10, 110, 40, 130], 3) is None
+
+
 def test_a_symbol_without_a_box_is_kept_but_not_numbered():
     root = workspace("no_box")
     read = reading(root / "sheet-1.reading.json", {"7": {"real": {"p": 0.4}}}, changes=[])

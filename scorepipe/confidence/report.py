@@ -110,6 +110,34 @@ def load_reading(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _measure_for_box(layout: dict | None, box, bar) -> int | None:
+    """The measure a change record falls in, from a page layout's numbered cells.
+
+    The OMR's ``bar`` is **system-local**, so the system has to be picked by the symbol's own ``y``
+    before the bar index means anything.  ``layout`` is ``page_layout.build_layout``'s result,
+    whose cells already carry the score's measure numbers; without it the page stays unnumbered
+    and the markdown keeps saying ``staff N bar M``.  The system is chosen with the proof sheet's
+    own rule (nearest band, ledger lines included), so a bar labelled here is the bar the sheet
+    tints.
+    """
+    if not layout or not box or bar is None or len(box) != 4:
+        return None
+    from ..proof_sheet.scoring import _nearest_system
+
+    systems = [
+        (int(system["bbox_px"][1]), int(system["bbox_px"][3]))
+        for system in layout.get("systems") or []
+        if len(system.get("bbox_px") or []) == 4
+    ]
+    index = _nearest_system((float(box[1]) + float(box[3])) / 2.0, systems)
+    if index is None:
+        return None
+    cells = (layout.get("systems") or [])[index].get("cells") or []
+    if not (0 <= int(bar) < len(cells)):
+        return None
+    return cells[int(bar)].get("measure")
+
+
 def build_page(
     job: PageJob,
     out_dir: Path,
@@ -117,6 +145,7 @@ def build_page(
     top: int = 40,
     crops: int = 8,
     show_low: bool = False,
+    layout: dict | None = None,
 ) -> dict:
     """Paint one page and write its image, JSON and crops; return the page report.
 
@@ -124,6 +153,7 @@ def build_page(
     including symbols that have no box (a suspect the reader cannot point at is still a suspect).
     ``show_low`` also outlines the normally-read symbols; they are pure position reference and are
     hidden by default because on a dense page they outline whole systems and hide the signal.
+    ``layout`` is the page's ``page_layout`` cells, used to name the measure of each suspect.
     """
     from PIL import Image
 
@@ -152,6 +182,7 @@ def build_page(
                 "box": [round(float(value), 1) for value in box] if box else None,
                 "staff": change.get("staff"),
                 "bar": change.get("bar"),
+                "measure": _measure_for_box(layout, box, change.get("bar")),
                 "kind": classify(result["score"], result["reasons"]),
                 "score": result["score"],
                 "reasons": result["reasons"],
@@ -220,9 +251,19 @@ def overall_status(issue_count: int, incomplete: bool) -> str:
 
 
 def review(
-    jobs: Sequence[PageJob], out_dir: Path, *, top: int = 40, crops: int = 8, show_low: bool = False
+    jobs: Sequence[PageJob],
+    out_dir: Path,
+    *,
+    top: int = 40,
+    crops: int = 8,
+    show_low: bool = False,
+    layouts: dict[str, dict] | None = None,
 ) -> dict:
-    """Paint every page that has one, then write ``review.md`` and the summary JSON."""
+    """Paint every page that has one, then write ``review.md`` and the summary JSON.
+
+    ``layouts`` maps a page stem to its ``page_layout`` cells; a page without one keeps the
+    system-local ``staff N bar M`` position instead of a measure number.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     reports: list[dict] = []
@@ -233,7 +274,16 @@ def review(
             skipped.append({"page": job.stem, "reading": str(job.reading), "reason": "no page image"})
             continue
         try:
-            reports.append(build_page(job, out_dir, top=top, crops=crops, show_low=show_low))
+            reports.append(
+                build_page(
+                    job,
+                    out_dir,
+                    top=top,
+                    crops=crops,
+                    show_low=show_low,
+                    layout=(layouts or {}).get(job.stem),
+                )
+            )
         except Exception as error:  # noqa: BLE001 - one bad page must not hide the others
             failures.append({"page": job.stem, "code": "page_failed", "message": str(error)})
 
@@ -314,8 +364,13 @@ def render_markdown(reports: Sequence[dict], out_dir: Path, summary: dict | None
                 for reason in row["reasons"][:4]
             ]
             where = ""
-            if row["bar"] is not None:
-                where = f", staff {row['staff'] + 1} bar {row['bar'] + 1}"
+            if row.get("measure") is not None:
+                where = f", m{row['measure']}"
+                if row["staff"] is not None:
+                    where += f" staff {row['staff'] + 1}"
+            elif row["bar"] is not None:
+                # System-local bar: the page layout was not available, so do not call it a measure.
+                where = f", staff {row['staff'] + 1} bar {row['bar'] + 1} (system-local)"
             lines.append(
                 f"{index}. `{row['cls']}` score {row['score']} ({row['kind']})"
                 + where

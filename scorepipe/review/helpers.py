@@ -667,6 +667,45 @@ def _pipeline_verification_failures(report_path: Path) -> list[str]:
     return problems
 
 
+def _page_layouts(page_dir: Path, jobs) -> dict[str, dict]:
+    """Per-page measure cells for the confidence list, keyed by page stem.
+
+    The heat map reports an OMR position as ``staff N bar M`` and ``bar`` is *system-local*, so a
+    reader had to translate it into a measure by hand.  The same layout ``page_probe.py measures``
+    uses answers that before the page is painted.  Best effort: any missing piece (page image,
+    detection cache, page MusicXML) only means the list keeps its system-local positions.
+    """
+    from ..bbox_probe import discover_detection_paths
+    from ..page_layout import build_layout, page_measure_ranges
+
+    try:
+        ranges = page_measure_ranges(page_dir)
+        by_stem = {Path(entry["path"]).stem: entry["page"] for entry in ranges}
+        dets_dir = next(
+            (
+                candidate
+                for candidate in (page_dir.parent / "pages", page_dir)
+                if candidate.is_dir() and discover_detection_paths(candidate)
+            ),
+            None,
+        )
+        layouts: dict[str, dict] = {}
+        for job in jobs:
+            number = by_stem.get(job.stem)
+            if number is None or job.page is None:
+                continue
+            layouts[job.stem] = build_layout(
+                job.page,
+                page=number,
+                dets_dir=dets_dir,
+                musicxml_dir=page_dir,
+                ranges=ranges,
+            )
+        return layouts
+    except (OSError, RuntimeError, ValueError, KeyError):  # noqa: BLE001 - an aid, not a gate
+        return {}
+
+
 def _confidence_map(page_dir: Path, outdir: Path) -> dict:
     """Paint where the OMR reader was unsure.
 
@@ -690,8 +729,9 @@ def _confidence_map(page_dir: Path, outdir: Path) -> dict:
             "reason": f"no <page>.reading.json in {page_dir}",
         }
     target = outdir / "review" / "confidence"
+    layouts = _page_layouts(page_dir, jobs)
     try:
-        summary = confidence.review(jobs, target)
+        summary = confidence.review(jobs, target, layouts=layouts or None)
     except Exception as exc:  # noqa: BLE001 - same rule as above
         return {"status": "failed", "reason": str(exc)}
     print(
