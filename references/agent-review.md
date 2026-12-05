@@ -61,7 +61,11 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 
 Every subcommand also takes `-o FILE` **before** the subcommand (`page_probe.py -o notes.json notes …`):
 everything it prints is then written to that file as UTF-8, which keeps Japanese paths and music
-glyphs intact on a GBK console and works for the subcommands that have no `-o` of their own.
+glyphs intact on a GBK console and works for the subcommands that have no `-o` of their own. A
+`*.json` output name implies `--json` (and says so on stderr), so the file is always loadable.
+
+Options are never abbreviated: `--musicxml` is not a spelling of `--musicxml-dir`, and using one
+where the subcommand does not take it fails with the name of the flag that subcommand accepts.
 
 | Review task | Subcommand | Typical flags |
 |---|---|---|
@@ -76,7 +80,7 @@ glyphs intact on a GBK console and works for the subcommands that have no `-o` o
 | Zoomed visual check (with optional 5-line color staff guides) | `crop` | `--pages-dir ... --page N (--bbox "X0,Y0,X1,Y1" \| --system N) --zoom 2 [--staff-guides] -o crop.png` |
 | Flagged-measure triage packets (clean + staff-guide crops & XML context for P0/P1 bars only) | `triage` | `--musicxml score.musicxml [--sheets-dir review/sheets] [--report review-report.json] [--selection triage-selection.json] [--measures "79,90-91"] -o review/triage` |
 | One measure of the **delivered** score, from the proof sheets' paginated render | `crop` / `atlas` | `crop --render-dir review/score/review/sheets/_render/_score --measure N --zoom 2 -o m.png`; `atlas --render-dir ... [--pages-dir ...]` lists every measure's box (that render is a 30-inch page: do not guess windows on it) |
-| Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
+| Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` (`clipped: true` means the ink reached the window edge: widen it, the box is the window) |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --step 50 --zoom 2 -o ruler.png` |
 | OMR notehead / barline / octave box query | `notes` | `--dets-dir ... --page N [--bbox-space pdf-points] [--bbox "X0,Y0,X1,Y1"] [--cls-prefix note\|octave\|all] [--json]` |

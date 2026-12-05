@@ -65,6 +65,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     stack_crops,
     system_crop_box,
 )
+from scorepipe.cliargs import NoAbbrevArgumentParser, parse_args  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.core.ink import PROBE_INK  # noqa: E402
@@ -395,6 +396,11 @@ def _cmd_ink_bbox(args: argparse.Namespace) -> int:
         print("no ink")
     else:
         print(f"ink bbox {args.bbox_space}: {found['bbox']} (ink_ratio={found['ink_ratio']})")
+        if found.get("clipped"):
+            print(
+                "  note: the ink reaches the window edge, so this box is the window; "
+                "widen --bbox before using it as evidence"
+            )
     return 0
 
 
@@ -1377,7 +1383,7 @@ def _cmd_triage(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = NoAbbrevArgumentParser(
         description=(
             "Probe page coordinates, ink runs, OMR detections, and score directions/structure. "
             "Run 'survey' or 'directions' before proposing dynamic/ottava patches."
@@ -1391,7 +1397,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FILE",
         help=(
             "before the subcommand: write everything it prints to this UTF-8 file (for any "
-            "subcommand, including those without their own -o)"
+            "subcommand, including those without their own -o). A .json name implies --json."
         ),
     )
 
@@ -1768,9 +1774,10 @@ def main(argv: list[str] | None = None) -> int:
     p_triage.add_argument("--json", action="store_true", help="print manifest.json to stdout")
     p_triage.set_defaults(func=_cmd_triage)
 
-    args = parser.parse_args(argv)
+    args = parse_args(parser, argv)
     capture = getattr(args, "capture_output", None)
     if capture:
+        _require_json_capture(args, capture)
         # Everything the subcommand prints, as UTF-8 in a file: the console may be a GBK code
         # page that turns Japanese paths and music glyphs into ``?``.  Placed before the
         # subcommand, this reaches every subcommand, also those without an ``-o`` of their own.
@@ -1785,6 +1792,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {out}")
         return code
     return _run_command(args)
+
+
+def _require_json_capture(args: argparse.Namespace, capture: str) -> None:
+    """A ``*.json`` capture means JSON output, not a report that happens to be named ``.json``.
+
+    ``-o`` writes whatever the subcommand prints; naming that file ``report.json`` and receiving a
+    human-readable listing is a trap, because the caller's next step is ``json.load``.  When the
+    subcommand has a ``--json`` flag it is turned on here; when it has none the note says so
+    instead of letting a text file look like JSON.
+    """
+    if Path(capture).suffix.lower() != ".json":
+        return
+    if not hasattr(args, "json"):
+        print(
+            f"note: '{args.command}' has no --json; {capture} will hold plain text",
+            file=sys.stderr,
+        )
+        return
+    if not args.json:
+        args.json = True
+        print(
+            f"note: --output {capture} is JSON, so --json is implied for '{args.command}'",
+            file=sys.stderr,
+        )
 
 
 def _run_command(args: argparse.Namespace) -> int:

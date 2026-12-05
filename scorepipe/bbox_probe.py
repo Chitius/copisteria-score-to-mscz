@@ -358,13 +358,22 @@ def ink_bbox(
     dpi: float | None = None,
     threshold: int = PROBE_INK,
 ) -> dict | None:
+    """The tight ink box inside ``bbox``, or ``None`` when the window holds no ink.
+
+    ``clipped`` reports that the ink reaches an edge of the *requested* window, so the returned
+    box is the window rather than the mark inside it.  Without that flag a window whose border
+    runs through a staff line returns the window itself and looks like a successful measurement
+    (the ink ratio stays plausible), which is exactly the number an evidence ``bbox`` must not be.
+    A window edge that falls outside the image is the page edge and does not count as clipped.
+    """
     import numpy as np
     from PIL import Image
 
     with Image.open(image_path) as opened:
         im = opened.convert("L")
     dpi = resolve_dpi(dpi, image_path, bbox_space)
-    px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
+    requested = to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi)
+    px_box = clamp_box(requested, im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
         return None
     crop = im.crop(px_box)
@@ -380,10 +389,17 @@ def ink_bbox(
     iy1 = px_box[1] + int(ys.max()) + 1
     scale = 1.0 if bbox_space == "image-px" else px_per_pt(dpi)
     area = max(1, (px_box[2] - px_box[0]) * (px_box[3] - px_box[1]))
+    clipped = (
+        (requested[0] >= 0 and ix0 <= px_box[0])
+        or (requested[1] >= 0 and iy0 <= px_box[1])
+        or (requested[2] <= im.width and ix1 >= px_box[2])
+        or (requested[3] <= im.height and iy1 >= px_box[3])
+    )
     return {
         "bbox": [round(ix0 / scale, 2), round(iy0 / scale, 2), round(ix1 / scale, 2), round(iy1 / scale, 2)],
         "ink_pixels": ink_pixels,
         "ink_ratio": round(ink_pixels / area, 4),
+        "clipped": clipped,
     }
 
 

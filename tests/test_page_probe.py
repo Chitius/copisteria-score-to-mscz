@@ -621,5 +621,87 @@ class PlaceCellTrustTest(unittest.TestCase):
         self.assertIsNone(payload["cell_warning"])
 
 
+class PageProbeCommandLineContractTest(unittest.TestCase):
+    """The two traps that used to cost a full round trip each.
+
+    Both are about a *silent* mismatch between what the caller typed and what the tool did: an
+    abbreviated option that bound to another flag, and a ``.json`` capture that held a human
+    report.  Neither is visible in the exit code, so each gets an assertion here.
+    """
+
+    def _page(self, work: Path) -> Path:
+        image = work / "page-1.png"
+        art = Image.new("RGB", (400, 300), "white")
+        ImageDraw.Draw(art).rectangle([100, 80, 300, 220], fill="black")
+        art.save(image)
+        return image
+
+    def test_an_abbreviated_option_is_rejected_and_named(self):
+        """``--musicxml`` is a real option of *another* subcommand; here it must not bind."""
+        with tempfile.TemporaryDirectory() as tmp:
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "measures",
+                    "--pages-dir",
+                    tmp,
+                    "--page",
+                    "1",
+                    "--musicxml",
+                    "score.musicxml",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("unrecognized arguments: --musicxml", res.stderr)
+        self.assertIn("--musicxml-dir", res.stderr, "the suggestion must name the real flag")
+
+    def test_a_json_capture_holds_json_even_without_the_json_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            image = self._page(work)
+            target = work / "columns.json"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "-o",
+                    str(target),
+                    "columns",
+                    "--image",
+                    str(image),
+                    "--bbox-space",
+                    "image-px",
+                    "--bbox",
+                    "80",
+                    "60",
+                    "320",
+                    "240",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(target.is_file())
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        self.assertIsInstance(payload, list)
+        self.assertEqual(len(payload), 1)
+
+    def test_ink_bbox_says_when_it_only_found_the_window(self):
+        """A window that is all ink returns itself; the caller must not read that as a mark."""
+        with tempfile.TemporaryDirectory() as tmp:
+            image = self._page(Path(tmp))
+            inside = ink_bbox(image, [120, 100, 280, 200], bbox_space="image-px")
+            around = ink_bbox(image, [80, 60, 320, 240], bbox_space="image-px")
+        self.assertTrue(inside["clipped"])
+        self.assertFalse(around["clipped"])
+        self.assertAlmostEqual(around["bbox"][0], 100.0, delta=2.0)
+        self.assertAlmostEqual(around["bbox"][2], 300.0, delta=2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
