@@ -19,6 +19,7 @@ from scorepipe.agent_facts import (
     CREDIT_TYPES,
     GRADUAL_TYPES,
     TEXT_JUSTIFY,
+    merge_agent_facts,
     validate_agent_facts,
 )
 from scorepipe.core.tempo_words import TEMPO_WORDS
@@ -171,6 +172,32 @@ class JsonSchemaContractTest(unittest.TestCase):
                 note_pair["properties"]["start"], {"$ref": "#/$defs/note-anchor"}
             )
             self.assertEqual(note_pair["properties"]["end"], {"$ref": "#/$defs/note-anchor"})
+
+    @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
+    def test_facts_schema_accepts_the_draft_review_flag_but_merge_drops_it(self):
+        # ``marks[]`` is open (``additionalProperties: true``), so the review flag needs no new
+        # enumerated property; it must still validate, and merge must not write it into facts.json.
+        schema = json.loads(FACTS_SCHEMA.read_text(encoding="utf-8"))
+        payload = {
+            "producer": {"name": "agent-visual", "pages": [1], "pdf_sha256": "abc"},
+            "marks": [
+                {
+                    "measure": 5,
+                    "beat": 0,
+                    "rehearsal": "A",
+                    "page": 1,
+                    "bbox": [60.0, 296.0, 69.0, 313.0],
+                    "evidence": "boxed rehearsal letter above the second system",
+                    "needs_confirmation": True,
+                }
+            ],
+        }
+        validator = Draft202012Validator(schema)
+        self.assertEqual(list(validator.iter_errors(payload)), [])
+        self.assertEqual(validate_agent_facts(payload, page_count=1), [])
+        merged = merge_agent_facts([payload])
+        self.assertEqual(len(merged["marks"]), 1)
+        self.assertNotIn("needs_confirmation", merged["marks"][0])
 
     @unittest.skipIf(Draft202012Validator is None, "jsonschema is not installed")
     def test_facts_payload_passes_both_json_schema_and_validator(self):

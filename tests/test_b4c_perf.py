@@ -675,6 +675,7 @@ class ForcedRenderReuseTest(unittest.TestCase):
                     "--musescore",
                     "musescore",
                     "--no-mechanical",
+                    "--always-forced-truncation",
                     "--no-confidence",
                     "--no-sheets",
                     "--allow-incomplete-delivery",

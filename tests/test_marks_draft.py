@@ -102,7 +102,7 @@ class LetterPrefixTest(unittest.TestCase):
 class ClassifyTest(unittest.TestCase):
     def test_every_mark_kind(self):
         self.assertEqual(classify("ff")["kind"], "dynamic")
-        self.assertEqual(classify("Moderato q = 120"), {"kind": "metronome", "fact": {"text": "Moderato q = 120", "tempo": 120, "tempo_word": "Moderato"}})
+        self.assertEqual(classify("Moderato q = 120"), {"kind": "metronome", "fact": {"text": "Moderato q = 120", "tempo": 120, "beat_unit": "quarter", "tempo_word": "Moderato"}})
         self.assertEqual(classify("Andante misterioso")["kind"], "tempo-word")
         self.assertEqual(classify("poco rit."), {"kind": "gradual", "fact": {"text": "poco rit.", "gradual": "ritardando"}})
         self.assertEqual(classify("rall.")["fact"]["gradual"], "rallentando")
@@ -116,6 +116,141 @@ class ClassifyTest(unittest.TestCase):
             self.assertIsNone(classify(text), text)
         # A capital F is a note name, not a dynamic; the lower-case mark is.
         self.assertEqual(classify("f")["kind"], "dynamic")
+
+
+class MetronomeRecognitionTest(unittest.TestCase):
+    """A printed metronome mark stays one proposal however the text layer mangles its glyph.
+
+    MuseScore exports the note glyph as a music-font character; poppler maps it onto ``q»`` (or
+    drops it) and prints the number as a separate word.  The old ``q = 68``-only rule missed every
+    one of them.
+    """
+
+    def test_mangled_beat_units_become_ascii_shorthand(self):
+        cases = {
+            "q\u00bb 68": "q = 68",      # the real MuseScore export: 'q' + glyph box read as '»'
+            "q\ufffd 68": "q = 68",      # the glyph mapped onto a replacement character
+            "q? 68": "q = 68",
+            "q = 68": "q = 68",
+            "\u2669 = 129": "q = 129",
+            "\u2669 129": "q = 129",     # '=' dropped by the layer
+            "= 68": "q = 68",            # the glyph itself is missing from the layer
+        }
+        for printed, shorthand in cases.items():
+            with self.subTest(printed=printed):
+                classified = classify(printed)
+                self.assertIsNotNone(classified)
+                self.assertEqual(classified["kind"], "metronome")
+                self.assertEqual(classified["fact"]["text"], shorthand)
+                self.assertEqual(classified["fact"]["tempo"], int(shorthand.split()[-1]))
+                self.assertEqual(classified["fact"]["beat_unit"], "quarter")
+
+    def test_a_non_quarter_beat_unit_is_kept_when_the_equals_is_explicit(self):
+        self.assertEqual(classify("e = 120")["fact"]["beat_unit"], "eighth")
+        self.assertEqual(classify("h. = 60")["fact"]["beat_unit"], "half")
+        self.assertEqual(classify("h. = 60")["fact"]["text"], "h. = 60")
+
+    def test_a_lone_letter_and_number_is_not_a_metronome(self):
+        for text in ("quiet 68", "A 68", "mf 68", "12"):
+            self.assertIsNone(classify(text), text)
+
+    def test_one_glyph_plus_digits_is_one_token_with_the_whole_box(self):
+        words = [
+            _word("q\u00bb", 69.066, 173.01758, 80.16786, 199.12226),
+            _word("68", 80.172, 176.8208, 91.43897, 193.388),
+        ]
+        phrases = join_phrases(words)
+        self.assertEqual([phrase["text"] for phrase in phrases], ["q = 68"])
+        self.assertEqual(phrases[0]["x0"], 69.066)
+        self.assertEqual(phrases[0]["x1"], 91.43897)
+
+    def test_a_rehearsal_box_beside_the_tempo_is_not_swallowed(self):
+        # 'A q»' + '129' on one line, the digit box starting a hundredth of a point left of the
+        # glyph's right edge (the real MuseScore export).
+        words = [
+            _word("A", 60.57, 296.52, 68.8, 313.09),
+            _word("q\u00bb", 72.612, 294.48, 83.71386, 320.58626),
+            _word("129", 83.7, 298.2848, 100.60109, 314.852),
+        ]
+        self.assertEqual([phrase["text"] for phrase in join_phrases(words)], ["A q = 129"])
+        phrase = join_phrases(words)[0]
+        letter, tempo = _split_letter_prefix(phrase)
+        self.assertEqual((letter["text"], tempo["text"]), ("A", "q = 129"))
+        self.assertEqual([letter[key] for key in ("x0", "y0", "x1", "y1")], [60.57, 296.52, 68.8, 313.09])
+        self.assertEqual(
+            [tempo[key] for key in ("x0", "y0", "x1", "y1")], [72.612, 294.48, 100.60109, 320.58626]
+        )
+        self.assertEqual(classify(tempo["text"])["fact"]["tempo"], 129)
+
+
+class MetronomeDraftEntryTest(unittest.TestCase):
+    def setUp(self):
+        self.layout = _layout()
+
+    def test_a_missing_tempo_becomes_an_add_fact_proposal(self):
+        words = [
+            _word("q\u00bb", 60.0, 30.0, 71.2, 56.1),
+            _word("68", 71.2, 33.8, 82.4, 50.4),
+        ]
+        (entry,) = draft_page(words, self.layout, {10: []}, page=1)
+        self.assertEqual(entry["kind"], "metronome")
+        self.assertEqual(entry["text"], "q = 68")
+        self.assertEqual(entry["measure"], 10)
+        self.assertEqual(entry["state"], "missing")
+        self.assertEqual(entry["action"], "add-fact")
+        # One proposal, its box over the glyph and the digits (not the words around them).
+        self.assertEqual(entry["bbox"], [60.0, 30.0, 82.4, 56.1])
+        self.assertEqual(entry["suggested"]["text"], "q = 68")
+        self.assertEqual(entry["suggested"]["tempo"], 68)
+        self.assertEqual(entry["suggested"]["beat_unit"], "quarter")
+
+    def test_a_tempo_the_score_has_is_present(self):
+        index = {
+            10: [
+                {
+                    "kind": "metronome", "text": None, "staff": "1", "placement": "above",
+                    "onset": 0.0, "per_minute": "68", "beat_unit": "quarter",
+                }
+            ]
+        }
+        words = [_word("q\u00bb", 60.0, 30.0, 71.2, 56.1), _word("68", 71.2, 33.8, 82.4, 50.4)]
+        (entry,) = draft_page(words, self.layout, index, page=1)
+        self.assertEqual((entry["state"], entry["action"]), ("present", "verify"))
+        self.assertNotIn("suggested", entry)
+
+    def test_a_metronome_with_another_bpm_at_the_anchor_is_still_missing(self):
+        index = {
+            10: [
+                {
+                    "kind": "metronome", "text": None, "staff": "1", "placement": "above",
+                    "onset": 0.0, "per_minute": "120", "beat_unit": "quarter",
+                }
+            ]
+        }
+        words = [_word("q\u00bb", 60.0, 30.0, 71.2, 56.1), _word("68", 71.2, 33.8, 82.4, 50.4)]
+        (entry,) = draft_page(words, self.layout, index, page=1)
+        self.assertEqual(entry["state"], "missing")
+
+    def test_a_tempo_written_as_words_with_the_unicode_glyph_is_present(self):
+        index = {10: [{"kind": "words", "text": "\u2669 = 68", "staff": "1", "placement": "above", "onset": 0.0}]}
+        words = [_word("q\u00bb", 60.0, 30.0, 71.2, 56.1), _word("68", 71.2, 33.8, 82.4, 50.4)]
+        (entry,) = draft_page(words, self.layout, index, page=1)
+        self.assertEqual((entry["state"], entry["action"]), ("present", "verify"))
+
+    def test_a_tempo_next_to_a_boxed_letter_gives_two_marks(self):
+        words = [
+            _word("A", 20.0, 28.0, 28.2, 44.5),
+            _word("q\u00bb", 32.2, 26.0, 43.3, 52.1),
+            _word("129", 43.3, 29.8, 60.2, 46.4),
+        ]
+        entries = draft_page(words, self.layout, {10: []}, page=1)
+        metronomes = [entry for entry in entries if entry["kind"] == "metronome"]
+        self.assertEqual(len(metronomes), 1)
+        self.assertEqual(metronomes[0]["text"], "q = 129")
+        self.assertEqual(metronomes[0]["bbox"], [32.2, 26.0, 60.2, 52.1])
+        rehearsals = [entry for entry in entries if entry["kind"] == "rehearsal"]
+        self.assertEqual([entry["text"] for entry in rehearsals], ["A"])
+        self.assertEqual(rehearsals[0]["suggested"]["rehearsal"], "A")
 
 
 class OmrIndexTest(unittest.TestCase):

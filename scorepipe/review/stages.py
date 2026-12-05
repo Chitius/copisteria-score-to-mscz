@@ -367,10 +367,10 @@ def run_mechanical_baseline(
             findings.append("mechanical baseline reused (input pages hash matched)")
             if not reused.get("ready"):
                 findings.append(
-                    "mechanical baseline is not verifier-clean "
+                    "mechanical baseline (no facts/patches) is not verifier-clean "
                     f"(pipeline exit {reused.get('pipeline_exit')}, "
                     f"{len((reused.get('timing') or {}).get('violations') or [])} measure-length finding(s)); "
-                    "kept as the no-facts comparison only"
+                    "expected for the comparison tree -- the reviewed run's verifier is the acceptance gate"
                 )
             return reused
         print(f"+ mechanical baseline (cache miss: {miss_reason}; rebuilding)")
@@ -436,10 +436,10 @@ def run_mechanical_baseline(
         # it (typically an overfull voice the forced copy exists to repair) must not stop the
         # reviewed run: the reviewed verifier below is the real acceptance gate.
         findings.append(
-            "mechanical baseline is not verifier-clean "
+            "mechanical baseline (no facts/patches) is not verifier-clean "
             f"(pipeline exit {mechanical.get('pipeline_exit')}, "
             f"{len((mechanical.get('timing') or {}).get('violations') or [])} measure-length finding(s)); "
-            "kept as the no-facts comparison only"
+            "expected for the comparison tree -- the reviewed run's verifier is the acceptance gate"
         )
     return mechanical
 
@@ -635,6 +635,54 @@ def run_forced_truncation(
     if args.no_forced_truncation:
         return None
     forced_dir = Path(args.forced_dir).resolve() if args.forced_dir else outdir / "forced-truncation"
+
+    # The forced copy exists for exactly one job: trimming an overfull voice so the measure can be
+    # edited.  When the reviewed run verifies clean there is nothing to trim, and running the whole
+    # pipeline (plus a MuseScore render) again only normalises explicit durations and compacts
+    # padding rests -- work that changes neither the delivered music nor the root artifacts.  Say so
+    # instead of pretending a second tree was necessary; ``--always-forced-truncation`` restores the
+    # unconditional build for a diagnostic run.
+    reviewed_codes = report.get("reviewed_verifier_codes")
+    # ``reviewed_pipeline_exit`` is the run that produced the reviewed tree; ``pipeline_exit`` is
+    # the same value here (the forced copy has not shipped yet) and a caller that only records the
+    # latter still means "the reviewed run exited 0".
+    reviewed_exit = report.get("reviewed_pipeline_exit", report.get("pipeline_exit"))
+    reviewed_clean = (
+        not getattr(args, "always_forced_truncation", False)
+        and reviewed_exit == 0
+        and isinstance(reviewed_codes, list)
+        and not any(code in LENGTH_CODES for code in reviewed_codes)
+    )
+    if reviewed_clean:
+        forced = {
+            "semantic_authority": False,
+            "status": "not-needed",
+            "reason": (
+                "the reviewed run has no measure-length finding; "
+                "there is no overfull voice to trim"
+            ),
+            "dir": str(forced_dir),
+            "operations": [],
+            "unresolved": [],
+            "irregular_durations": [],
+            "spanner_risks": [],
+            "verifier_count": 0,
+            "source_verifier_count": 0,
+            "ready": True,
+        }
+        report["forced_truncation"] = forced
+        if forced_dir.exists():
+            # An earlier run may have left a tree here; it was built from another (or the same)
+            # reviewed tree and is not part of *this* delivery.  Deleting reviewer evidence is not
+            # this stage's job, but a reader must not mistake it for the current snapshot.
+            report["findings"].append(
+                "a forced-truncation/ tree from an earlier run is still present at "
+                f"{forced_dir}; it is not part of this delivery (delete it or re-run with "
+                "--always-forced-truncation)"
+            )
+        print("forced truncation: not needed (the reviewed run has no measure-length finding)")
+        return forced
+
     if args.no_mscz:
         forced = {
             "semantic_authority": False,

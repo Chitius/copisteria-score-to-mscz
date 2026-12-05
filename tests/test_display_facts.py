@@ -133,6 +133,43 @@ class UpgradeTempoTest(unittest.TestCase):
         again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 
+    def test_metronome_only_fact_keeps_the_imported_glyph_tempo(self):
+        """A fact that prints only the mark must not lose the Tempo MuseScore imported from it.
+
+        The importer turns the written music-font codepoint into ``<sym>noteQuarterUp</sym> = 68``;
+        comparing the raw text can never match (itertext yields the symbol *name*), so the pass used
+        to delete the only tempo on the page -- the delivered score then played at 120.
+        """
+        mscx = """
+        <museScore><Score><Staff id="1"><Measure>
+          <voice><Tempo><tempo>1.133333</tempo><followText>1</followText>
+            <text><sym>noteQuarterUp</sym> = 68</text></Tempo></voice>
+        </Measure></Staff></Score></museScore>
+        """
+        facts = {"marks": [{"measure": 1, "text": "q = 68", "tempo": 68, "beat_unit": "quarter"}]}
+        doc = MsxcDocument(ElementTree.fromstring(mscx))
+        before = doc.state_hash()
+        result = UpgradeTempoTexts().run(doc, Context(facts=facts))
+        self.assertEqual(result.changed, 0, "the only tempo on the page was changed or removed")
+        self.assertEqual(doc.state_hash(), before, "the document mutated")
+        self.assertEqual(len(list(doc.root.iter("Tempo"))), 1)
+
+    def test_metronome_only_fact_is_idempotent(self):
+        mscx = """
+        <museScore><Score><Staff id="1"><Measure>
+          <voice><Tempo><tempo>1.133333</tempo>
+            <text><sym>noteQuarterUp</sym> = 68</text></Tempo></voice>
+        </Measure></Staff></Score></museScore>
+        """
+        facts = {"marks": [{"measure": 1, "text": "q = 68", "tempo": 68, "beat_unit": "quarter"}]}
+        doc = MsxcDocument(ElementTree.fromstring(mscx))
+        ctx = Context(facts=facts)
+        UpgradeTempoTexts().run(doc, ctx)
+        settled = doc.state_hash()
+        again = UpgradeTempoTexts().run(doc, ctx)
+        self.assertEqual(again.changed, 0)
+        self.assertEqual(doc.state_hash(), settled)
+
     def test_tempo_shorthand_text_becomes_the_printed_glyph(self):
         doc = MsxcDocument(ElementTree.fromstring(TEMPO_TEXT))
         run_phase(doc, DISPLAY_PASSES, Context(facts=TEMPO_FACTS), Phase.DISPLAY)

@@ -422,10 +422,19 @@ def draft_marks(args: argparse.Namespace) -> int:
         target.mkdir(parents=True, exist_ok=True)
         by_page: dict[int, list[dict]] = {}
         for entry in result["entries"]:
-            # Only text-shaped marks go into a facts file; a dynamic is notation and is applied
-            # through a patch, never written as a plain word.
-            if entry["action"].startswith("add-fact") and entry["kind"] != "dynamic":
-                by_page.setdefault(entry["page"], []).append(entry["suggested"])
+            # Every text-shaped proposal goes into the page file, including the ones that still
+            # ask for a crop (``confirm-then-add-fact``: a rehearsal letter, a gradual word, a
+            # line word).  Leaving those out is what forced the reviewer to merge them by hand.
+            # A dynamic is notation and is applied through a patch, never written as a plain word.
+            if entry["action"] not in ("add-fact", "confirm-then-add-fact"):
+                continue
+            if entry["kind"] == "dynamic":
+                continue
+            mark = dict(entry["suggested"])
+            if entry["action"] == "confirm-then-add-fact":
+                # Review state, not claim data: merge drops it again (scorepipe.agent_facts).
+                mark["needs_confirmation"] = True
+            by_page.setdefault(entry["page"], []).append(mark)
         credits_by_page: dict[int, list[dict]] = {}
         for credit in result.get("credits") or []:
             # A line that names no role is not written anywhere: its slot is the reviewer's call.
@@ -446,7 +455,10 @@ def draft_marks(args: argparse.Namespace) -> int:
             credits = credits_by_page.get(page_number, [])
             path = target / f"agent-page{page_number:02d}.json"
             if path.exists():
-                print(f"kept existing {path} (merge the suggestions into it by hand)")
+                print(
+                    f"kept existing {path} (merge the suggestions in with "
+                    f"`python scripts/agent_facts.py promote --draft {output} --page {page_number} --index N`)"
+                )
                 continue
             payload = {
                 "producer": {"name": "agent-visual", "pages": [page_number], "pdf_sha256": result["source_pdf"]["sha256"]},
@@ -456,9 +468,10 @@ def draft_marks(args: argparse.Namespace) -> int:
             }
             path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             written += 1
+            needs_confirmation = sum(1 for mark in marks if mark.get("needs_confirmation"))
             print(
                 f"wrote {path} ({len(marks)} suggested mark(s), {len(credits)} credit(s), "
-                "all proposed)"
+                f"{needs_confirmation} need confirmation)"
             )
     print(f"report: {output}")
     low = sum(1 for entry in result["entries"] if entry["confidence"] == "low")
@@ -468,6 +481,137 @@ def draft_marks(args: argparse.Namespace) -> int:
     # ``draft && validate`` must not break just because a mark was placed in a repaired cell.
     if args.fail_on_low_confidence and low:
         return 1
+    return 0
+
+
+def _page_file_name(page: int) -> str:
+    return f"agent-page{page:02d}.json"
+
+
+def _draft_pdf_sha256(payload: dict) -> str | None:
+    """The source PDF digest a draft recorded (``producer.pdf_sha256`` or ``source_pdf.sha256``)."""
+    producer = payload.get("producer")
+    if isinstance(producer, dict) and isinstance(producer.get("pdf_sha256"), str):
+        return producer["pdf_sha256"]
+    source = payload.get("source_pdf")
+    if isinstance(source, dict) and isinstance(source.get("sha256"), str):
+        return source["sha256"]
+    return None
+
+
+def promote(args: argparse.Namespace) -> int:
+    """Copy one confirmed entry of a draft into its page file (the merge-by-hand step, scripted)."""
+    draft_path = Path(args.draft)
+    if not draft_path.is_file():
+        print(f"error: draft not found: {draft_path}", file=sys.stderr)
+        return 1
+    try:
+        payload = load_agent_facts(draft_path)
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read draft {draft_path}: {exc}", file=sys.stderr)
+        return 1
+    entries = payload.get("entries")
+    if not isinstance(entries, list):
+        print(f"error: {draft_path} has no 'entries' array (is it a draft file?)", file=sys.stderr)
+        return 1
+    total = len(entries)
+    if not 0 <= args.index < total:
+        print(
+            f"error: --index {args.index} is out of range (the draft has {total} entries, 0..{total - 1})",
+            file=sys.stderr,
+        )
+        return 1
+    entry = entries[args.index]
+    if not isinstance(entry, dict):
+        print(f"error: draft entry #{args.index} is not an object", file=sys.stderr)
+        return 1
+    description = f"#{args.index} ({entry.get('kind')} {entry.get('text')!r})"
+    output = (
+        Path(args.output)
+        if args.output
+        else draft_path.resolve().parent / _page_file_name(args.page)
+    )
+    if args.drop:
+        print(f"dropped draft entry {description}: nothing recorded")
+        return 0
+    page_entries = [
+        item for item in entries if isinstance(item, dict) and item.get("page") == args.page
+    ]
+    if not page_entries and not output.is_file():
+        print(
+            f"error: page {args.page} has no draft entries and {output} does not exist; "
+            "check --page (or -o for another page file)",
+            file=sys.stderr,
+        )
+        return 1
+    suggested = entry.get("suggested")
+    if not isinstance(suggested, dict):
+        print(f"error: draft entry {description} has no suggested fact; nothing to promote", file=sys.stderr)
+        return 1
+    if "op" in suggested:
+        print(
+            f"error: draft entry {description} proposes the notation patch {suggested['op']!r}, "
+            "not a facts mark; apply it with scripts/notation_patches.py",
+            file=sys.stderr,
+        )
+        return 1
+    # ``status`` and ``needs_confirmation`` are draft review state; a page file holds claims.
+    fact = {
+        key: value for key, value in suggested.items() if key not in ("status", "needs_confirmation")
+    }
+    # A hand-written draft may carry the evidence box on the entry rather than on its suggestion.
+    for key in ("bbox", "bbox_space"):
+        if key not in fact and entry.get(key) is not None:
+            fact[key] = entry[key]
+    if not fact.get("evidence") and entry.get("evidence"):
+        fact["evidence"] = entry["evidence"]
+    if args.measure is not None:
+        fact["measure"] = args.measure
+    if args.beat is not None:
+        fact["beat"] = args.beat
+    if fact.get("beat") is None:
+        fact.pop("beat", None)
+    measure = fact.get("measure")
+    if not isinstance(measure, int) or isinstance(measure, bool) or measure < 1:
+        print(f"error: draft entry {description} has no measure; pass --measure M", file=sys.stderr)
+        return 1
+    if output.is_file():
+        try:
+            page_payload = load_agent_facts(output)
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot read page file {output}: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(page_payload, dict):
+            print(f"error: page file {output} is not a facts object", file=sys.stderr)
+            return 1
+    else:
+        page_payload = {
+            "credits": [],
+            "marks": [],
+            "meters": [],
+            "parts": [],
+            "corrections": [],
+            "unresolved": [],
+        }
+    if not isinstance(page_payload.get("producer"), dict):
+        producer: dict[str, object] = {"name": "agent-visual", "pages": [args.page]}
+        sha256 = _draft_pdf_sha256(payload)
+        if sha256:
+            producer["pdf_sha256"] = sha256
+        page_payload = {"producer": producer, **page_payload}
+    marks = page_payload.setdefault("marks", [])
+    if not isinstance(marks, list):
+        print(f"error: {output}: marks must be an array", file=sys.stderr)
+        return 1
+    marks.append(fact)
+    problems = validate_agent_facts(page_payload)
+    if problems:
+        for problem in problems:
+            print(f"error: {output}: {problem}", file=sys.stderr)
+        return 1
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(page_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"promoted draft entry {description} into {output} ({len(marks)} mark(s) on page {args.page})")
     return 0
 
 
@@ -530,7 +674,12 @@ def main(argv: list[str] | None = None) -> int:
     draft.add_argument("-o", "--output", required=True, help="draft JSON")
     draft.add_argument(
         "--facts-out",
-        help="also write one agent-pageNN.json per page holding the suggested marks (status proposed; existing files are never overwritten; a page with no suggestion gets an empty file so `merge --pages N` still covers it)",
+        help=(
+            "also write one agent-pageNN.json per page holding every suggested fact, including "
+            "the confirm-then-add-fact ones (marked needs_confirmation: true); existing files are "
+            "never overwritten, and a page with no suggestion gets an empty file so `merge --pages N` "
+            "still covers it"
+        ),
     )
     draft.add_argument(
         "--fail-on-low-confidence",
@@ -538,6 +687,27 @@ def main(argv: list[str] | None = None) -> int:
         help="exit 1 when any entry still needs a look (default: exit 0; a draft normally has some)",
     )
     draft.set_defaults(func=draft_marks)
+
+    promote_parser = sub.add_parser(
+        "promote",
+        help="copy one confirmed draft entry into its agent-pageNN.json (by 0-based draft index)",
+    )
+    promote_parser.add_argument("--draft", required=True, help="draft JSON written by `draft`")
+    promote_parser.add_argument("--page", type=int, required=True, help="page whose file receives the entry")
+    promote_parser.add_argument("--index", type=int, required=True, help="0-based index in the draft entries list")
+    promote_parser.add_argument("--measure", type=int, help="override the draft measure")
+    promote_parser.add_argument("--beat", type=float, help="override the draft beat (0 is honoured)")
+    promote_parser.add_argument(
+        "--drop",
+        action="store_true",
+        help="record nothing and exit 0 (the rejected-proposal path; no file is created)",
+    )
+    promote_parser.add_argument(
+        "-o",
+        "--output",
+        help="page file to write (default: <draft dir>/agent-pageNN.json)",
+    )
+    promote_parser.set_defaults(func=promote)
 
     args = parser.parse_args(argv)
     try:

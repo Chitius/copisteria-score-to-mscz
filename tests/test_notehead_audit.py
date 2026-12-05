@@ -14,12 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE_PROBE = ROOT / "scripts" / "page_probe.py"
 
 
+def word(text: str, *, y0: float = 100.0, height: float = 37.5, x0: float = 10.0, width: float = 7.0) -> str:
+    """One ``pdftotext -bbox`` word, with the font box the legacy-font gate reads."""
+    return (
+        f'<word xMin="{x0}" yMin="{y0}" xMax="{x0 + width}" yMax="{y0 + height}">{text}</word>'
+    )
+
+
+def page(*words: str) -> str:
+    return "<page>" + "".join(words) + "</page>"
+
+
 class NoteheadAuditTest(unittest.TestCase):
     def test_parse_smufl_mscore2_and_empty_scan(self):
-        smufl_html = (
-            "<page><word>\ue0a2</word><word>\ue0a3\ue0a4\ue0a4</word></page>"
-            "<page><word>\ue0a4</word></page>"
-        )
+        smufl_html = page(word("\ue0a2"), word("\ue0a3\ue0a4\ue0a4")) + page(word("\ue0a4"))
         res_smufl = parse_bbox_noteheads(smufl_html)
         self.assertTrue(res_smufl["vector_layer"])
         self.assertEqual(res_smufl["encoding"], "smufl")
@@ -28,17 +36,47 @@ class NoteheadAuditTest(unittest.TestCase):
         self.assertEqual(res_smufl["pages"][0]["half"], 1)
         self.assertEqual(res_smufl["pages"][0]["black"], 2)
 
-        mscore2_html = "<page><word>\ue12b\ue12c\ue12d\ue12d</word></page>"
+        mscore2_html = page(word("\ue12b\ue12c\ue12d\ue12d"))
         res_m2 = parse_bbox_noteheads(mscore2_html)
         self.assertTrue(res_m2["vector_layer"])
         self.assertEqual(res_m2["encoding"], "mscore2")
         self.assertEqual(res_m2["total_pdf_noteheads"], 4)
 
-        scan_html = "<page><word>Title</word></page>"
+        scan_html = page(word("Title"))
         res_scan = parse_bbox_noteheads(scan_html)
         self.assertFalse(res_scan["vector_layer"])
         self.assertIsNone(res_scan["encoding"])
         self.assertEqual(res_scan["total_pdf_noteheads"], 0)
+
+    def test_legacy_macroman_noteheads_need_a_music_font_box(self):
+        """Chaconne/Opus draw noteheads as ``œ``/``˙``/``w`` at ordinary Latin code points.
+
+        The 37.5 pt boxes are the font metric of a 24 pt music font; a title (28 pt) and a lyric
+        (12 pt) obviously are not, and a 19 pt box is too short to be audited (undercount, never
+        a false count).
+        """
+        html = page(
+            word("œ"),
+            word("œœ"),
+            word("˙"),
+            word("w"),
+            word("ww"),
+            word("Whole Word", height=28.0),
+            word("cœur", height=12.0),
+            word("œ", height=19.0),
+        )
+        res = parse_bbox_noteheads(html)
+        self.assertTrue(res["vector_layer"])
+        self.assertEqual(res["encoding"], "legacy")
+        self.assertEqual(res["pages"][0]["black"], 3)
+        self.assertEqual(res["pages"][0]["half"], 1)
+        self.assertEqual(res["pages"][0]["whole"], 3)
+        self.assertEqual(res["total_pdf_noteheads"], 7)
+
+    def test_legacy_whole_note_w_only_counts_a_word_of_whole_notes(self):
+        mixed = parse_bbox_noteheads(page(word("œw")))
+        self.assertEqual(mixed["pages"][0]["black"], 1)
+        self.assertEqual(mixed["pages"][0]["whole"], 0, "a 'w' in a mixed word is a letter")
 
     def test_audit_pdf_noteheads_compares_per_page_and_flags_drops(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,10 +107,7 @@ class NoteheadAuditTest(unittest.TestCase):
                 "</part></score-partwise>",
                 encoding="utf-8",
             )
-            fake_bbox = (
-                "<page><word>\ue0a3</word></page>"
-                "<page><word>\ue0a4\ue0a4</word></page>"
-            )
+            fake_bbox = page(word("\ue0a3")) + page(word("\ue0a4\ue0a4"))
             fake_proc = subprocess.CompletedProcess(["pdftotext"], 0, stdout=fake_bbox, stderr="")
             with (
                 patch("scorepipe.notehead_audit.shutil.which", return_value="pdftotext"),

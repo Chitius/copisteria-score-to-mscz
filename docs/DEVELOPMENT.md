@@ -45,6 +45,8 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 |---|---|---|
 | `review.py` | `--no-mechanical` | omit the no-agent baseline (blocked unless `--allow-incomplete-delivery`) |
 | `review.py` | `--no-forced-truncation` | omit the forced editable tree (same gate) |
+| `review.py` | `--always-forced-truncation` | build the forced tree even when the reviewed run has no measure-length finding (the default records `status: "not-needed"`) |
+| `review.py` | `--dev` | fast iteration preset: reuse the baseline, skip forced tree/proof sheets/confidence; `preset: "dev"`, never a final delivery |
 | `review.py` | `--no-sheets` | skip the measure-level page proof sheets (`review/sheets/`) |
 | `review.py` | `--allow-incomplete-delivery` | explicit interim override; still records `artifacts_missing` |
 | `review.py` | `--title` / `--composer` | inject manual credits before review |
@@ -200,13 +202,17 @@ the report still lists what was overridden. A no-facts/no-patches baseline is wr
 `mechanical/`; the root `score.*` files are the reviewed version. Keep both. `timing-report.json`
 compares measure-length findings between the two. The default `forced-truncation/` tree trims
 overfull voices so MuseScore can edit them; it is marked `semantic_authority: false` and records
-every operation in `truncation-report.json`. When that trim actually happens it becomes the
-delivery: root `score.mscz`/`score.pdf` are the truncated copy (so `rendered/` shows what ships),
-the untruncated reviewed tree moves to `semantic/`, and root `score.musicxml` stays the untruncated
-semantic master. The measure-level page comparison is built last, from the delivered tree:
-`review/sheets/` holds the per-page images and `review-sheets.pdf` at the delivery root binds them
-into one A4-landscape file (`--no-sheets` skips it; a failure is a finding, not a blocker).
-See [`references/review.md`](../references/review.md).
+every operation in `truncation-report.json`. A clean reviewed run has nothing to trim, so that tree
+is recorded as `forced_truncation.status: "not-needed"` and is not built (no directory, no second
+pipeline run; `--always-forced-truncation` restores the unconditional build). When a trim actually
+happens it becomes the delivery: root `score.mscz`/`score.pdf` are the truncated copy (so
+`rendered/` shows what ships), the untruncated reviewed tree moves to `semantic/`, and root
+`score.musicxml` stays the untruncated semantic master. The measure-level page comparison is built
+last, from the delivered tree: `review/sheets/` holds the per-page images and `review-sheets.pdf` at
+the delivery root binds them into one A4-landscape file (`--no-sheets` skips it; a failure is a
+finding, not a blocker). For patch/render iteration use `--dev`: it reuses the baseline, skips the
+forced tree, proof sheets and confidence map, and labels the report `preset: "dev"`; it is never a
+final delivery. See [`references/review.md`](../references/review.md).
 
 ## Known limitations
 

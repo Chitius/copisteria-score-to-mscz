@@ -411,7 +411,17 @@ def _tempo_settled(tempo_element, accepted: set[str], printed, text: str) -> boo
     would silently stay word-only, losing the printed ``♩ = 100``).
     """
     if printed is None or looks_like_tempo_text(text):
-        return _tempo_text(tempo_element).strip() in accepted
+        if _tempo_text(tempo_element).strip() in accepted:
+            return True
+        # A fact that prints only the metronome mark ("q = 68") is already satisfied by the Tempo
+        # MuseScore imported from that <words> text: the glyph arrives as <sym>noteQuarterUp</sym>
+        # plus the printed number and there are no words.  Comparing the raw text cannot match it
+        # (itertext yields the symbol *name*), so without this check the pass deletes the only
+        # tempo the page has -- a delivered score then plays at MuseScore's default 120.
+        if printed is not None and not _tempo_words(tempo_element):
+            symbol = tempo_element.find("text/sym")
+            return symbol is not None and (symbol.tail or "").strip() == _metronome_tail(printed)
+        return False
     if _tempo_words(tempo_element) not in accepted:
         return False
     symbol = tempo_element.find("text/sym")

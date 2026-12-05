@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 from scorepipe.cli import main
 from scorepipe.core.document import Document
@@ -12,7 +13,7 @@ from scorepipe.core.invariants import (
     redundant_time_signatures,
 )
 from scorepipe.core.pass_base import Context
-from scorepipe.core.pipeline import run_pipeline
+from scorepipe.core.pipeline import run_phase, run_pipeline
 from scorepipe.passes import DISPLAY_PASSES, STRUCTURAL_PASSES
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
@@ -78,6 +79,48 @@ class PipelineTest(unittest.TestCase):
                         f"{property_name} owned by {owner.get(property_name)} and {one_pass.spec.name}",
                     )
                     owner[property_name] = one_pass.spec.name
+
+    def test_trace_records_which_element_a_pass_removed(self):
+        """``changed`` alone cannot answer "which pass ate my Tempo?" -- the delta can."""
+        doc = Document.load(FIXTURE)
+        ctx = Context()
+        report = run_pipeline(doc, ctx, structural=STRUCTURAL_PASSES, verifiers=[])
+        dedupe = next(entry for entry in report.trace if entry.pass_name == "dedupe_ties")
+        self.assertEqual(dedupe.changed, 2)
+        self.assertEqual(dedupe.deltas, {"tie": -1, "tied": -1})
+
+    def test_trace_reports_a_tempo_deleted_by_a_display_pass(self):
+        mscx = (
+            "<museScore><Score><Staff id=\"1\"><Measure>"
+            "<voice><Tempo><tempo>1.1</tempo><text><sym>noteQuarterUp</sym> = 68</text></Tempo>"
+            "<Chord><durationType>whole</durationType><Note><pitch>60</pitch></Note></Chord></voice>"
+            "</Measure></Staff></Score></museScore>"
+        )
+        from scorepipe.core.mscx import MsxcDocument
+        from scorepipe.core.pass_base import Kind, PassResult, PassSpec, Phase
+
+        class DropTempo:
+            spec = PassSpec(
+                name="drop_tempo_for_test",
+                phase=Phase.DISPLAY,
+                kind=Kind.MECHANICAL,
+                owns=("test-tempo",),
+                description="remove every Tempo",
+                measure="tempos",
+            )
+
+            def run(self, doc, ctx):
+                removed = 0
+                for voice in doc.root.iter("voice"):
+                    for tempo in list(voice.findall("Tempo")):
+                        voice.remove(tempo)
+                        removed += 1
+                return PassResult(changed=removed)
+
+        doc = MsxcDocument(ElementTree.fromstring(mscx))
+        trace = []
+        run_phase(doc, [DropTempo()], Context(), Phase.DISPLAY, trace=trace)
+        self.assertEqual(trace[-1].deltas, {"Tempo": -1})
 
 
 if __name__ == "__main__":

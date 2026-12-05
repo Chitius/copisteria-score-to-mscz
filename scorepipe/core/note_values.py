@@ -38,3 +38,30 @@ NOTE_TYPE_BEATS = {
 #: The same rows as floats, for mscx ``durationType`` arithmetic (the display layer is float based;
 #: an unknown value still falls back to one quarter at the call sites).
 DURATION_TYPE_BEATS = {name: float(beats) for name, beats in NOTE_TYPE_BEATS.items()}
+
+
+def set_written_type(note, note_type: str, dots: int) -> None:
+    """Rewrite a note's ``<type>``/``<dot>`` in place, keeping MusicXML's element order.
+
+    ``<type>`` follows ``<duration>``/``<voice>`` and the dots follow the type.  A note that lost
+    its ``<type>`` gets one inserted at that position, not appended: a type after ``<staff>`` is
+    where a strict reader stops looking for it.  Shared by the notation-patch compiler and the
+    chord-type pass so the two cannot write the element in different orders.
+    """
+    from xml.etree import ElementTree
+
+    for existing_dot in list(note.findall("dot")):
+        note.remove(existing_dot)
+    type_el = note.find("type")
+    if type_el is None:
+        type_el = ElementTree.Element("type")
+        children = list(note)
+        insert_at = len(children)
+        for index, child in enumerate(children):
+            if child.tag in ("voice", "duration"):
+                insert_at = index + 1
+        note.insert(insert_at, type_el)
+    type_el.text = note_type
+    type_index = list(note).index(type_el)
+    for offset in range(dots):
+        note.insert(type_index + 1 + offset, ElementTree.Element("dot"))

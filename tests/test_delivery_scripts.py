@@ -446,6 +446,9 @@ class ReviewFailureTest(_TempWorkMixin, unittest.TestCase):
                         "musescore",
                         "--no-mechanical",
                         "--allow-incomplete-delivery",
+                        # This test drives the forced tree's render failure, so it must be built
+                        # even though the stubbed reviewed run verifies clean (default: not-needed).
+                        "--always-forced-truncation",
                     ]
                 )
 
@@ -518,10 +521,10 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         self.assertTrue(report["ready"], report["blockers"])
         self.assertEqual(report["blockers"], [])
         self.assertTrue(any("mechanical baseline" in text for text in report["findings"]))
-        self.assertTrue(
-            any("--truncate-overfull" in command for command in calls),
-            "the forced-truncation tree must still be built when the baseline is dirty",
-        )
+        # A dirty comparison baseline is not evidence that the reviewed tree needs trimming: the
+        # reviewed run is clean, so the forced copy is honestly recorded as not needed.
+        self.assertEqual(report["forced_truncation"]["status"], "not-needed")
+        self.assertFalse(any("--truncate-overfull" in command for command in calls))
         self.assertTrue(any(Path(command[command.index("-o") + 1]).name == "score.musicxml" for command in calls if "scorepipe.cli" in command))
         sheet_call = next(cmd for cmd in calls if any("review_sheet.py" in part for part in cmd))
         self.assertIn("--score", sheet_call)
@@ -1028,6 +1031,23 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
         self.assertEqual(self.last_stdout.count("accepted finding ["), 4)
         self.assertIn("accept reason: one shared rationale", self.last_stdout)
 
+    def test_dev_preset_is_recorded_and_skips_the_heavy_stages(self):
+        code, report, delivery, calls = self._run_case(
+            reviewed_verifier=[],
+            extra_args=["--dev"],
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["preset"], "dev")
+        self.assertEqual(delivery["preset"], "dev")
+        self.assertTrue(report["interim"])
+        self.assertIn("forced-truncation tree", report["artifacts_missing"])
+        self.assertIsNone(report.get("forced_truncation"))
+        self.assertNotIn("sheets", report)
+        self.assertNotIn("confidence", report)
+        self.assertFalse(any("review_sheet.py" in part for cmd in calls for part in cmd))
+        self.assertFalse(any("--truncate-overfull" in cmd for cmd in calls))
+
     def test_brief_explains_a_nonzero_exit_on_a_ready_delivery(self):
         m39 = {"code": "tuplet-structure", "measure": 39, "detail": "chord members disagree"}
         m101 = {"code": "mscx-measure-length", "measure": 101, "detail": "irregular"}
@@ -1080,7 +1100,8 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
     def test_pad_last_measure_forwards_to_reviewed_and_forced_cli(self):
         code, report, _delivery, calls = self._run_case(
             reviewed_verifier=[],
-            extra_args=["--pad-last-measure"],
+            # The reviewed run is clean, so the forced tree is only built on request.
+            extra_args=["--pad-last-measure", "--always-forced-truncation"],
         )
         self.assertEqual(code, 0)
         self.assertTrue(report["ready"])

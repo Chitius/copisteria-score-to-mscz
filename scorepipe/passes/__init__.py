@@ -1,4 +1,4 @@
-﻿"""Pass registry: the order here is only within a phase; phases are ordered by the runner."""
+"""Pass registry: the order here is only within a phase; phases are ordered by the runner."""
 
 from .analysis import ANALYSIS_PASSES, MeasureLengthReport
 from .mscx_dedupe import DISPLAY_DEDUPE_PASSES, DedupePedalSpanners, DedupeTextObjects
@@ -36,6 +36,7 @@ from .xml_basic import (
     UnhideRests,
 )
 from .xml_beams import RESTORE_BEAMS, RestoreBeams
+from .xml_chords import NORMALIZE_CHORD_TYPES, NormalizeChordMemberTypes
 from .xml_clefs import DROP_REDUNDANT_CLEFS, DROP_REDUNDANT_KEYS, DropRedundantClefs, DropRedundantKeySignatures
 from .xml_duplicates import DROP_DUPLICATE_NOTES, DropDuplicateNotes
 from .xml_credits import INJECT_CREDITS, ApplyCreditsFacts
@@ -87,6 +88,7 @@ STRUCTURAL_PASSES = (
         REBASE_MEASURES,
         MERGE_ALIGNED_VOICES,
         NORMALIZE_VOICES_PASS,
+        NORMALIZE_CHORD_TYPES,
         SLUR_PASS,
         FILL_PASS,
         NORMALIZE_FORWARDS,
@@ -127,6 +129,7 @@ __all__ = [
     "SanitizeSlurs",
     "FillShortMeasures",
     "NormalizeVoiceNumbers",
+    "NormalizeChordMemberTypes",
     "NormalizeGraceNotes",
     "DropTrailingDuplicateMeasure",
     "DropOverflowDuplicates",

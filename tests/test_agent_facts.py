@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scorepipe.agent_facts import (
     merge_agent_facts,
@@ -11,6 +12,45 @@ from scorepipe.agent_facts import (
     validate_agent_facts,
 )
 from scorepipe.facts import load_facts
+
+
+def _agent_facts_script():
+    """Load `scripts/agent_facts.py` as a module so its CLI functions can be called directly."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "agent_facts.py"
+    spec = importlib.util.spec_from_file_location("_agent_facts_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _draft_entry(kind, text, page, measure, action, suggested):
+    return {
+        "kind": kind,
+        "text": text,
+        "page": page,
+        "measure": measure,
+        "printed_measure": measure,
+        "state": "missing",
+        "action": action,
+        "confidence": "low" if action.startswith("confirm-then") else "medium",
+        "suggested": suggested,
+    }
+
+
+def _suggested(text, page, measure, **payload):
+    return {
+        "measure": measure,
+        "beat": 0,
+        "placement": "above",
+        "page": page,
+        "bbox": [50.0, 60.0, 90.0, 75.0],
+        "evidence": f"text-layer word '{text}' printed above staff 1",
+        "status": "proposed",
+        "text": text,
+        **payload,
+    }
 
 
 def payload(**extra):
@@ -240,6 +280,96 @@ class AgentFactsTest(unittest.TestCase):
             self.assertIn("2 existing skipped", res2.stdout)
             reloaded = json.loads(p1.read_text(encoding="utf-8"))
             self.assertEqual(len(reloaded["credits"]), 1)
+
+
+class DraftFactsOutTest(unittest.TestCase):
+    """`draft --facts-out` must write every fact proposal, not only the confident ones."""
+
+    RESULTS = {
+        "entries": [
+            _draft_entry(
+                "rehearsal", "A", 1, 5, "confirm-then-add-fact",
+                {
+                    "measure": 5, "beat": 0, "placement": "above", "page": 1,
+                    "bbox": [50.0, 60.0, 90.0, 75.0],
+                    "evidence": "text-layer word 'A' printed above staff 1 (system 2)",
+                    "status": "proposed", "rehearsal": "A",
+                },
+            ),
+            _draft_entry(
+                "gradual", "rit.", 1, 7, "add-fact",
+                _suggested("rit.", 1, 7, gradual="ritardando"),
+            ),
+            _draft_entry(
+                "dynamic", "mp", 1, 8, "add-patch",
+                {"op": "dynamic", "mode": "add", "mark": "mp", "measure": 8, "beat": 0,
+                 "staff": 1, "page": 1, "bbox": [50.0, 80.0, 58.0, 95.0],
+                 "evidence": "text-layer word 'mp'", "status": "proposed"},
+            ),
+        ],
+        "credits": [],
+        "warnings": [],
+        "pages": [1, 2],
+        "summary": {
+            "total": 3,
+            "by_state": {"missing": 3},
+            "by_kind": {"dynamic": 1, "gradual": 1, "rehearsal": 1},
+            "todo": [],
+        },
+        "source_pdf": {"path": "score.pdf", "sha256": "unused"},
+    }
+
+    def test_confirm_then_add_proposals_are_written_with_needs_confirmation(self):
+        script = _agent_facts_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = root / "score.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            facts_out = root / "facts"
+            with patch("scorepipe.marks_draft.draft_pages", return_value=dict(self.RESULTS)):
+                code = script.main(
+                    [
+                        "draft", "--pdf", str(pdf), "--pages-dir", str(root),
+                        "--musicxml", str(pdf), "-o", str(root / "draft.json"),
+                        "--facts-out", str(facts_out),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            page1 = json.loads((facts_out / "agent-page01.json").read_text(encoding="utf-8"))
+            page2 = json.loads((facts_out / "agent-page02.json").read_text(encoding="utf-8"))
+            self.assertEqual(page2["marks"], [], "a page with no proposal still gets an empty file")
+            self.assertEqual(page2["producer"]["pages"], [2])
+
+            marks = page1["marks"]
+            self.assertEqual(len(marks), 2, "the dynamic patch must not become a text mark")
+            rehearsal = next(mark for mark in marks if "rehearsal" in mark)
+            self.assertTrue(rehearsal["needs_confirmation"])
+            gradual = next(mark for mark in marks if mark.get("text") == "rit.")
+            self.assertNotIn("needs_confirmation", gradual)
+            self.assertEqual(rehearsal["bbox"], [50.0, 60.0, 90.0, 75.0])
+
+            # The produced files must still pass the validators the review loop calls directly.
+            self.assertEqual(validate_agent_facts(page1, page_count=2), [])
+            self.assertEqual(validate_agent_facts(page2, page_count=2), [])
+            merged = merge_agent_facts([page1, page2])
+            self.assertEqual(merged["producer"]["pages"], [1, 2])
+            self.assertEqual(len(merged["marks"]), 2)
+            for mark in merged["marks"]:
+                self.assertNotIn("needs_confirmation", mark)
+
+    def test_an_invalid_needs_confirmation_is_rejected(self):
+        payload = {
+            "producer": {"name": "agent-visual", "pages": [1]},
+            "marks": [
+                {
+                    "measure": 1, "beat": 0, "text": "q = 68", "tempo": 68,
+                    "page": 1, "bbox": [1, 2, 3, 4], "evidence": "tempo",
+                    "needs_confirmation": "yes",
+                }
+            ],
+        }
+        problems = validate_agent_facts(payload)
+        self.assertTrue(any("needs_confirmation" in problem for problem in problems))
 
 
 if __name__ == "__main__":

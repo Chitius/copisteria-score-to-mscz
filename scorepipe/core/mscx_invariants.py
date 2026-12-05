@@ -8,7 +8,7 @@ from .invariants import Violation
 from .line_words import has_line_word, is_gradual_word
 from .mscx import MsxcDocument, has_text, note_count
 from .pass_base import Context
-from .tempo_words import leading_tempo_word
+from .tempo_words import canonical_tempo_word, leading_tempo_word
 
 
 def hidden_non_measure_rests(doc: MsxcDocument, ctx: Context) -> list[Violation]:
@@ -382,6 +382,125 @@ def _text_of(node) -> str:
     return "".join(text_element.itertext()).strip() if text_element is not None else ""
 
 
+def _measures_by_number(doc: MsxcDocument) -> dict[int, list]:
+    """Every staff's ``Measure`` nodes per 1-based number (a fact may name a system mark)."""
+    index: dict[int, list] = {}
+    for staff in doc.staves():
+        for number, measure in enumerate(staff.findall("Measure"), start=1):
+            index.setdefault(number, []).append(measure)
+    return index
+
+
+def _credit_frame_text(doc: MsxcDocument) -> str:
+    chunks: list[str] = []
+    for vbox in doc.root.iter("VBox"):
+        for text in vbox.iter("Text"):
+            body = text.find("text")
+            if body is not None:
+                chunks.append("".join(body.itertext()))
+    return " ".join(" ".join(chunks).split())
+
+
+def _tempo_matches(node, printed, word: str | None) -> bool:
+    """True when this ``<Tempo>`` carries the printed number (or the tempo word) of the fact."""
+    text_element = node.find("text")
+    text = "".join(text_element.itertext()) if text_element is not None else ""
+    if printed is not None:
+        try:
+            beats_per_second = float((node.findtext("tempo") or "").strip())
+        except ValueError:
+            beats_per_second = None
+        if beats_per_second is not None and abs(beats_per_second * 60.0 - float(printed)) <= 0.6:
+            return True
+    return bool(word) and leading_tempo_word(text) == word
+
+
+def fact_marks_missing(doc: MsxcDocument, ctx: Context) -> list[Violation]:
+    """A fact the display layer failed to land: no Tempo/RehearsalMark/GradualTempoChange/credit.
+
+    The display passes are the last place a fact can silently disappear -- ``upgrade_tempo_texts``
+    once deleted the only Tempo of a pure-metronome fact, and the delivered score then played at
+    MuseScore's default 120 while every other check stayed green.  A fact is evidence that the
+    page prints the mark, so its absence from the built file is a defect, never a style choice.
+    """
+    facts = ctx.facts or {}
+    marks = facts.get("marks") or []
+    credits = facts.get("credits") or []
+    if not marks and not credits:
+        return []
+    measures = _measures_by_number(doc)
+    out: list[Violation] = []
+    for fact in marks:
+        number = int(fact.get("measure") or 0)
+        if number <= 0:
+            continue
+        nodes = measures.get(number)
+        if not nodes:
+            out.append(
+                Violation(
+                    "mscx-missing-fact-mark",
+                    number,
+                    "the fact names a measure the delivered score does not have",
+                )
+            )
+            continue
+        rehearsal = str(fact.get("rehearsal") or "").strip()
+        if rehearsal:
+            found = {
+                _text_of(node).strip()
+                for measure in nodes
+                for node in measure.iter("RehearsalMark")
+            }
+            if rehearsal not in found:
+                out.append(
+                    Violation(
+                        "mscx-missing-rehearsal",
+                        number,
+                        f"rehearsal box '{rehearsal}' is missing from the delivered score",
+                    )
+                )
+        printed = fact.get("tempo")
+        if printed is None:
+            printed = fact.get("metronome")
+        word = canonical_tempo_word(fact.get("tempo_word") or "")
+        if printed is not None or word:
+            tempos = [node for measure in nodes for node in measure.iter("Tempo")]
+            if not any(_tempo_matches(node, printed, word) for node in tempos):
+                label = f"q = {int(float(printed))}" if printed is not None else str(word)
+                out.append(
+                    Violation(
+                        "mscx-missing-tempo",
+                        number,
+                        f"tempo fact '{label}' produced no Tempo object (playback keeps the previous tempo)",
+                    )
+                )
+        gradual = str(fact.get("gradual") or "").strip()
+        if gradual:
+            wanted = " ".join(str(fact.get("text") or "").split()) or gradual
+            starts = {
+                " ".join((spanner.findtext("GradualTempoChange/beginText") or "").split())
+                for measure in nodes
+                for spanner in measure.iter("Spanner")
+                if spanner.get("type") == "GradualTempoChange"
+            }
+            if not any(start and (start == wanted or wanted in start) for start in starts):
+                out.append(
+                    Violation(
+                        "mscx-missing-gradual",
+                        number,
+                        f"gradual word '{wanted}' is not a GradualTempoChange",
+                    )
+                )
+    frame = " ".join(_credit_frame_text(doc).split())
+    for credit in credits:
+        text = " ".join(str(credit.get("text") or "").split())
+        if text and text not in frame:
+            out.append(
+                Violation("mscx-missing-credit", 1, f"credit '{text}' is missing from the title frame")
+            )
+    return out
+
+
 MSCX_VERIFIERS = (
     hidden_non_measure_rests,
     text_voice_rests,
@@ -391,6 +510,7 @@ MSCX_VERIFIERS = (
     measure_lengths,
     tuplet_lengths,
     tempo_words_as_staff_text,
+    fact_marks_missing,
 )
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the exporter

@@ -157,6 +157,18 @@ def hidden_rest():
     )
 
 
+def mixed_chord_members():
+    """A half-note chord whose second member was read as an eighth; both carry duration 8."""
+    return build(
+        measure(
+            1,
+            note("C", 5, duration=8, note_type="half")
+            + note("E", 5, duration=8, chord=True, note_type="eighth")
+            + note(duration=8, rest=True),
+        )
+    )
+
+
 def redundant_clef_key():
     return build(measure(1, note("C"), clef=True, key=True) + measure(2, note("D"), clef=True, key=True))
 
@@ -544,6 +556,7 @@ FACTORIES = {
     "rebase_measures": overflow,
     "merge_aligned_voices": aligned,
     "normalize_voice_numbers": odd_voices,
+    "normalize_chord_member_types": mixed_chord_members,
     "sanitize_slurs": orphan_slur,
     "fill_short_measures": short_voice,
     "restore_page_ties": pages_restore,
@@ -629,6 +642,7 @@ CONTRACTS = {
     ),
     "merge_aligned_voices": PassContract("merge_aligned_voices", allows_remove_notes=True, allows_voice_changes=True),
     "normalize_voice_numbers": PassContract("normalize_voice_numbers", allows_voice_changes=True),
+    "normalize_chord_member_types": PassContract("normalize_chord_member_types"),
     "sanitize_slurs": PassContract("sanitize_slurs"),
     "fill_short_measures": PassContract("fill_short_measures", allows_add_notes=True),
     "restore_page_ties": PassContract("restore_page_ties"),

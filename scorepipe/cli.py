@@ -514,7 +514,12 @@ def _run_mscz(archive: MsczArchive, args) -> int:
 def _print_report(report: RunReport, trace: bool) -> None:
     if trace:
         for entry in report.trace:
-            print(f"{entry.phase:10s} r{entry.round} {entry.pass_name:32s} {entry.changed:3d}")
+            delta = ""
+            if entry.deltas:
+                delta = "  " + " ".join(
+                    f"{tag}{value:+d}" for tag, value in sorted(entry.deltas.items())
+                )
+            print(f"{entry.phase:10s} r{entry.round} {entry.pass_name:32s} {entry.changed:3d}{delta}")
     for phase in report.phases:
         print(f"{phase.phase}: rounds={phase.rounds} changes={phase.changes} stable={phase.stable}")
     for entry in report.analysis:
@@ -557,6 +562,7 @@ def _write_report(
                 "pass": entry.pass_name,
                 "changed": entry.changed,
                 "notes": entry.notes,
+                **({"deltas": entry.deltas} if entry.deltas else {}),
             }
             for entry in report.trace
         ],

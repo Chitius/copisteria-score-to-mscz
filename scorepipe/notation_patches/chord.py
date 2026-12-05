@@ -8,6 +8,10 @@ length stops reconciling with what the notes say at import time (``chord-member-
 This patch sets one written ``note_type``/``dots`` on all members of the chord at an anchor.  It
 never retimes: a member whose ``<duration>`` would change is refused with both numbers in the
 message, so a mistyped anchor or the wrong note value cannot silently move a note.
+
+``voice`` is optional.  A patch may instead carry ``pitches`` (the chord's written spellings, e.g.
+``["F#3", "C#3"]``): the anchor is then resolved by onset + pitch set, so a page whose voices are
+renumbered between patch validation and application still applies the patch to the right chord.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from fractions import Fraction
 from ..core.document import Document
 from .common import (
     NOTE_TYPE_BEATS,
+    _pitch_name,
     _positive_integer,
     _resolve_patch_part,
     _validate_acceptance,
@@ -28,8 +33,16 @@ from .common import (
 ONSET_TOLERANCE = 0.01
 
 
+def _wanted_pitches(patch: dict) -> list[str]:
+    return [str(pitch).strip() for pitch in patch.get("pitches") or []]
+
+
 def _resolve_members(doc: Document, part, patch: dict) -> tuple[list, float, float]:
-    """The events of the chord at the anchor, its measure divisions, and the nearest onset."""
+    """The events of the chord at the anchor, its measure divisions, and the nearest onset.
+
+    With ``pitches`` the events are filtered to that written set, which is what makes the anchor
+    independent of the voice numbering the structural passes may have rewritten in the meantime.
+    """
     measure = doc.part_measures(part)[patch["measure"] - 1]
     divisions = doc.effective_divisions(measure, part)
     staff = str(patch["staff"])
@@ -42,6 +55,9 @@ def _resolve_members(doc: Document, part, patch: dict) -> tuple[list, float, flo
     beat = float(patch["beat"])
     nearest = min((abs(event.onset - beat) for event in events), default=None)
     chosen = [event for event in events if abs(event.onset - beat) <= ONSET_TOLERANCE]
+    wanted = _wanted_pitches(patch)
+    if wanted:
+        chosen = [event for event in chosen if _pitch_name(event.element) in wanted]
     return chosen, divisions, nearest if nearest is not None else -1.0
 
 
@@ -75,6 +91,15 @@ def _validate_chord(patch: dict, doc: Document | None, prefix: str) -> list[str]
         problems.append(f"{prefix}: beat must be non-negative")
     if "voice" in patch and (not isinstance(patch["voice"], str) or not patch["voice"]):
         problems.append(f"{prefix}: voice must be a non-empty string")
+    pitches = patch.get("pitches")
+    if pitches is not None and (
+        not isinstance(pitches, list)
+        or len(pitches) < 2
+        or any(not isinstance(item, str) or not item.strip() for item in pitches)
+    ):
+        problems.append(
+            f"{prefix}: pitches must be a list of at least two written pitch names (e.g. ['F#3', 'C#3'])"
+        )
 
     _part_id, part, part_problems = _resolve_patch_part(patch, doc, prefix)
     problems.extend(part_problems)
@@ -103,7 +128,17 @@ def _validate_chord(patch: dict, doc: Document | None, prefix: str) -> list[str]
             f"({where}); anchor the patch on a real onset"
         )
         return problems
-    if len(members) < 2:
+    wanted = _wanted_pitches(patch)
+    if wanted:
+        found = {_pitch_name(event.element) for event in members}
+        missing = [pitch for pitch in wanted if pitch not in found]
+        if missing:
+            problems.append(
+                f"{prefix}: no note with pitch(es) {', '.join(missing)} starts at that anchor; "
+                "pitches must be spelled the way the score writes them"
+            )
+            return problems
+    elif len(members) < 2:
         problems.append(
             f"{prefix}: only one note starts at that anchor; chord-normalize needs at least two"
         )
@@ -147,6 +182,12 @@ def _verify_chord(doc: Document, patch: dict, prefix: str) -> list[str]:
     members, _divisions, _nearest = _resolve_members(doc, part, patch)
     if not members:
         return [f"{prefix}: no chord at the anchor after pipeline"]
+    wanted = _wanted_pitches(patch)
+    if wanted:
+        found = {_pitch_name(event.element) for event in members}
+        missing = [pitch for pitch in wanted if pitch not in found]
+        if missing:
+            return [f"{prefix}: pitch(es) {', '.join(missing)} missing from the chord after pipeline"]
     dots = int(patch.get("dots") or 0)
     for event in members:
         note = event.element

@@ -108,6 +108,76 @@ def count_mscz_elements(path) -> dict | None:
         return None
 
 
+#: How much of an element's flattened XML :func:`find_mscx_elements` shows around a match.
+_CONTEXT_CHARS = 120
+
+
+def mscx_root(path) -> ElementTree.Element:
+    """The root element of the main ``.mscx`` inside a ``.mscz`` archive.
+
+    The three wrong paths -- a file that is not a zip, an archive without a score, and an
+    ``.mscx`` that does not parse -- are reported as ``ValueError`` naming the path, so a CLI can
+    print one line instead of raising ``BadZipFile``/``KeyError`` at the user.
+    """
+    from .core.mscz import MsczArchive
+
+    archive = Path(path)
+    if not archive.is_file():
+        raise ValueError(f"score archive not found: {archive}")
+    try:
+        return MsczArchive.open(archive).document.root
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"not a zip file (not a MuseScore .mscz): {archive}") from exc
+    except ElementTree.ParseError as exc:
+        raise ValueError(f"cannot parse the .mscx in {archive}: {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{archive}: {exc}") from exc
+
+
+def find_mscx_elements(path, needle: str, limit: int = 5) -> list[dict]:
+    """Up to ``limit`` elements of a ``.mscz``'s ``.mscx`` that ``needle`` identifies.
+
+    An element matches when the needle is a case-insensitive substring of its tag or of the text
+    it holds directly (``Allegro`` finds the ``<Tempo>`` whose ``<text>`` says so), and a match
+    stops the walk into that element: a patch anchor names the outermost element, not the
+    ``<text>`` inside it.  ``context`` is the element's XML flattened to one line and cut to the
+    120 characters around the match, so two ``<Tempo>`` elements can be told apart.  An empty
+    needle or a limit below 1 is a ``ValueError``; the caller prints the message.
+    """
+    text = str(needle or "").strip()
+    if not text:
+        raise ValueError("find_mscx_elements needs a non-empty needle")
+    if limit < 1:
+        raise ValueError(f"limit must be at least 1, got {limit!r}")
+    wanted = text.lower()
+    rows: list[dict] = []
+
+    def visit(element) -> None:
+        if len(rows) >= limit:
+            return
+        tag = element.tag if isinstance(element.tag, str) else ""
+        held = " ".join([element.text or ""] + [child.text or "" for child in element])
+        if wanted in tag.lower() or wanted in held.lower():
+            rows.append({"tag": tag, "context": _match_context(element, wanted)})
+            return
+        for child in element:
+            visit(child)
+            if len(rows) >= limit:
+                return
+
+    visit(mscx_root(path))
+    return rows
+
+
+def _match_context(element, wanted: str) -> str:
+    """The element's XML on one line, cut to 120 characters around the first match."""
+    flattened = " ".join(ElementTree.tostring(element, encoding="unicode").split())
+    index = flattened.lower().find(wanted)
+    start = max(0, (index if index >= 0 else 0) - _CONTEXT_CHARS // 2)
+    end = min(len(flattened), start + _CONTEXT_CHARS)
+    return flattened[max(0, end - _CONTEXT_CHARS) : end]
+
+
 def parse_measure_spec(spec: str | None) -> set[int] | None:
     """``"3"`` or ``"3-7"`` to a set of measure numbers; ``None`` for every measure."""
     if not spec:

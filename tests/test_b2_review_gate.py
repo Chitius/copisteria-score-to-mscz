@@ -260,6 +260,9 @@ class FixedPointGateTest(_ReviewHarness):
                 "phases": [{"phase": "display", "stable": False}],
             },
             forced_exit=1,
+            # A clean reviewed run now skips the forced tree by default; this test is about the
+            # snapshot the tree produces, so ask for it explicitly.
+            extra_args=("--always-forced-truncation",),
         )
         self.assertNotEqual(code, 0)
         self.assertFalse(report["ready"])
@@ -494,6 +497,9 @@ class InferredTieAuditTest(_ReviewHarness):
         code, report, delivery, _outdir, _calls = self._run_review(
             reviewed_payload=payload,
             forced_payload=payload,
+            # The forced snapshot is the delivery under test here; a clean reviewed run would skip
+            # the tree by default.
+            extra_args=("--always-forced-truncation",),
         )
 
         self.assertEqual(code, 0, report["blockers"])

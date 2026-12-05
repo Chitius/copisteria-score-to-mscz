@@ -2,10 +2,80 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from .document import Document
 from .pass_base import Context, Kind, Pass, PassResult, Phase
+
+#: Element tags whose count a trace entry reports when a pass changes them.
+#:
+#: ``changed`` only says *how many* edits a pass made; it cannot answer "which pass ate my Tempo?".
+#: The tags cover both IRs (MusicXML and MuseScore's ``.mscx``); a tag absent from the current
+#: document simply never appears in a delta.  Only passes that report an edit are counted, because
+#: a pass that reports ``changed == 0`` is contract-bound to leave the tree alone
+#: (``tests/test_pass_sanity.py``).
+TRACE_TAGS = frozenset(
+    (
+        # MusicXML
+        "note",
+        "rest",
+        "chord",
+        "forward",
+        "backup",
+        "direction",
+        "sound",
+        "words",
+        "dynamics",
+        "wedge",
+        "rehearsal",
+        "metronome",
+        "octave-shift",
+        "harmony",
+        "lyric",
+        "fermata",
+        "tuplet",
+        "time-modification",
+        "tie",
+        "tied",
+        "slur",
+        "beam",
+        # mscx
+        "Tempo",
+        "RehearsalMark",
+        "StaffText",
+        "SystemText",
+        "Expression",
+        "Dynamic",
+        "HairPin",
+        "Spanner",
+        "TextLine",
+        "Ottava",
+        "Fermata",
+        "Articulation",
+        "Marker",
+        "Jump",
+        "Lyrics",
+        "Harmony",
+        "Measure",
+        "Chord",
+        "Rest",
+        "Note",
+    )
+)
+
+
+def trace_counts(doc) -> dict[str, int]:
+    """How many elements of each :data:`TRACE_TAGS` tag the document holds."""
+    counts: Counter[str] = Counter()
+    root = getattr(doc, "root", None)
+    if root is None:
+        return {}
+    for element in root.iter():
+        tag = element.tag
+        if isinstance(tag, str) and tag in TRACE_TAGS:
+            counts[tag] += 1
+    return dict(counts)
 
 
 @dataclass
@@ -17,6 +87,8 @@ class TraceEntry:
     hash_before: str
     hash_after: str
     notes: list[str] = field(default_factory=list)
+    #: ``tag -> count change`` for the notation tags this pass added or removed.
+    deltas: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -85,6 +157,7 @@ def run_phase(
     if trace is None:
         trace = []
     state_hash = doc.state_hash()
+    counts = trace_counts(doc)
     for round_number in range(1, max_rounds + 1):
         report.rounds = round_number
         before = state_hash
@@ -99,8 +172,16 @@ def run_phase(
             _invalidate(doc)
             round_changes += result.changed
             if result.changed or result.notes:
+                deltas: dict[str, int] = {}
                 if result.changed:
                     state_hash = doc.state_hash()
+                    fresh = trace_counts(doc)
+                    deltas = {
+                        tag: fresh.get(tag, 0) - counts.get(tag, 0)
+                        for tag in set(fresh) | set(counts)
+                        if fresh.get(tag, 0) != counts.get(tag, 0)
+                    }
+                    counts = fresh
                 trace.append(
                     TraceEntry(
                         phase=phase.value,
@@ -110,6 +191,7 @@ def run_phase(
                         hash_before=hash_before[:12],
                         hash_after=state_hash[:12],
                         notes=list(result.notes),
+                        deltas=deltas,
                     )
                 )
         report.changes += round_changes

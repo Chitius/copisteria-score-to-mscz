@@ -172,6 +172,64 @@ class ChordNormalizeTest(unittest.TestCase):
         )
         self.assertTrue(any("note_type must be" in problem for problem in problems), problems)
 
+    def test_pitches_anchor_survives_a_voice_renumber(self):
+        """Validation sees the page voice, application sees the pipeline's renumbered voice.
+
+        That is exactly the m58 case: ``normalize_voice_numbers`` moves the chord from voice 5 to 6
+        between the two stages, so a ``voice`` anchor cannot match both.  A pitch-set anchor can.
+        """
+        page = score(
+            note("C", 5, 24, voice="5", note_type="eighth")
+            + note("E", 5, 24, chord=True, voice="5", note_type="16th")
+            + note("C", 4, 168, rest=True)
+        )
+        payload = {"patches": [patch(note_type="eighth", pitches=["C5", "E5"], voice="5")]}
+        self.assertEqual(validate_patches(payload, page, require_acceptance=True), [])
+
+        # The structural passes renumbered the voice; drop the stale ``voice`` the way a reviewer
+        # would after reading the pipeline's mismatch message.
+        del payload["patches"][0]["voice"]
+        pipelined = score(
+            note("C", 5, 24, voice="6", note_type="eighth")
+            + note("E", 5, 24, chord=True, voice="6", note_type="16th")
+            + note("C", 4, 168, rest=True)
+        )
+        self.assertEqual(validate_patches(payload, pipelined, require_acceptance=True), [])
+        apply_patches(pipelined, payload)
+        self.assertEqual(verify_patches(pipelined, payload), [])
+        members = pipelined.part_by_id(None).find("measure").findall("note")[:2]
+        self.assertEqual([member.findtext("type") for member in members], ["eighth", "eighth"])
+
+    def test_a_pitch_that_is_not_in_the_chord_is_refused(self):
+        doc = score(TRIO_CHORD)
+        problems = validate_patches(
+            {"patches": [patch(pitches=["C5", "G5", "B5"])]}, doc, require_acceptance=True
+        )
+        self.assertTrue(any("no note with pitch(es) B5" in problem for problem in problems), problems)
+
+    def test_a_single_pitch_is_not_a_chord_anchor(self):
+        doc = score(TRIO_CHORD)
+        problems = validate_patches(
+            {"patches": [patch(pitches=["C5"])]}, doc, require_acceptance=True
+        )
+        self.assertTrue(any("at least two written pitch names" in problem for problem in problems), problems)
+
+    def test_verify_reports_a_pitch_that_disappeared_after_the_pipeline(self):
+        page = score(
+            note("C", 5, 24, note_type="eighth")
+            + note("E", 5, 24, chord=True, note_type="16th")
+            + note("C", 4, 168, rest=True)
+        )
+        payload = {"patches": [patch(note_type="eighth", pitches=["C5", "E5"])]}
+        self.assertEqual(validate_patches(payload, page, require_acceptance=True), [])
+        apply_patches(page, payload)
+
+        shrunk = score(
+            note("C", 5, 24, note_type="eighth")
+            + note("C", 4, 168, rest=True)
+        )
+        self.assertTrue(verify_patches(shrunk, payload))
+
 
 if __name__ == "__main__":
     unittest.main()

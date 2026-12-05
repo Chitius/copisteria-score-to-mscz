@@ -392,25 +392,13 @@ def _direction_insertion_index(measure, beat: float, staff: str, divisions: floa
 def set_written_type(note, note_type: str, dots: int) -> None:
     """Rewrite a note's ``<type>``/``<dot>`` in place, keeping MusicXML's element order.
 
-    ``<type>`` follows ``<duration>``/``<voice>`` and the dots follow the type.  A note that lost
-    its ``<type>`` gets one inserted at that position, not appended: a type after ``<staff>`` is
-    where a strict reader stops looking for it.
+    Kept as a re-export: the implementation moved to :func:`scorepipe.core.note_values.set_written_type`
+    so the structural pass that repairs chord member types can share it without importing a patch
+    module.
     """
-    for existing_dot in list(note.findall("dot")):
-        note.remove(existing_dot)
-    type_el = note.find("type")
-    if type_el is None:
-        type_el = ElementTree.Element("type")
-        children = list(note)
-        insert_at = len(children)
-        for index, child in enumerate(children):
-            if child.tag in ("voice", "duration"):
-                insert_at = index + 1
-        note.insert(insert_at, type_el)
-    type_el.text = note_type
-    type_index = list(note).index(type_el)
-    for offset in range(dots):
-        note.insert(type_index + 1 + offset, ElementTree.Element("dot"))
+    from ..core.note_values import set_written_type as _set_written_type
+
+    _set_written_type(note, note_type, dots)
 
 
 def _anchor_point(anchor: dict) -> tuple[int, float]:

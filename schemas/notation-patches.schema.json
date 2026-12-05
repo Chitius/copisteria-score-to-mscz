@@ -99,6 +99,15 @@
               "minLength": 1,
               "description": "optional; absent normalizes every voice at that onset on the staff"
             },
+            "pitches": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-G][#b]{0,2}-?[0-9]+$"
+              },
+              "description": "optional voice-independent anchor: the chord's written spellings; the patch resolves them by onset + pitch set, so a renumbered voice still matches"
+            },
             "note_type": {
               "enum": [
                 "maxima",
