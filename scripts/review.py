@@ -138,6 +138,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-mscz", action="store_true")
     parser.add_argument("--no-pdf", action="store_true")
     parser.add_argument(
+        "--fit-pages",
+        action="store_true",
+        help=(
+            "with --page-breaks-from-scan (implied), shrink the page style when the scan's page "
+            "lengths overflow the score, and record the staff size it settled on; the engraving "
+            "gets denser than the print, which the report states"
+        ),
+    )
+    parser.add_argument(
         "--page-breaks-from-scan",
         action="store_true",
         help=(
@@ -267,6 +276,9 @@ def _apply_presets(args) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.fit_pages:
+        # Fitting the page style only has a target when the scan's page lengths are applied.
+        args.page_breaks_from_scan = True
     _apply_presets(args)
     try:
         collect_accepted_verifiers(args.accept_verifier, args.accept_verifier_file)

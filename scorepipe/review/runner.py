@@ -79,6 +79,24 @@ def _paginate_delivery(
     report["artifacts"]["pdf"] = str(pdf_out)
     rendered_pages = hooks.pdf_pages(pdf_out)
     report["page_breaks"]["rendered_pages"] = rendered_pages
+    if (
+        rendered_pages is not None
+        and rendered_pages != info["pages"]
+        and getattr(args, "fit_pages", False)
+        and musescore
+    ):
+        rendered_pages = _fit_page_style(
+            report=report,
+            args=args,
+            mscz=Path(mscz),
+            pdf_out=pdf_out,
+            target_pages=info["pages"],
+            rendered_pages=rendered_pages,
+            musescore=musescore,
+            hooks=hooks,
+            root=root,
+        )
+        report["page_breaks"]["rendered_pages"] = rendered_pages
     if rendered_pages is not None and rendered_pages != info["pages"]:
         # The page lengths only reproduce the print when the score's own staff size and spacing
         # fit the same amount of music per page.  A 21-measure page of this layout may need two
@@ -89,12 +107,65 @@ def _paginate_delivery(
             "score.pdf still turns pages differently from the print (drop --page-breaks-from-scan "
             "or adjust the page style)"
         )
+    else:
+        if rendered_pages is not None:
+            report["findings"].append(
+                f"score.pdf turns its {info['pages']} page(s) like the printed edition "
+                f"({', '.join(str(count) for count in info['page_counts'])} measures per page)"
+            )
     try:
         report["rendered_after"] = hooks.render_pages(pdf_out, outdir / "rendered")
         report["artifacts"]["rendered"] = str(outdir / "rendered")
     except RuntimeError as exc:
         report["ready"] = False
         report["blockers"].append(f"page breaks from the scan: rendered pages failed: {exc}")
+
+
+def _fit_page_style(
+    *,
+    report: dict,
+    args,
+    mscz: Path,
+    pdf_out: Path,
+    target_pages: int,
+    rendered_pages: int,
+    musescore: str,
+    hooks,
+    root: Path,
+) -> int:
+    """Shrink the page style until the scan's page lengths fit; return the page count reached.
+
+    ``--page-breaks-from-scan`` alone can ask one page to hold more music than the score's staff
+    size allows, and the only way to know is to render: the loop re-renders with a smaller style
+    until the count matches or the style reaches its floor.  What it did is recorded, because a
+    fitted delivery is denser than the printed edition even when it turns pages the same way.
+    """
+    from ..page_breaks import fit_to_pages
+
+    candidate = mscz.with_name("score.fit.mscz")
+
+    def render(path: Path) -> int:
+        exit_code = hooks.run([musescore, "-f", "-o", str(pdf_out), str(path)], root)
+        if exit_code != 0 or not Path(pdf_out).is_file():
+            raise RuntimeError(f"the renderer exited {exit_code} while fitting the page style")
+        return hooks.pdf_pages(pdf_out) or 0
+
+    try:
+        result = fit_to_pages(mscz, target_pages, render, out_path=candidate)
+    except (OSError, RuntimeError, ValueError) as exc:
+        report["findings"].append(f"page style fit stopped: {exc}")
+        return rendered_pages
+    report["page_breaks"]["fit"] = result
+    if not result["fitted"]:
+        report["findings"].append(f"page style fit: {result.get('reason')}")
+        return rendered_pages
+    candidate.replace(mscz)
+    first = result["attempts"][0]["spatium"]
+    report["findings"].append(
+        f"page style scaled to {result['spatium']:.3f} mm (from {first:.3f}) so the scan's page "
+        "lengths fit; the engraving is denser than the printed edition"
+    )
+    return result["pages"]
 
 
 def resolve_page_sources(page_dir: Path, facts_dir: Path | None = None) -> dict:
