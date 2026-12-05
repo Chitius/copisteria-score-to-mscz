@@ -143,6 +143,10 @@ class ProposeCorrectionsTest(unittest.TestCase):
         proposal = propose_notehead_corrections(report(entry(beat_estimate=0.5, pitch="G4")), path)
         self.assertEqual(proposal["corrections"], [])
         self.assertIn("no unambiguous score onset", proposal["needs_crop"][0]["reason"])
+        # The alternatives come with the row: the reviewer picks one without re-running the audit.
+        candidates = proposal["needs_crop"][0]["candidates"]
+        self.assertEqual([row["beat"] for row in candidates], [0.0, 1.0])
+        self.assertEqual([row["pitches"] for row in candidates], [["C4"], ["D4"]])
 
     def test_an_unreadable_page_needs_a_crop(self):
         proposal = propose_notehead_corrections(report(entry(pitch=None)), self.path)

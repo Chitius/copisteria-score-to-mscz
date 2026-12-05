@@ -585,6 +585,12 @@ def propose_notehead_corrections(report: dict, musicxml_path) -> dict:
                 {
                     **base,
                     "pitch": pitch,
+                    # The onsets in range and what each holds: the crop tells the reviewer which
+                    # chord the head belongs to, and this saves re-running the whole audit to see
+                    # what the alternatives were.
+                    "candidates": [
+                        {"beat": onset, "pitches": sorted(groups[onset])} for onset in near
+                    ],
                     "reason": (
                         "no unambiguous score onset near the printed notehead "
                         f"({len(near)} candidate onset(s) within {ONSET_TOLERANCE_BEATS:g} beat)"
