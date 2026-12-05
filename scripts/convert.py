@@ -169,6 +169,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="constrained notation patches JSON (all SUPPORTED_PATCH_OPS, see references/notation-patches.md)",
     )
     parser.add_argument("--title")
+    parser.add_argument("--subtitle", help="subtitle credit, printed under the title")
     parser.add_argument("--composer")
     parser.add_argument("--arranger")
     parser.add_argument("--no-mscz", action="store_true", help="stop after MusicXML")
@@ -353,6 +354,7 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             declared.setdefault((credit.get("type") or "title").strip(), text)
     for credit_type, text in (
         ("title", args.title),
+        ("subtitle", args.subtitle),
         ("composer", args.composer),
         ("arranger", args.arranger),
     ):

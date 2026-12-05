@@ -105,6 +105,8 @@ def prepare_facts_and_gates(
 
     if args.title:
         facts.setdefault("credits", []).append({"type": "title", "text": args.title})
+    if getattr(args, "subtitle", None):
+        facts.setdefault("credits", []).append({"type": "subtitle", "text": args.subtitle})
     if args.composer:
         facts.setdefault("credits", []).append({"type": "composer", "text": args.composer})
     # Same channel as convert.py --arranger: one facts payload, so the title frame reads in

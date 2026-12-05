@@ -145,6 +145,20 @@ class ReviewArrangerCreditTest(_TempCase):
             [("title", "T"), ("composer", "C"), ("arranger", "A")],
         )
 
+    def test_subtitle_reaches_the_facts_credits_under_the_title(self):
+        work = self._tmp()
+        code, outdir = self._drive_review(
+            work,
+            ["--title", "T", "--subtitle", "S", "--composer", "C"],
+        )
+
+        self.assertEqual(code, 0, code)
+        facts = json.loads((outdir / "facts.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [(credit["type"], credit["text"]) for credit in facts["credits"]],
+            [("title", "T"), ("subtitle", "S"), ("composer", "C")],
+        )
+
     def test_arranger_alone_still_produces_a_facts_credit(self):
         work = self._tmp()
         code, outdir = self._drive_review(work, ["--arranger", "Arranged by Someone"])

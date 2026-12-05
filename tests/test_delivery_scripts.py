@@ -330,6 +330,8 @@ class ConvertCreditMergeTest(_TempWorkMixin, unittest.TestCase):
                 "--no-mscz",
                 "--title",
                 "Flag Title",
+                "--subtitle",
+                "Flag Subtitle",
                 "--arranger",
                 "Arranged by Someone",
             ],
@@ -338,7 +340,11 @@ class ConvertCreditMergeTest(_TempWorkMixin, unittest.TestCase):
         credits = self._credits(work)
         self.assertEqual(
             [(credit["type"], credit["text"]) for credit in credits],
-            [("title", "Flag Title"), ("arranger", "Arranged by Someone")],
+            [
+                ("title", "Flag Title"),
+                ("subtitle", "Flag Subtitle"),
+                ("arranger", "Arranged by Someone"),
+            ],
         )
 
 

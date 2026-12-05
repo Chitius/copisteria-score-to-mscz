@@ -45,14 +45,14 @@ python scripts/preflight.py --save env.local.json
 #    谱面有 5 连音 / 11 连音等时，加 --divisions 240（或 2640）：合并后的栅格被抬高，时值等比缩放，
 #    发声不变；否则这类 tuplet 在 1/48 栅格上无法表达，tuplet patch 会被拒收。
 python scripts/convert.py "score.pdf" --env env.local.json --outdir "out/score" \
-  --title "标题" --composer "作曲"
+  --title "标题" [--subtitle "副题"] --composer "作曲"
 
 # 3. 有逐页 facts 时：复核、三棵交付树、交付版对照图和验收报告（同样自动读取 env.local.json，也支持 --env）。
 python scripts/review.py "score.pdf" --pages out/score/work/copisteria \
   --facts-dir review/facts --outdir "review/score"
 ```
 
-首次跑通、尚无 facts 时，第 3 步改用 `--skip-facts`，并按需重传 `--title` / `--composer`：
+首次跑通、尚无 facts 时，第 3 步改用 `--skip-facts`，并按需重传 `--title` / `--subtitle` / `--composer`：
 
 ```bash
 python scripts/review.py "score.pdf" --pages out/score/work/copisteria \

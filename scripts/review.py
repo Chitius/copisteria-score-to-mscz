@@ -69,6 +69,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--musescore", help="MuseScore executable")
     parser.add_argument("--python", help="interpreter for scorepipe")
     parser.add_argument("--title", help="title credit to inject into the reviewed score")
+    parser.add_argument(
+        "--subtitle", help="subtitle credit to inject into the reviewed score (printed under the title)"
+    )
     parser.add_argument("--composer", help="composer credit to inject into the reviewed score")
     parser.add_argument("--arranger", help="arranger credit to inject into the reviewed score")
     parser.add_argument("--compare-golden", help="compare the reviewed MusicXML with a golden file")
