@@ -1,6 +1,6 @@
-"""Batch 4b-2 regressions: cross-script interface drift and the page-probe tray of traps.
+"""Cross-script interface drift and the page-probe traps.
 
-Every test here failed against the audit's baseline for the reason in its docstring:
+Every test here failed before the fix named in its docstring:
 
 * ``scripts/review.py`` had no ``--arranger`` while ``scripts/convert.py`` did, so an arranger
   credit could only be delivered through the convert path.

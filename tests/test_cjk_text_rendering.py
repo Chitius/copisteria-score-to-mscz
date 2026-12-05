@@ -1,6 +1,6 @@
-"""Batch 6: the cover/TOC and the confidence heat map draw CJK text run by run.
+"""The cover/TOC and the confidence heat map draw CJK text run by run.
 
-Batch 5 taught the comparison captions to pick a face per script run.  Two places still chose one
+The comparison captions pick a face per script run.  Two places still chose one
 face for a whole string: the cover, the contents table and the packet footer in
 ``proof_sheet.pdf`` (one ``_font`` per string, or a whole-row face handed to every cell), and
 ``confidence.paint``, whose ``_font(size)`` never received the text at all and therefore always

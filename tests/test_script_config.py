@@ -1,4 +1,4 @@
-"""Regression tests for the operator-script batches: config priority, JSON output, accept subset.
+"""Regression tests for the operator scripts: config priority, JSON output, accept subset.
 
 Three audited defects live here:
 

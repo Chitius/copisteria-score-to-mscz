@@ -713,7 +713,7 @@ def test_pass_obeys_contract(name, factory):
 
 @pytest.mark.parametrize("name, factory", _fixture_cases())
 def test_pass_reports_its_own_state_change(name, factory):
-    """Batch 5-core: ``run_phase`` trusts ``PassResult.changed`` instead of re-hashing per pass.
+    """``run_phase`` trusts ``PassResult.changed`` instead of re-hashing per pass.
 
     The guard that used to run inside the pipeline (serialise the score before and after every
     pass to prove the tree moved) lives here now, and it is the stronger half of the pair: a

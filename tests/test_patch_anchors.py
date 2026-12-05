@@ -1,6 +1,6 @@
-"""Batch 3-P regressions: where ``notation_patches`` writes and what it retracts.
+"""Where ``notation_patches`` writes and what it retracts.
 
-Every case here failed before the batch 3-P fixes:
+Every case here failed before these fixes:
 
 * a same-beat hairpin inserted its stop *inside* a chord (``orphan-chord``);
 * ``_direction_insertion_index`` could land after the measure's right ``<barline>``, or inside a

@@ -1,4 +1,4 @@
-"""Batch 4c-1: hot-spot call counts, cache invalidation, and external-process robustness.
+"""Hot-spot call counts, cache invalidation, and external-process robustness.
 
 Every performance claim here is proven by **counting calls**, never by timing: the audit's
 hot spots are "the same work repeated N times", and a count is the only assertion that cannot
@@ -466,7 +466,7 @@ class RunPhaseHashTest(unittest.TestCase):
     def test_a_stable_round_serialises_only_for_the_passes_that_report_changes(self):
         doc = _synthetic_score(2)
         passes = [_CountingPass("one"), _CountingPass("two"), _CountingPass("three")]
-        # Batch 5-core: ``run_phase`` trusts a pass that reports ``changed == 0`` (the guard now
+        # ``run_phase`` trusts a pass that reports ``changed == 0`` (the guard now
         # lives in ``tests/test_pass_sanity.py``), so a quiet pass costs no serialisation at all:
         # the round-start hash answers for every one of them.  Was 3 passes + 1 = 4.
         self.assertEqual(self._hashes(doc, passes), 1, "1 round-start hash + 0 changed passes")

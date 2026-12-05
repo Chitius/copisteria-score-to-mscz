@@ -1,6 +1,6 @@
-"""Batch 4b-1: JSON Schema / Python validator alignment for facts and notation patches.
+"""JSON Schema / Python validator alignment for facts and notation patches.
 
-Every case here failed before the batch:
+Every case here failed before these fixes:
 
 * the 12 non-``clef``/``tuplet`` patch validators accepted ``page`` *or* ``bbox`` *or* ``crop``,
   so a patch with a page number and no printed evidence passed validation; ``ottava`` did not

@@ -1,6 +1,6 @@
-"""Batch 4a-D3 regressions: console hardening, op list derivation, and the patch retraction trace.
+"""Console hardening, op-list derivation, and the patch retraction trace.
 
-Every case here failed before the batch 4a-D3 fixes except the op-coverage guard:
+Every case here failed before these fixes except the op-coverage guard:
 
 * ``scorepipe.cli.main`` never called ``harden_stdout()``, so a GBK console could raise
   ``UnicodeEncodeError`` on an unencodable CJK path/title;
@@ -30,7 +30,7 @@ from scorepipe.notation_patches import (
     apply_patches,
     validate_patches,
 )
-from test_b3_patches import bar, build, note, ottava, promote
+from test_patch_anchors import bar, build, note, ottava, promote
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 RETRACTED_LINE = "retracted ottava staff=1 number=1 m1b0-m1b1"
@@ -93,7 +93,7 @@ class PatchOpCoverageTest(_TempWorkMixin, unittest.TestCase):
 class RetractedSpanReportTest(_TempWorkMixin, unittest.TestCase):
     @staticmethod
     def _score_with_ottava():
-        """The ``test_b3_patches`` fixture plus one applied 8va over m1 beat 0-1."""
+        """The ``test_patch_anchors`` fixture plus one applied 8va over m1 beat 0-1."""
         doc = build(
             bar(1, "".join(note(step, 5, 4) for step in "CDEF"))
             + bar(2, note("G", 5, 16, note_type="whole"), attributes=False)

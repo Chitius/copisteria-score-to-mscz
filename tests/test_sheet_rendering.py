@@ -1,6 +1,6 @@
-"""Batch 4b-4: probabilities as JSON integers, render-page order, caption fonts, TOC pages.
+"""Probabilities as JSON integers, render-page order, caption fonts, TOC pages.
 
-Each test here pins one of the four medium-severity audit items in the visual/confidence path:
+Each test here pins one of the four medium-severity items in the visual/confidence path:
 a probability written back as ``0``/``1`` must still score, ``page-10`` must not sort before
 ``page-2``, a CJK caption must get a font that can draw it, and a contents list longer than one
 page must paginate instead of running off the canvas.
@@ -178,7 +178,7 @@ class CaptionFontTest(unittest.TestCase):
     def test_each_caption_run_is_measured_with_its_own_text(self):
         """A caption mixing Han and Hangul is drawn run by run, so each run reaches ``_font``.
 
-        Batch 5 replaced the single-face-per-caption call: no installed face covers both scripts,
+        The per-run caption drawing replaced the single-face call: no installed face covers both scripts,
         so the caption is cut into runs and each run picks its own face.  Asserting the whole
         caption string reaches ``_font`` would pin the behaviour that printed boxes.
         """

@@ -1,6 +1,6 @@
-"""Batch 4c-2: the de-duplication contract (env, note values, pitch, page order, spanners).
+"""The de-duplication contract (env, note values, pitch, page order, spanners).
 
-The audit found the same small helpers copied into 2-4 places each, and two of the copies had
+These helpers had been copied into 2-4 places each, and two of the copies had
 already drifted:
 
 * ``_default_env_file`` / ``load_env`` / ``_pick`` in ``preflight.py``, ``convert.py``,
@@ -34,7 +34,7 @@ from scorepipe.core.pitch import pitch_key, pitch_parts, unpitched_key
 from scorepipe.notation_patches import apply_patches, validate_patches, verify_patches
 from scorepipe.notation_patches.pedal import list_pedals
 from scorepipe.notation_patches.wedge import list_wedges
-from test_b3_patches import bar, build, note, pedal, promote, wedge
+from test_patch_anchors import bar, build, note, pedal, promote, wedge
 from support import TempCase as _TempCase, isolated_environment
 
 
@@ -368,7 +368,7 @@ class PageOrderTest(unittest.TestCase):
             self.assertEqual(page_sort_key(Path(name)), key)
 
     def test_the_old_render_rule_differed_and_the_new_one_wins(self):
-        """``proof_sheet.render`` used to look only after the last ``-`` (audit §四.2)."""
+        """``proof_sheet.render`` used to look only after the last ``-``."""
 
         def old_render_rule(path: Path) -> tuple[int, str]:
             stem = path.stem

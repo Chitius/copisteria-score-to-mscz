@@ -1,6 +1,6 @@
-"""Batch 5-core: the staff-offset cache, the trusted pass counter, and unreadable inputs.
+"""The staff-offset cache, the trusted pass counter, and unreadable inputs.
 
-Every performance claim is proven by counting calls, never by timing -- the hot spots this batch
+Every performance claim is proven by counting calls, never by timing -- the hot spots this change
 removes are "the same scan repeated per note" and "the same serialisation repeated per pass", and
 a count is the only assertion that cannot flake on a loaded machine.
 """

@@ -1,8 +1,8 @@
-"""Regression tests for batch 4b-3: the ``.mscx`` display layer, page-restore cursors, slur chains,
+"""Regression tests for the ``.mscx`` display layer, page-restore cursors, slur chains,
 the loader, line words and the review excerpt.
 
 The ``.mscx`` fixtures all carry the ``<Part><Staff>`` prefix a real MuseScore file starts with (see
-``tests/test_b3_mscx.py``): that metadata node is what makes ``root.iter('Staff')`` look at the
+``tests/test_mscx_engine.py``): that metadata node is what makes ``root.iter('Staff')`` look at the
 wrong element.
 """
 

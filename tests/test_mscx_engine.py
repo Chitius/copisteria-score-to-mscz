@@ -1,4 +1,4 @@
-"""Regression tests for batch 3-M: the ``.mscx`` engine and the display passes (issues 13-16).
+"""Regression tests for the ``.mscx`` engine and the display passes.
 
 Every fixture is a string constant and carries a ``<Part>`` prefix, because a real MuseScore
 ``.mscx`` starts with the instrument-metadata ``<Part>`` block before the score staves.  MuseScore

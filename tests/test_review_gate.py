@@ -1,6 +1,6 @@
-"""Regression tests for the Batch 2-A delivery-gate / review contract fixes.
+"""Regression tests for the delivery gate and the review contract.
 
-Three audited defects:
+Three defects this module pins:
 
 1. ``merge_agent_facts`` dropped ``producer.pdf_sha256`` / ``musicxml_sha256``, which silently
    disabled the "facts were produced for a different source PDF" gate;

@@ -1,4 +1,4 @@
-"""Batch 5: a caption that mixes CJK scripts is drawn run by run, one face per script.
+"""A caption that mixes CJK scripts is drawn run by run, one face per script.
 
 ``compose._font`` picks one face for a whole string, and no face installed on Windows covers both
 simplified Han and Hangul (Malgun boxes the Han, msyh has no Hangul).  A caption such as

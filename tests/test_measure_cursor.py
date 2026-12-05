@@ -1,14 +1,14 @@
-"""Batch 3-X2 regressions: MusicXML measure-cursor surgery and tie/slur conversion.
+"""MusicXML measure-cursor surgery and tie/slur conversion.
 
-Three audit findings are pinned here:
+Three findings are pinned here:
 
-* 17-d  deleting a middle voice block removed the *preceding* ``<backup>`` (which belongs to the
+* deleting a middle voice block removed the *preceding* ``<backup>`` (which belongs to the
   block before it) instead of the one that closes the deleted block, so every later voice slid by
   the difference and a longer block produced ``negative-cursor``;
-* 17-e  ``_tie_shaped_slurs_to_ties`` compared ``start.end`` with ``stop.onset`` without looking
+* ``_tie_shaped_slurs_to_ties`` compared ``start.end`` with ``stop.onset`` without looking
   at the measure numbers, so a slur across an empty measure could become a tie while a real
   tie-shaped slur over the barline was never converted;
-* 17-f  dropping a non-``<chord/>`` base note (with or without its chord members) left the cursor
+* dropping a non-``<chord/>`` base note (with or without its chord members) left the cursor
   one chord too far, which shifted the following voice or produced ``negative-cursor``.
 
 Every case asserts the resulting structure *and* that the read-only verifiers stay silent.
@@ -70,7 +70,7 @@ def serialized(doc) -> bytes:
 
 
 class MiddleVoiceBlockTest(unittest.TestCase):
-    """17-d: the ``<backup>`` that closes the deleted block is the one that must go."""
+    """The ``<backup>`` that closes the deleted block is the one that must go."""
 
     def test_deleting_the_middle_voice_keeps_the_last_voice_at_the_measure_start(self):
         body = (
@@ -153,7 +153,7 @@ class MiddleVoiceBlockTest(unittest.TestCase):
 
 
 class DeletedBaseNoteCursorTest(unittest.TestCase):
-    """17-f: dropping a base note (and its chord members) must give the cursor back."""
+    """Dropping a base note (and its chord members) must give the cursor back."""
 
     def test_dropping_a_duplicate_quarter_chord_keeps_the_second_voice_at_the_measure_start(self):
         chord = note("C", duration=4) + note("E", duration=4, chord=True) + note("G", duration=4, chord=True)
@@ -219,7 +219,7 @@ class DeletedBaseNoteCursorTest(unittest.TestCase):
 
 
 class TieShapedSlurScopeTest(unittest.TestCase):
-    """17-e: a tie has to be contiguous *in the same part*, not merely equal as numbers."""
+    """A tie has to be contiguous *in the same part*, not merely equal as numbers."""
 
     def test_a_contiguous_slur_inside_one_measure_becomes_a_tie(self):
         doc = build(measure(1, slurred("C", duration=8) + slurred("C", duration=8, kind="stop")))

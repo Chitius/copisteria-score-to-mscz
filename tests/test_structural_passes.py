@@ -1,4 +1,4 @@
-"""Batch 3-X1: the structural passes must respect pickup bars, staves and MusicXML order.
+"""The structural passes must respect pickup bars, staves and MusicXML order.
 
 Every case here failed before the fix it covers:
 

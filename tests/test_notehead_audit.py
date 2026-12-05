@@ -218,7 +218,7 @@ class NoteheadAuditTest(unittest.TestCase):
             pdf.write_bytes(b"%PDF-1.4")
             fake_pdftotext = work / "fake_pdftotext.py"
             fake_pdftotext.write_text("import sys\nprint('<page></page>')\n", encoding="utf-8")
-            # Run directly via python import to avoid batch wrapper complexity on Windows
+            # Run via a direct Python import to avoid shell-wrapper complexity on Windows
             fake_proc = subprocess.CompletedProcess(["pdftotext"], 0, stdout="<page></page>", stderr="")
             with (
                 patch("scorepipe.notehead_audit.shutil.which", return_value="pdftotext"),

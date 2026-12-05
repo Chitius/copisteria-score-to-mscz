@@ -1,6 +1,6 @@
-"""Batch 2-D regressions: legend corner, scan cell scaling, and detection/PDF unit mix-ups.
+"""Legend corner, scan cell scaling, and detection/PDF unit mix-ups.
 
-Each test here failed against the audit's baseline for the reason named in its docstring; they are
+Each test here failed before the fix named in its docstring; they are
 kept together so the three coordinate/layout defects stay one change.
 """
 
