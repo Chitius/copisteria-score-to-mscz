@@ -107,8 +107,9 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
             leading.append(child)
     by_staff: dict[str, list] = {}
     for event in events:
-        if event.rest:
-            continue
+        # A rest is music too: dropping it turned a printed quarter rest into an invisible
+        # ``<forward>`` and took its ``<notations>`` (a fermata, a tie) with it.  ``_staff_blocks``
+        # gives rests their own slot so they never become chord members.
         by_staff.setdefault(event.staff, []).append(event)
 
     contents: list[list[ElementTree.Element]] = []
@@ -182,36 +183,49 @@ def _staff_blocks(
     divisions: float,
     block_of: dict[int, list[ElementTree.Element]],
 ) -> list[list[ElementTree.Element]]:
-    """Build the non-overlapping voice layers of one staff and remember where each note landed."""
+    """Build the non-overlapping voice layers of one staff and remember where each note landed.
+
+    Rests are placed first at their own onset and never share a layer with a chord: a rest is not a
+    chord member, and a note standing at the same onset belongs to a different voice.
+    """
     layers: dict[tuple, list] = {}
     for event in staff_events:
         layers.setdefault((round(event.onset, 4), round(event.duration, 4)), []).append(event)
     voices: list[dict] = []
     for (onset, duration), group in sorted(layers.items()):
-        slot = next(
-            (voice for voice in voices if voice["end"] <= onset + 1e-6),
-            None,
-        )
-        if slot is None:
-            slot = {"end": 0.0, "elements": []}
-            voices.append(slot)
-        elements = slot["elements"]
-        if onset > slot["end"] + 1e-6:
-            forward = ElementTree.Element("forward")
-            ElementTree.SubElement(forward, "duration").text = str(
-                int(round((onset - slot["end"]) * divisions))
+        for chunk in (
+            [event for event in group if event.rest],
+            [event for event in group if not event.rest],
+        ):
+            if not chunk:
+                continue
+            slot = next(
+                (voice for voice in voices if voice["end"] <= onset + 1e-6),
+                None,
             )
-            elements.append(forward)
-        for position, event in enumerate(group):
-            element = event.element
-            chord = element.find("chord")
-            if position == 0 and chord is not None:
-                element.remove(chord)
-            elif position > 0 and chord is None:
-                element.insert(0, ElementTree.Element("chord"))
-            elements.append(element)
-            block_of[id(element)] = elements
-        slot["end"] = onset + duration
+            if slot is None:
+                slot = {"end": 0.0, "elements": []}
+                voices.append(slot)
+            elements = slot["elements"]
+            if onset > slot["end"] + 1e-6:
+                forward = ElementTree.Element("forward")
+                ElementTree.SubElement(forward, "duration").text = str(
+                    int(round((onset - slot["end"]) * divisions))
+                )
+                elements.append(forward)
+            for position, event in enumerate(chunk):
+                element = event.element
+                chord = element.find("chord")
+                if event.rest:
+                    if chord is not None:
+                        element.remove(chord)
+                elif position == 0 and chord is not None:
+                    element.remove(chord)
+                elif position > 0 and chord is None:
+                    element.insert(0, ElementTree.Element("chord"))
+                elements.append(element)
+                block_of[id(element)] = elements
+            slot["end"] = onset + duration
     for number, voice in enumerate(voices, start=1):
         for element in voice["elements"]:
             if element.tag != "note":

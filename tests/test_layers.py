@@ -80,6 +80,58 @@ class VoiceLayersTest(unittest.TestCase):
         self.assertEqual(end, 4.0)
         self.assertEqual(measure_lengths(doc, Context()), [])
 
+    def test_a_printed_rest_survives_the_rebuild_instead_of_becoming_an_invisible_forward(self):
+        """A rest is music: turning it into ``<forward>`` leaves a hole where the print has a rest."""
+        body = (
+            note("C", 4, 8)
+            + "<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>"
+            + note("D", 4, 4)
+            + "<backup><duration>16</duration></backup>"
+            + note("E", 3, 8)
+        )
+        doc = build(measure(1, body) + measure(2, note("G", 4, 16)))
+        run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
+
+        first = doc.measures()[0]
+        rests = [child for child in first.findall("note") if child.find("rest") is not None]
+        self.assertEqual(len(rests), 1, [child.tag for child in first])
+        self.assertEqual(rests[0].findtext("duration"), "4")
+        self.assertEqual(first.findall("forward"), [])
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
+    def test_a_rest_keeps_its_notations_through_the_rebuild(self):
+        body = (
+            note("C", 4, 8)
+            + "<note><rest/><notations><fermata/></notations><duration>4</duration>"
+            "<voice>1</voice><type>quarter</type></note>"
+            + note("D", 4, 4)
+            + "<backup><duration>16</duration></backup>"
+            + note("E", 3, 8)
+        )
+        doc = build(measure(1, body) + measure(2, note("G", 4, 16)))
+        run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
+
+        first = doc.measures()[0]
+        rests = [child for child in first.findall("note") if child.find("rest") is not None]
+        self.assertEqual(len(rests), 1)
+        self.assertIsNotNone(rests[0].find("notations/fermata"), "the fermata was dropped")
+
+    def test_a_rest_never_becomes_a_chord_member(self):
+        """A rest and a note at the same onset are two voices, not a chord containing a rest."""
+        body = (
+            "<note><rest/><duration>16</duration><voice>1</voice><type>whole</type></note>"
+            + "<backup><duration>16</duration></backup>"
+            + note("C", 5, 16)
+        )
+        doc = build(measure(1, body) + measure(2, note("G", 4, 16)))
+        run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
+
+        first = doc.measures()[0]
+        for child in first.findall("note"):
+            if child.find("rest") is not None:
+                self.assertIsNone(child.find("chord"), "a rest was turned into a chord member")
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
     def test_clean_measure_is_untouched(self):
         doc = build(measure(1, note("C", 4, 16)) + measure(2, note("G", 4, 16)))
         run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
