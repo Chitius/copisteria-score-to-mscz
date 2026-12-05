@@ -1384,6 +1384,19 @@ def _cmd_tuplets_audit(args: argparse.Namespace) -> int:
                 lines.append(f"  p{page['page']:02d}: measure numbers withheld (layout count mismatch)")
         text = "\n".join(lines) + "\n"
     _write_text(args.output, text)
+    if getattr(args, "emit_patches", None):
+        from scorepipe.tuplet_audit import propose_tuplet_patches
+
+        proposals = propose_tuplet_patches(report, args.musicxml)
+        path = Path(args.emit_patches)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(proposals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"patches: {len(proposals['patches'])} proposed, "
+            f"{len(proposals['skipped'])} skipped -> {path}"
+        )
     return 0
 
 
@@ -1738,6 +1751,14 @@ def main(argv: list[str] | None = None) -> int:
     p_tua.add_argument("--musicxml-dir", help="per-page OMR MusicXML (measure numbers from the score)")
     p_tua.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json barline detections")
     p_tua.add_argument("--printed-offset", type=int, default=0, help="delivered measure minus printed measure")
+    p_tua.add_argument(
+        "--emit-patches",
+        metavar="FILE",
+        help=(
+            "write ready tuplet patch proposals for the numerals whose bar already holds that many "
+            "equal notes (a run the OMR merged goes to 'skipped' with the counts a span-replace needs)"
+        ),
+    )
     p_tua.add_argument("--json", action="store_true", help="print the report as JSON")
     p_tua.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_tua.set_defaults(func=_cmd_tuplets_audit)

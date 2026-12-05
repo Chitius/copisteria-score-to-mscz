@@ -15,6 +15,7 @@ from scorepipe.tuplet_audit import (
     SYSTEM_MARGIN_PT,
     inside_music_area,
     is_tuplet_numeral,
+    propose_tuplet_patches,
     score_tuplet_measures,
     system_bands,
 )
@@ -77,6 +78,114 @@ class TupletAuditTest(unittest.TestCase):
         tmp.close()
         self.addCleanup(Path(tmp.name).unlink, missing_ok=True)
         self.assertEqual(score_tuplet_measures(Path(tmp.name)), {1: 1})
+
+
+def _plain_note(step: str, octave: int, *, duration: int = 1, voice: str = "1", staff: int = 1) -> str:
+    """A 16th at ``divisions=4`` (duration 1 = a quarter of a beat)."""
+    return (
+        f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+        f"<duration>{duration}</duration><voice>{voice}</voice><type>16th</type>"
+        f"<staff>{staff}</staff></note>"
+    )
+
+
+def _rest(duration: int = 1, *, voice: str = "1", staff: int = 1) -> str:
+    return (
+        f"<note><rest/><duration>{duration}</duration><voice>{voice}</voice>"
+        f"<type>16th</type><staff>{staff}</staff></note>"
+    )
+
+
+def _beat_measure(number: int, body: str) -> str:
+    return (
+        f'<measure number="{number}">'
+        "<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        f"{body}</measure>"
+    )
+
+
+def _write_score(tmp_dir: Path, part: str) -> Path:
+    path = tmp_dir / "score.musicxml"
+    path.write_text(f"{HEADER}<part id=\"P1\">{part}</part></score-partwise>", encoding="utf-8")
+    return path
+
+
+class TupletPatchTest(unittest.TestCase):
+    """``propose_tuplet_patches``: only a run the score already holds becomes a ``tuplet`` patch."""
+
+    def _report(self, **overrides) -> dict:
+        candidate = {
+            "page": 1,
+            "text": "5",
+            "bbox": [100.0, 40.0, 106.0, 50.0],
+            "measure": 1,
+            "beat": 0.625,
+            "staff": 1,
+            "staff_position": "above staff 1",
+            "state": "missing",
+            "score_tuplet_notes": 0,
+        }
+        candidate.update(overrides)
+        return {"source_pdf": "score.pdf", "candidates": [candidate]}
+
+    def test_a_bar_holding_the_numeral_notes_becomes_a_tuplet_patch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (
+                _plain_note("C", 5) + _plain_note("D", 5) + _plain_note("E", 5)
+                + _plain_note("F", 5) + _plain_note("G", 5) + _rest(11)
+            )
+            musicxml = _write_score(Path(tmp), _beat_measure(1, body))
+            result = propose_tuplet_patches(self._report(), musicxml)
+
+        self.assertEqual(result["skipped"], [])
+        self.assertEqual(len(result["patches"]), 1)
+        patch = result["patches"][0]
+        self.assertEqual(patch["op"], "tuplet")
+        self.assertEqual((patch["actual_notes"], patch["normal_notes"]), (5, 4))
+        self.assertEqual(patch["start"], {"measure": 1, "beat": 0.0, "pitch": "C5"})
+        self.assertEqual(patch["end"], {"measure": 1, "beat": 1.0, "pitch": "G5"})
+        self.assertEqual(patch["span_beats"], 1.0)
+        self.assertEqual(patch["status"], "proposed")
+        self.assertEqual(patch["voice"], "1")
+
+    def test_a_bar_with_a_different_note_count_is_reported_not_patched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = "".join(_plain_note("C", 5) for _ in range(6)) + _rest(10)
+            musicxml = _write_score(Path(tmp), _beat_measure(1, body))
+            result = propose_tuplet_patches(self._report(), musicxml)
+
+        self.assertEqual(result["patches"], [])
+        self.assertEqual(len(result["skipped"]), 1)
+        self.assertIn("span-replace", result["skipped"][0]["reason"])
+        self.assertEqual(result["skipped"][0]["notes_in_bar"], 6)
+
+    def test_a_numeral_far_from_every_run_is_not_matched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = "".join(_plain_note("C", 5) for _ in range(5)) + _rest(11)
+            musicxml = _write_score(Path(tmp), _beat_measure(1, body))
+            result = propose_tuplet_patches(self._report(beat=3.9), musicxml)
+
+        self.assertEqual(result["patches"], [])
+        self.assertIn("no run", result["skipped"][0]["reason"])
+
+    def test_a_rest_inside_the_run_breaks_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (
+                _plain_note("C", 5) + _plain_note("D", 5) + _rest(1)
+                + _plain_note("E", 5) + _plain_note("F", 5) + _plain_note("G", 5) + _rest(10)
+            )
+            musicxml = _write_score(Path(tmp), _beat_measure(1, body))
+            result = propose_tuplet_patches(self._report(), musicxml)
+
+        self.assertEqual(result["patches"], [])
+
+    def test_a_numeral_the_score_already_answers_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = "".join(_plain_note("C", 5) for _ in range(5)) + _rest(11)
+            musicxml = _write_score(Path(tmp), _beat_measure(1, body))
+            result = propose_tuplet_patches(self._report(state="present"), musicxml)
+
+        self.assertEqual((result["patches"], result["skipped"]), ([], []))
 
 
 class TupletNumeralPageFurnitureTest(unittest.TestCase):
