@@ -21,12 +21,22 @@ def _cell(value) -> str:
     return text.strip() or "-"
 
 
+def _claim_key(item: dict) -> tuple:
+    """Identity of one unresolved claim (the same bar can be open on two pages)."""
+    return (item.get("page"), item.get("measure"), str(item.get("reason") or item.get("note") or ""))
+
+
 def _rows(report: dict) -> list[tuple[str, str, str, str]]:
     """``(measure, kind, detail, where)`` for every defect the report records."""
     rows: list[tuple[str, str, str, str]] = []
+    accepted_keys = {
+        _claim_key(item)
+        for item in report.get("accepted_unresolved") or []
+        if isinstance(item, dict)
+    }
 
     for item in report.get("unresolved") or []:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or _claim_key(item) in accepted_keys:
             continue
         rows.append(
             (
@@ -34,6 +44,19 @@ def _rows(report: dict) -> list[tuple[str, str, str, str]]:
                 "unresolved",
                 item.get("reason") or item.get("note") or "",
                 "review-report.json › unresolved",
+            )
+        )
+
+    for item in report.get("accepted_unresolved") or []:
+        if not isinstance(item, dict):
+            continue
+        reason = item.get("accepted_reason") or "reviewed and left as printed"
+        rows.append(
+            (
+                f"m{item.get('measure')}" if item.get("measure") else f"p{item.get('page', '?')}",
+                "unresolved (accepted)",
+                f"{item.get('reason') or item.get('note') or ''} -- reviewer: {reason}",
+                "review-report.json › accepted_unresolved",
             )
         )
 
@@ -112,6 +135,7 @@ def build_known_defects(report: dict) -> str:
         f"- interim: {report.get('interim')}",
         f"- reviewed verifier codes: {', '.join(report.get('reviewed_verifier_codes') or []) or 'none'}",
         f"- accepted verifier findings: {len(accepted)}",
+        f"- accepted unresolved claims: {len(report.get('accepted_unresolved') or [])}",
         f"- overrides: {'; '.join(str(item) for item in overrides) or 'none'}",
         "",
     ]

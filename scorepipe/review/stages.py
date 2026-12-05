@@ -39,6 +39,8 @@ from .helpers import (
     _verifier_count,
     _write,
     pages_fingerprint,
+    parse_accepted_unresolved_specs,
+    resolve_accepted_unresolved,
 )
 
 
@@ -158,10 +160,27 @@ def prepare_facts_and_gates(
         if missing_pages:
             blockers.append(f"missing pages: {missing_pages}")
     if unresolved:
-        if args.allow_unresolved:
-            overrides.append(f"{len(unresolved)} unresolved claim(s)")
-        else:
-            blockers.append(f"{len(unresolved)} unresolved claim(s)")
+        accepted_unresolved, remaining_unresolved, unmatched_unresolved = resolve_accepted_unresolved(
+            parse_accepted_unresolved_specs(getattr(args, "accept_unresolved", None)),
+            unresolved,
+            reason=getattr(args, "accept_reason", None),
+        )
+        if unmatched_unresolved:
+            blockers.append(
+                "--accept-unresolved matched no open claim: " + ", ".join(unmatched_unresolved)
+            )
+        if accepted_unresolved:
+            findings.append(
+                f"{len(accepted_unresolved)} unresolved claim(s) accepted by a reviewer "
+                "(still listed in known-defects.md)"
+            )
+        if remaining_unresolved:
+            if args.allow_unresolved:
+                overrides.append(f"{len(remaining_unresolved)} unresolved claim(s)")
+            else:
+                blockers.append(f"{len(remaining_unresolved)} unresolved claim(s)")
+    else:
+        accepted_unresolved, remaining_unresolved = [], []
     proposed_corrections = [
         item for item in corrections if item.get("status") in (None, "proposed")
     ]
@@ -254,6 +273,8 @@ def prepare_facts_and_gates(
         "covered": covered,
         "missing_pages": missing_pages,
         "unresolved": unresolved,
+        "accepted_unresolved": accepted_unresolved,
+        "unresolved_remaining": remaining_unresolved,
         "corrections": corrections,
         "corrections_summary": {
             "proposed": len(proposed_corrections),

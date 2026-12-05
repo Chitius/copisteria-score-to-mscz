@@ -23,7 +23,9 @@ from .helpers import (
     load_accepted_verifier_file as load_accepted_verifier_file,
     measure_label as measure_label,
     pages_fingerprint as pages_fingerprint,
+    parse_accepted_unresolved_specs as parse_accepted_unresolved_specs,
     parse_accepted_verifier_specs as parse_accepted_verifier_specs,
+    resolve_accepted_unresolved as resolve_accepted_unresolved,
 )
 from .runner import run_review
 
@@ -34,6 +36,8 @@ __all__ = [
     "load_accepted_verifier_file",
     "measure_label",
     "pages_fingerprint",
+    "parse_accepted_unresolved_specs",
     "parse_accepted_verifier_specs",
+    "resolve_accepted_unresolved",
     "run_review",
 ]

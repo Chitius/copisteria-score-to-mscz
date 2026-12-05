@@ -238,6 +238,8 @@ def run_review(
         "facts_skipped": bool(args.skip_facts),
         "numbering": numbering,
         "unresolved": gated["unresolved"],
+        "accepted_unresolved": gated.get("accepted_unresolved") or [],
+        "unresolved_remaining": gated.get("unresolved_remaining") or [],
         "corrections": gated["corrections"],
         "corrections_summary": gated["corrections_summary"],
         "patch_count": len((gated["patch_payload"] or {}).get("patches") or []),
@@ -519,6 +521,8 @@ def run_review(
             "inferred_ties": report.get("inferred_ties") or {},
             "accepted_verifier_specs": report.get("accepted_verifier_specs") or [],
             "accepted_findings": report.get("accepted_findings") or [],
+            "accepted_unresolved": report.get("accepted_unresolved") or [],
+            "unresolved_remaining": report.get("unresolved_remaining") or [],
             "blockers": report.get("blockers") or [],
             "findings": report.get("findings") or [],
             "notices": report.get("notices") or [],
@@ -916,10 +920,13 @@ def _print_ready_state(report: dict) -> None:
     """
     print(f"review ready: {report['ready']}")
     overrides = report.get("overrides") or []
-    if report.get("interim") or overrides:
+    accepted = report.get("accepted_unresolved") or []
+    if report.get("interim") or overrides or accepted:
         suffix = ""
         if overrides:
             suffix = "  overrides: " + "; ".join(str(item) for item in overrides)
+        if accepted:
+            suffix += f"  accepted: {len(accepted)} unresolved claim(s)"
         print(f"state: interim={bool(report.get('interim'))}{suffix}")
 
 

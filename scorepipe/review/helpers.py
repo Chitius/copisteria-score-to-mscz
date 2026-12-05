@@ -496,6 +496,105 @@ def load_accepted_verifier_file(
     return specs, reasons
 
 
+def parse_accepted_unresolved_specs(
+    raw_specs: list[str] | tuple[str, ...] | None,
+) -> list[tuple[int, int | None]]:
+    """Parse ``<measure>[:<page>]`` entries (``53``, ``m53``, ``53:2``) into ``(measure, page)``.
+
+    A page is optional because most scores have one unresolved claim per measure; it is accepted
+    because an unreadable bar that runs across a spread can be unresolved on two pages, and a
+    reviewer who looked at one of them must not clear the other.
+    """
+    if not raw_specs:
+        return []
+    parsed: list[tuple[int, int | None]] = []
+    seen: set[tuple[int, int | None]] = set()
+    for raw in raw_specs:
+        if raw is None:
+            continue
+        for token in str(raw).split(","):
+            entry = token.strip()
+            if not entry:
+                continue
+            _reject_wildcards(entry, "--accept-unresolved")
+            measure_text, _, page_text = entry.partition(":")
+            measure_text = measure_text.strip()
+            if measure_text[:1].lower() == "m":
+                measure_text = measure_text[1:]
+            try:
+                measure = int(measure_text)
+            except ValueError as exc:
+                raise ValueError(
+                    f"invalid --accept-unresolved entry {token!r}; expected <measure>[:<page>]"
+                ) from exc
+            if measure < 1:
+                raise ValueError(f"measure must be >= 1 in --accept-unresolved entry {token!r}")
+            page: int | None = None
+            if page_text.strip():
+                try:
+                    page = int(page_text.strip())
+                except ValueError as exc:
+                    raise ValueError(
+                        f"invalid page in --accept-unresolved entry {token!r}"
+                    ) from exc
+                if page < 1:
+                    raise ValueError(f"page must be >= 1 in --accept-unresolved entry {token!r}")
+            key = (measure, page)
+            if key not in seen:
+                seen.add(key)
+                parsed.append(key)
+    return parsed
+
+
+def _unresolved_key(claim: dict) -> tuple:
+    """How one unresolved claim is told apart from another (same bar on two pages differs)."""
+    return (
+        claim.get("page"),
+        claim.get("measure"),
+        str(claim.get("reason") or claim.get("note") or ""),
+    )
+
+
+def resolve_accepted_unresolved(
+    specs: list[tuple[int, int | None]] | None,
+    claims: list[dict] | None,
+    *,
+    reason: str | None = None,
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Split ``claims`` into ``(accepted, remaining, unmatched_specs)``.
+
+    A spec names a measure (optionally a page).  An accepted claim keeps its evidence and gains
+    ``accepted_reason``: what a reviewer looked at is part of the delivery's audit trail, not a
+    deletion of the finding.  A spec that matches nothing is returned instead of being ignored --
+    accepting ``m63`` on a score whose open claim is ``m53`` is a typo, and a silent no-op would
+    read as "accepted".
+    """
+    claims = [claim for claim in (claims or []) if isinstance(claim, dict)]
+    accepted_keys: set[tuple] = set()
+    accepted: list[dict] = []
+    unmatched: list[str] = []
+    for measure, page in specs or []:
+        matched = [
+            claim
+            for claim in claims
+            if claim.get("measure") == measure and (page is None or claim.get("page") == page)
+        ]
+        if not matched:
+            unmatched.append(f"{measure}:{page}" if page else str(measure))
+            continue
+        for claim in matched:
+            key = _unresolved_key(claim)
+            if key in accepted_keys:
+                continue
+            accepted_keys.add(key)
+            entry = dict(claim)
+            if reason:
+                entry["accepted_reason"] = reason
+            accepted.append(entry)
+    remaining = [claim for claim in claims if _unresolved_key(claim) not in accepted_keys]
+    return accepted, remaining, unmatched
+
+
 def collect_accepted_verifiers(
     raw_specs: list[str] | tuple[str, ...] | None,
     file_paths: list[str | Path] | tuple[str | Path, ...] | None,

@@ -271,6 +271,85 @@ class FixedPointGateTest(_ReviewHarness):
         self.assertIn("forced-truncation copy is not clean/complete", report["blockers"])
 
 
+class AcceptedUnresolvedGateTest(_ReviewHarness):
+    """An unresolvable claim can be accepted by a reviewer without branding the run interim."""
+
+    FACTS = {
+        "producer": {"name": "agent-visual", "pages": [1]},
+        "unresolved": [
+            {"page": 1, "measure": 42, "reason": "the scan is too faint to read this bar"}
+        ],
+    }
+
+    def test_an_unresolved_claim_blocks_by_default(self):
+        _code, report, _delivery, _outdir, _calls = self._run_review(facts_payload=self.FACTS)
+        self.assertFalse(report["ready"])
+        self.assertTrue(any("unresolved claim" in item for item in report["blockers"]))
+        self.assertEqual(report["accepted_unresolved"], [])
+
+    def test_accepting_it_keeps_the_delivery_complete_and_records_the_reason(self):
+        # The harness skips the mechanical baseline, so `interim` is already true for that; what
+        # acceptance must not do is add an override of its own.
+        baseline_interim = self._run_review(
+            facts_payload={"producer": {"name": "agent-visual", "pages": [1]}}
+        )[1]["interim"]
+        _code, report, delivery, outdir, _calls = self._run_review(
+            facts_payload=self.FACTS,
+            extra_args=(
+                "--accept-unresolved",
+                "42",
+                "--accept-reason",
+                "checked on the page: the bar is not printed",
+            ),
+        )
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertEqual(report["overrides"], [])
+        self.assertEqual(report["interim"], baseline_interim)
+        self.assertEqual(len(report["accepted_unresolved"]), 1)
+        claim = report["accepted_unresolved"][0]
+        self.assertEqual(claim["measure"], 42)
+        self.assertEqual(claim["reason"], self.FACTS["unresolved"][0]["reason"])
+        self.assertEqual(claim["accepted_reason"], "checked on the page: the bar is not printed")
+        self.assertEqual(report["unresolved_remaining"], [])
+        self.assertEqual(len(delivery["accepted_unresolved"]), 1)
+        defects = (outdir / "known-defects.md").read_text(encoding="utf-8")
+        self.assertIn("unresolved (accepted)", defects)
+        self.assertIn("checked on the page: the bar is not printed", defects)
+
+    def test_allow_unresolved_still_records_an_override(self):
+        _code, report, _delivery, _outdir, _calls = self._run_review(
+            facts_payload=self.FACTS, extra_args=("--allow-unresolved",)
+        )
+        self.assertTrue(report["ready"], report["blockers"])
+        self.assertEqual(report["overrides"], ["1 unresolved claim(s)"])
+        self.assertEqual(report["accepted_unresolved"], [])
+
+    def test_a_spec_that_matches_no_open_claim_is_a_blocker(self):
+        _code, report, _delivery, _outdir, _calls = self._run_review(
+            facts_payload=self.FACTS,
+            extra_args=("--accept-unresolved", "63"),
+        )
+        self.assertFalse(report["ready"])
+        self.assertTrue(
+            any("matched no open claim" in item for item in report["blockers"]),
+            report["blockers"],
+        )
+
+    def test_accepting_still_leaves_other_claims_open(self):
+        facts = {
+            "producer": {"name": "agent-visual", "pages": [1]},
+            "unresolved": [
+                {"page": 1, "measure": 42, "reason": "faint"},
+                {"page": 1, "measure": 43, "reason": "clipped at the margin"},
+            ],
+        }
+        _code, report, _delivery, _outdir, _calls = self._run_review(
+            facts_payload=facts, extra_args=("--accept-unresolved", "42")
+        )
+        self.assertFalse(report["ready"])
+        self.assertEqual([claim["measure"] for claim in report["unresolved_remaining"]], [43])
+
+
 class DeliveryEvidenceGateTest(_ReviewHarness):
     def test_renderer_zero_without_pdf_is_a_blocker(self):
         code, report, _delivery, _outdir, _calls = self._run_review(write_render=False)

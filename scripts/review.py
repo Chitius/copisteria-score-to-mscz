@@ -45,6 +45,7 @@ from scorepipe.review import (  # noqa: E402
     _timing as _timing,
     _timing_report as _timing_report,
     collect_accepted_verifiers,
+    parse_accepted_unresolved_specs,
     run_review,
 )
 
@@ -89,7 +90,22 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--accept-reason",
-        help="human rationale recorded alongside --accept-verifier in accepted_findings",
+        help=(
+            "human rationale recorded alongside --accept-verifier and --accept-unresolved "
+            "entries"
+        ),
+    )
+    parser.add_argument(
+        "--accept-unresolved",
+        action="append",
+        default=[],
+        metavar="MEASURE[:PAGE][,...]",
+        help=(
+            "accept a visually checked but truly unresolvable facts claim (for example 53 or "
+            "53:2 for the claim on page 2).  The claim keeps its evidence and is recorded in "
+            "accepted_unresolved; the delivery stays complete_with_issues instead of becoming "
+            "interim for it"
+        ),
     )
     parser.add_argument(
         "--accept-verifier-file",
@@ -254,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     _apply_presets(args)
     try:
         collect_accepted_verifiers(args.accept_verifier, args.accept_verifier_file)
+        parse_accepted_unresolved_specs(args.accept_unresolved)
     except ValueError as exc:
         parser.error(str(exc))
 
