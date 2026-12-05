@@ -30,7 +30,7 @@ from .notation_patches import (
     verify_patches,
 )
 from .omr import run_omr
-from .passes import DISPLAY_PASSES, INJECT_PASSES, STRUCTURAL_PASSES
+from .passes import DISPLAY_PASSES, INJECT_PASSES, NUMBER_OCTAVE_SHIFTS, STRUCTURAL_PASSES
 from .producers import resolve as resolve_producer
 from .review_excerpt import check_source_hashes, sha256_file
 
@@ -386,6 +386,23 @@ def _run(argv: list[str] | None = None) -> int:
         changed = apply_patches(doc, direction_payload, trace=patch_trace)
         print(f"patches: {changed} direction change(s)")
         if changed:
+            # Direction patches land after the structural fixpoint, so the octave-shift numbers
+            # they picked (`max + 1`) never went through the recycling pass.  Run it once here:
+            # MuseScore tracks the open spans in a fixed table of 16 and silently skips the pitch
+            # fold for a number above it -- a score with a handful of brackets plus a few patches
+            # can walk past that limit.  The pass is idempotent and writes nothing but `<number>`.
+            renumbered = NUMBER_OCTAVE_SHIFTS.run(doc, ctx)
+            if renumbered.changed:
+                report.analysis.append(
+                    {
+                        "phase": "patches",
+                        "pass": NUMBER_OCTAVE_SHIFTS.spec.name,
+                        "notes": [
+                            f"renumbered {renumbered.changed} octave-shift direction(s) after the "
+                            "patches were applied"
+                        ],
+                    }
+                )
             report.verifier = [
                 violation for verifier in VERIFIERS for violation in verifier(doc, ctx)
             ]

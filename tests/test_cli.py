@@ -9,6 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 from scorepipe.cli import main
 from scorepipe.core.invariants import Violation
@@ -296,6 +297,83 @@ class CliTest(unittest.TestCase):
         self.assertEqual(bad_code, 1)
         bad_payload = json.loads(bad_report.read_text(encoding="utf-8"))
         self.assertTrue(any(v["code"] == "direction-conflict" for v in bad_payload["verifier"]))
+
+    def test_ottava_patch_is_renumbered_after_the_pipeline(self):
+        """Direction patches land after the fixpoint, so their numbering must be recycled too.
+
+        A patch picks ``max + 1`` for its octave shift.  MuseScore tracks the open spans in a fixed
+        table and silently drops the pitch fold above it, so the CLI runs the recycling pass once
+        more after the patches: here the patched span reuses the free slot 1 instead of keeping 2.
+        """
+        work = self._work()
+        source = work / "eight-va.musicxml"
+        source.write_text(
+            """
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <direction placement="above">
+        <direction-type><octave-shift type="down" size="8" number="1"/></direction-type>
+        <staff>1</staff>
+      </direction>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+      <direction placement="above">
+        <direction-type><octave-shift type="stop" size="8" number="1"/></direction-type>
+        <staff>1</staff>
+      </direction>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+    </measure>
+  </part>
+</score-partwise>
+""".strip(),
+            encoding="utf-8",
+        )
+        patch_path = work / "add-ottava.json"
+        patch_path.write_text(
+            json.dumps(
+                {
+                    "patches": [
+                        {
+                            "op": "ottava",
+                            "subtype": "8va",
+                            "staff": 1,
+                            "start": {"measure": 2, "beat": 0},
+                            "end": {"measure": 2, "beat": 4},
+                            "status": "accepted",
+                            "accepted_by": "reviewer",
+                            "page": 1,
+                            "bbox": [10, 20, 30, 40],
+                            "evidence": "printed 8va over m2",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        out_xml = work / "out.musicxml"
+        out_report = work / "report.json"
+        code = main(
+            [
+                str(source),
+                "--patches",
+                str(patch_path),
+                "-o",
+                str(out_xml),
+                "--report",
+                str(out_report),
+            ]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out_report.read_text(encoding="utf-8"))["verifier"], [])
+        numbers = [
+            element.get("number")
+            for element in ElementTree.parse(str(out_xml)).getroot().iter("octave-shift")
+        ]
+        self.assertEqual(numbers, ["1", "1", "1", "1"], "the patched span reuses the freed slot")
 
     def test_mscz_rejects_options_the_display_branch_would_ignore(self):
         work = self._work()
