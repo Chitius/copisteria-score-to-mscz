@@ -67,6 +67,14 @@ Explicit overrides for an interim review:
 Overrides do not remove the items from the report. A `ready: true` report still lists what was
 overridden; do not present it as a fully reviewed delivery.
 
+A claim that a reviewer checked and *cannot* be resolved (a bar the scan genuinely does not let
+anyone read) is not an override: `--accept-unresolved <measure>[:<page>][,...]` together with
+`--accept-reason "<rationale>"` records it in `accepted_unresolved`, keeps its evidence, and lists it
+in `known-defects.md` as "unresolved (accepted)". The run stays `ready: true` without becoming
+interim for that claim; claims that were not accepted still block (or override with
+`--allow-unresolved`). A spec that matches no open claim is itself a blocker, because accepting
+`m63` on a score whose open claim is `m53` is a typo, and a silent no-op would read as "accepted".
+
 To explicitly accept a specific human-verified verifier finding (such as a source-inherent incomplete bar) without hiding it, pass `--accept-verifier <measure:code>[,...]` together with `--accept-reason "<rationale>"`, or pass `--accept-verifier-file <path>` (a JSON or text file of explicit `measure:code` entries and per-entry reasons; wildcards are rejected). Accepted findings are recorded in `review-report.json` under `accepted_findings`. Note that chord-member written-type/dot/ratio disagreements are reported under `chord-member-mismatch` rather than `tuplet-structure`. Pass `--reuse-mechanical` to reuse an existing mechanical baseline when input page hashes and flags match (rebuilding automatically if stale). If the final measure ends early across all voices, pass `--pad-last-measure` when padding the final bar is appropriate.
 
 ### Pagination from the scan

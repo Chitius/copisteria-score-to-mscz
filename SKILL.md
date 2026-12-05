@@ -184,7 +184,7 @@ python scripts/review.py "score.pdf" --pages path/to/omr-pages \
 ```
 
 缺页、`unresolved`、proposed correction 或 patch 校验失败会默认阻断 reviewed pipeline。
-`--allow-unresolved` / `--allow-corrections` 只用于临时试跑，覆盖项仍留在报告中。
+`--allow-unresolved` / `--allow-corrections` 只用于临时试跑，覆盖项仍留在报告中。若某条 `unresolved` 经人工看过原页确认“这处确实无法从扫描件读出”，用 `--accept-unresolved <小节>[:<页>] --accept-reason "<理由>"` 接受它：条目保留原证据并记录进 `accepted_unresolved`，`known-defects.md` 标为 “unresolved (accepted)”，交付仍 `ready` 且不再因为这一条被打成 interim；未被接受的未决项照旧阻断。选择器匹配不到任何未决项会直接报错（防止把 `m63` 的笔误当成已接受）。
 若某条 verifier finding 已由人工核对确认属于原谱自身特性或已知可接受尾差，可用 `--accept-verifier <measure:code>[,...]` 与 `--accept-reason "<原因>"` 显式记入 `review-report.json` 的 `accepted_findings`；若末小节所有声部均提前结束，可按需传 `--pad-last-measure`。
 
 review 自动生成两类辅助图：
