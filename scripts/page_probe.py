@@ -67,6 +67,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
 )
 from scorepipe.cliargs import NoAbbrevArgumentParser, parse_args  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.delivery_context import load_delivery_context  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.core.ink import PROBE_INK  # noqa: E402
 from scorepipe.core.mscz import MsczArchive  # noqa: E402
@@ -159,7 +160,12 @@ def _add_page_source_args(
 ) -> None:
     src = parser.add_mutually_exclusive_group(required=required)
     src.add_argument("--image", help="path to page PNG")
-    src.add_argument("--pages-dir", help="directory containing page-N.png / source-N.png / *_pNN.png")
+    src.add_argument(
+        "--images-dir",
+        "--pages-dir",
+        dest="pages_dir",
+        help="directory of page images (page-N.png / source-N.png / *_pNN.png)",
+    )
     parser.add_argument(
         "--page",
         type=int,
@@ -303,7 +309,7 @@ def _crop_delivered_measure(args: argparse.Namespace) -> int:
 def _cmd_atlas(args: argparse.Namespace) -> int:
     from scorepipe.proof_sheet.svg import render_atlas
 
-    atlas = render_atlas(args.render_dir, pages_dir=args.pages_dir)
+    atlas = render_atlas(args.render_dir, pages_dir=args.page_xml_dir)
     if args.json:
         text = json.dumps(atlas, ensure_ascii=False, indent=2) + "\n"
     else:
@@ -519,8 +525,8 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
     page_range: list[int] | None = None
     if page_num is None and not args.measures:
         raise ValueError("excerpt requires --measures and/or --page")
-    if page_num is not None and args.pages_dir:
-        ranges = page_measure_ranges(args.pages_dir)
+    if page_num is not None and args.page_xml_dir:
+        ranges = page_measure_ranges(args.page_xml_dir)
         entry = next((item for item in ranges if item["page"] == page_num), None)
         if entry is None:
             raise RuntimeError(f"page {page_num} out of range 1..{len(ranges)}")
@@ -529,7 +535,9 @@ def _cmd_excerpt(args: argparse.Namespace) -> int:
         start_measure, end_measure = _parse_measure_range(args.measures)
     else:
         if page_range is None:
-            raise RuntimeError("--page without --measures requires --pages-dir to resolve page measure boundaries")
+            raise RuntimeError(
+                "--page without --measures requires --page-xml-dir to resolve page measure boundaries"
+            )
         start_measure, end_measure = page_range[0], page_range[1]
 
     excerpt = extract_review_excerpt(
@@ -762,7 +770,7 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
     report = audit_pdf_noteheads(
         args.pdf,
         musicxml_path=args.musicxml,
-        pages_dir=args.pages_dir,
+        pages_dir=args.page_xml_dir,
         pdftotext=args.pdftotext,
         dets_dir=args.dets_dir,
     )
@@ -964,7 +972,7 @@ def _glyph_layouts(args: argparse.Namespace, report: dict) -> dict[int, object]:
 
 def _cmd_survey(args: argparse.Namespace) -> int:
     doc = Document.load(args.musicxml)
-    data = score_survey(doc, pages_dir=args.pages_dir, part_id=args.part)
+    data = score_survey(doc, pages_dir=args.page_xml_dir, part_id=args.part)
     if args.json:
         text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     else:
@@ -1400,6 +1408,14 @@ def main(argv: list[str] | None = None) -> int:
             "subcommand, including those without their own -o). A .json name implies --json."
         ),
     )
+    parser.add_argument(
+        "--run",
+        metavar="DIR",
+        help=(
+            "delivery directory: fill every path this subcommand accepts from its delivery.json "
+            "(and the standard work/ layout). An explicit flag still wins."
+        ),
+    )
 
     p_crop = sub.add_parser("crop", help="crop a coordinate box or 1-based system from a page PNG")
     _add_page_source_args(p_crop, required=False)
@@ -1421,7 +1437,12 @@ def main(argv: list[str] | None = None) -> int:
         help="measure boxes of the delivered score's paginated render (the proof sheets' _render/_score directory)",
     )
     p_atlas.add_argument("--render-dir", required=True, help="directory holding *_svg-N.svg and *_render-N.png")
-    p_atlas.add_argument("--pages-dir", help="optional per-page OMR MusicXML directory, to check each page's cell count")
+    p_atlas.add_argument(
+        "--page-xml-dir",
+        "--pages-dir",
+        dest="page_xml_dir",
+        help="optional per-page OMR MusicXML directory, to check each page's cell count",
+    )
     p_atlas.add_argument("--json", action="store_true")
     p_atlas.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_atlas.set_defaults(func=_cmd_atlas)
@@ -1522,8 +1543,13 @@ def main(argv: list[str] | None = None) -> int:
     p_exc = sub.add_parser("excerpt", help="export a <review> MusicXML excerpt for a page or measure range")
     p_exc.add_argument("--musicxml", required=True, help="merged/repaired score.musicxml")
     p_exc.add_argument("--measures", help="single measure N or inclusive range A-B")
-    p_exc.add_argument("--page", type=int, help="1-based page number (requires --pages-dir when --measures is omitted)")
-    p_exc.add_argument("--pages-dir", help="directory of per-page OMR MusicXML files")
+    p_exc.add_argument("--page", type=int, help="1-based page number (requires --page-xml-dir when --measures is omitted)")
+    p_exc.add_argument(
+        "--page-xml-dir",
+        "--pages-dir",
+        dest="page_xml_dir",
+        help="directory of per-page OMR MusicXML files",
+    )
     p_exc.add_argument("--pdf", help="optional source PDF for source_pdf_sha256")
     p_exc.add_argument("--part", help="optional part id (default: first part)")
     p_exc.add_argument("--summary", action="store_true", help="print compact measure summary instead of XML")
@@ -1548,7 +1574,13 @@ def main(argv: list[str] | None = None) -> int:
         help="compare printed 8va/8vb brackets (vector PDF) with the score's own octave shifts",
     )
     p_ott.add_argument("--pdf", required=True, help="source PDF (vector export with a text layer)")
-    p_ott.add_argument("--pages-dir", required=True, help="page images directory (agent_facts prepare)")
+    p_ott.add_argument(
+        "--images-dir",
+        "--pages-dir",
+        dest="pages_dir",
+        required=True,
+        help="page images directory (agent_facts prepare)",
+    )
     p_ott.add_argument("--musicxml", required=True, help="repaired score.musicxml")
     p_ott.add_argument("--musicxml-dir", help="per-page OMR MusicXML (measure numbers from the score)")
     p_ott.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json barline detections")
@@ -1570,7 +1602,13 @@ def main(argv: list[str] | None = None) -> int:
         help="compare printed tuplet numerals (3/5/6/7/9/11/13) with the score's own tuplets",
     )
     p_tua.add_argument("--pdf", required=True, help="source PDF (vector export with a text layer)")
-    p_tua.add_argument("--pages-dir", required=True, help="page images directory (agent_facts prepare)")
+    p_tua.add_argument(
+        "--images-dir",
+        "--pages-dir",
+        dest="pages_dir",
+        required=True,
+        help="page images directory (agent_facts prepare)",
+    )
     p_tua.add_argument("--musicxml", required=True, help="repaired score.musicxml")
     p_tua.add_argument("--musicxml-dir", help="per-page OMR MusicXML (measure numbers from the score)")
     p_tua.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json barline detections")
@@ -1634,7 +1672,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_nh.add_argument("--pdf", required=True, help="source PDF")
     p_nh.add_argument("--musicxml", help="optional MusicXML to compare pitched note counts")
-    p_nh.add_argument("--pages-dir", help="optional per-page OMR XML directory for per-page mapping")
+    p_nh.add_argument(
+        "--page-xml-dir",
+        "--pages-dir",
+        dest="page_xml_dir",
+        help="optional per-page OMR XML directory for per-page mapping",
+    )
     p_nh.add_argument(
         "--dets-dir",
         help="optional directory with the OMR detection JSON (*_pNN.dets_*.json): pairs every "
@@ -1678,7 +1721,12 @@ def main(argv: list[str] | None = None) -> int:
         help="compact whole-score overview: parts, meters, keys, directions, octave-shifts, tuplets",
     )
     p_survey.add_argument("--musicxml", required=True, help="MusicXML score")
-    p_survey.add_argument("--pages-dir", help="optional directory of per-page OMR MusicXML files")
+    p_survey.add_argument(
+        "--page-xml-dir",
+        "--pages-dir",
+        dest="page_xml_dir",
+        help="optional directory of per-page OMR MusicXML files",
+    )
     p_survey.add_argument("--part", help="optional part id (default: first part)")
     p_survey.add_argument("--json", action="store_true", help="print the survey as JSON")
     p_survey.add_argument("-o", "--output", help="write output to file instead of stdout")
@@ -1759,7 +1807,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_triage.add_argument("--musicxml", required=True, help="repaired score.musicxml")
     p_triage.add_argument("--outdir", "-o", required=True, help="output directory for triage packets & manifest.json")
-    p_triage.add_argument("--pages-dir", help="source page PNG directory (e.g. review/facts or work/pages)")
+    p_triage.add_argument(
+        "--images-dir",
+        "--pages-dir",
+        dest="pages_dir",
+        help="source page PNG directory (e.g. review/facts or work/pages)",
+    )
     p_triage.add_argument("--musicxml-dir", help="per-page OMR MusicXML directory (for global measure-to-page mapping)")
     p_triage.add_argument("--dets-dir", help="optional OMR detection JSON directory")
     p_triage.add_argument("--sheets-dir", help="review/sheets directory (reads red/yellow/length issues and panel crops)")
@@ -1773,6 +1826,13 @@ def main(argv: list[str] | None = None) -> int:
     p_triage.add_argument("--dpi", type=float, default=None)
     p_triage.add_argument("--json", action="store_true", help="print manifest.json to stdout")
     p_triage.set_defaults(func=_cmd_triage)
+
+    argv = list(sys.argv[1:] if argv is None else argv)
+    run_dir = _take_run_argument(argv)
+    if run_dir:
+        context = load_delivery_context(run_dir)
+        print(context.describe(), file=sys.stderr)
+        _inject_run_paths(argv, sub, context)
 
     args = parse_args(parser, argv)
     capture = getattr(args, "capture_output", None)
@@ -1792,6 +1852,78 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {out}")
         return code
     return _run_command(args)
+
+
+#: The paths a delivery manifest can answer, and the option each subcommand spells them with.
+#: A command that does not take one of these simply never receives it.
+_RUN_INJECTABLE = (
+    ("musicxml", "--musicxml"),
+    ("pdf", "--pdf"),
+    ("page_xml_dir", "--page-xml-dir"),
+    ("page_xml_dir", "--musicxml-dir"),
+    ("images_dir", "--images-dir"),
+    ("images_dir", "--pages-dir"),
+    ("dets_dir", "--dets-dir"),
+    ("mscz", "--mscz"),
+    ("report", "--report"),
+)
+
+#: Options that already pick a page source on their own: filling the directory would be a second,
+#: conflicting answer to the same question.
+_RUN_CONFLICTS = {"--images-dir": ("--image",)}
+
+
+def _take_run_argument(argv: list[str]) -> str | None:
+    """Remove ``--run DIR`` / ``--run=DIR`` from ``argv`` and return ``DIR``.
+
+    Dropped from the vector so the option works on either side of the subcommand (``page_probe.py
+    --run out survey`` and ``page_probe.py survey --run out``); the paths it resolves are appended
+    to ``argv`` afterwards, which is what satisfies each subcommand's own required flags.
+    """
+    value: str | None = None
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--run" and index + 1 < len(argv):
+            value = argv[index + 1]
+            del argv[index : index + 2]
+            continue
+        if token.startswith("--run="):
+            value = token.split("=", 1)[1]
+            del argv[index]
+            continue
+        index += 1
+    return value
+
+
+def _inject_run_paths(
+    argv: list[str], sub: "argparse._SubParsersAction", context
+) -> None:
+    """Append the delivery paths ``args.command`` accepts but ``argv`` does not spell out."""
+    command = next((token for token in argv if token in sub.choices), None)
+    if command is None:
+        return
+    parser = sub.choices[command]
+    given = {
+        option
+        for action in parser._actions  # noqa: SLF001 - argparse has no public inventory
+        for option in action.option_strings
+        if option in argv or any(token.startswith(option + "=") for token in argv)
+    }
+    for field, option in _RUN_INJECTABLE:
+        value = getattr(context, field, None)
+        if value is None or option in given:
+            continue
+        action = next(
+            (item for item in parser._actions if option in item.option_strings),  # noqa: SLF001
+            None,
+        )
+        if action is None:
+            continue
+        if any(conflict in given for conflict in _RUN_CONFLICTS.get(option, ())):
+            continue
+        argv.extend([option, str(value)])
+        given.update(action.option_strings)
 
 
 def _require_json_capture(args: argparse.Namespace, capture: str) -> None:
@@ -1825,7 +1957,7 @@ def _run_command(args: argparse.Namespace) -> int:
         # A missing --page in a multi-page directory is a usage error (2), not a failed probe.
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

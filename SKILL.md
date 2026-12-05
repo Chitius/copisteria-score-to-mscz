@@ -126,8 +126,8 @@ python scripts/agent_facts.py prepare --pdf "score.pdf" --outdir review/facts
 python scripts/agent_facts.py draft --pdf "score.pdf" --pages-dir review/facts --dets-dir out/score/work/pages \
   --musicxml-dir out/score/work/copisteria --musicxml out/score/score.musicxml --printed-offset 1 -o review/facts/draft.json
 # 写 dynamic/ottava/pedal/wedge patch 前先用 survey/directions/spanners 反查 OMR 是否已写出，避免重复注入
-python scripts/page_probe.py survey --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria
-python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --pages-dir out/score/work/copisteria --page 1 --summary
+python scripts/page_probe.py survey --musicxml out/score/score.musicxml --page-xml-dir out/score/work/copisteria
+python scripts/page_probe.py excerpt --musicxml out/score/score.musicxml --page-xml-dir out/score/work/copisteria --page 1 --summary
 python scripts/page_probe.py systems --pages-dir review/facts --page 1 --json
 # 先列出本页每个系统的小节格与编号，再把文字层/检出框的坐标放进去定位（矢量 PDF 加 --pdf 用印刷小节号锚定）
 python scripts/page_probe.py measures --pages-dir review/facts --page 1 --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria --pdf "score.pdf" --printed-offset 1

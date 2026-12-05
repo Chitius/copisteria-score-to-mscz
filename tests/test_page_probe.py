@@ -622,19 +622,49 @@ class PlaceCellTrustTest(unittest.TestCase):
 
 
 class PageProbeCommandLineContractTest(unittest.TestCase):
-    """The two traps that used to cost a full round trip each.
+    """The traps that used to cost a full round trip each.
 
-    Both are about a *silent* mismatch between what the caller typed and what the tool did: an
-    abbreviated option that bound to another flag, and a ``.json`` capture that held a human
-    report.  Neither is visible in the exit code, so each gets an assertion here.
+    Each one is a *silent* mismatch between what the caller typed and what the tool did: an
+    abbreviated option that bound to another flag, a ``.json`` capture that held a human report,
+    and a delivery whose paths had to be retyped (and mixed up) per command.  None is visible in
+    the exit code, so each gets an assertion here.
     """
 
-    def _page(self, work: Path) -> Path:
-        image = work / "page-1.png"
+    def _page(self, directory: Path) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        image = directory / "page-1.png"
         art = Image.new("RGB", (400, 300), "white")
         ImageDraw.Draw(art).rectangle([100, 80, 300, 220], fill="black")
         art.save(image)
         return image
+
+    def _delivery(self, root: Path) -> Path:
+        """A minimal delivery: manifest, page image + detections, page XML and merged score."""
+        pages = root / "work" / "pages"
+        self._page(pages)
+        (pages / "s_p01.dets_v7_1.json").write_text("[]", encoding="utf-8")
+        xml_dir = root / "work" / "copisteria"
+        xml_dir.mkdir(parents=True, exist_ok=True)
+        measure = (
+            '<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
+            "<duration>4</duration><type>whole</type></note></measure>"
+        )
+        page_xml = (
+            '<score-partwise><part-list><score-part id="P1"><part-name>P</part-name>'
+            f'</score-part></part-list><part id="P1">{measure}</part></score-partwise>'
+        )
+        (xml_dir / "s_p01.musicxml").write_text(page_xml, encoding="utf-8")
+        (root / "score.musicxml").write_text(page_xml, encoding="utf-8")
+        (root / "delivery.json").write_text(
+            json.dumps(
+                {
+                    "page_dir": str(xml_dir),
+                    "artifacts": {"musicxml": str(root / "score.musicxml")},
+                }
+            ),
+            encoding="utf-8",
+        )
+        return root
 
     def test_an_abbreviated_option_is_rejected_and_named(self):
         """``--musicxml`` is a real option of *another* subcommand; here it must not bind."""
@@ -701,6 +731,79 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         self.assertFalse(around["clipped"])
         self.assertAlmostEqual(around["bbox"][0], 100.0, delta=2.0)
         self.assertAlmostEqual(around["bbox"][2], 300.0, delta=2.0)
+
+    def test_run_fills_the_paths_a_command_accepts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._delivery(Path(tmp))
+            survey = subprocess.run(
+                [sys.executable, str(PAGE_PROBE), "survey", "--run", str(root), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            crop_out = root / "crop.png"
+            crop = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "crop",
+                    "--run",
+                    str(root),
+                    "--page",
+                    "1",
+                    "--bbox-space",
+                    "image-px",
+                    "--bbox",
+                    "0",
+                    "0",
+                    "10",
+                    "10",
+                    "-o",
+                    str(crop_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            crop_written = crop_out.is_file()
+        self.assertEqual(survey.returncode, 0, survey.stderr)
+        self.assertEqual(json.loads(survey.stdout)["measure_count"], 1)
+        self.assertEqual(crop.returncode, 0, crop.stderr)
+        self.assertTrue(crop_written, "the page image directory from --run must reach crop")
+
+    def test_the_run_option_works_before_the_subcommand(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._delivery(Path(tmp))
+            res = subprocess.run(
+                [sys.executable, str(PAGE_PROBE), "--run", str(root), "survey", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout)["measure_count"], 1)
+
+    def test_an_explicit_flag_beats_the_run_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._delivery(Path(tmp))
+            missing = root / "missing.musicxml"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "survey",
+                    "--run",
+                    str(root),
+                    "--musicxml",
+                    str(missing),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("missing.musicxml", res.stderr)
 
 
 if __name__ == "__main__":
