@@ -18,6 +18,12 @@ from scorepipe.passes import DISPLAY_PASSES, STRUCTURAL_PASSES
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 
+MSCX_ONE_MEASURE = (
+    '<museScore><Score><Staff id="1"><Measure>'
+    "<voice><Chord><durationType>whole</durationType><Note><pitch>60</pitch></Note></Chord></voice>"
+    "</Measure></Staff></Score></museScore>"
+)
+
 
 class PipelineTest(unittest.TestCase):
     def test_repairs_and_reaches_fixed_point(self):
@@ -121,6 +127,46 @@ class PipelineTest(unittest.TestCase):
         trace = []
         run_phase(doc, [DropTempo()], Context(), Phase.DISPLAY, trace=trace)
         self.assertEqual(trace[-1].deltas, {"Tempo": -1})
+
+    def test_unstable_phase_names_the_pass_that_keeps_editing(self):
+        # Without this note the only evidence of a pass that never settles is a per-round trace,
+        # so the reader has to diff rounds to find it (a real run burned two reviews that way).
+        from scorepipe.core.mscx import MsxcDocument
+        from scorepipe.core.pass_base import Kind, PassResult, PassSpec, Phase
+
+        class AlwaysEdits:
+            spec = PassSpec(
+                name="always_edits_for_test",
+                phase=Phase.DISPLAY,
+                kind=Kind.MECHANICAL,
+                owns=("test-always",),
+                description="report one edit every round",
+                measure="edits",
+            )
+
+            def run(self, doc, ctx):
+                return PassResult(changed=1)
+
+        doc = MsxcDocument(ElementTree.fromstring(MSCX_ONE_MEASURE))
+        notes: list[dict] = []
+        run_phase(doc, [AlwaysEdits()], Context(), Phase.DISPLAY, max_rounds=3, analysis=notes)
+        entry = next(item for item in notes if item["pass"] == "unstabilized")
+        self.assertEqual(entry["phase"], "display")
+        self.assertIn("always_edits_for_test", entry["notes"][0])
+
+    def test_stable_phase_writes_no_unstabilized_note(self):
+        from scorepipe.core.pass_base import Phase
+
+        notes: list[dict] = []
+        run_phase(
+            Document.load(FIXTURE),
+            STRUCTURAL_PASSES,
+            Context(),
+            Phase.STRUCTURAL,
+            max_rounds=32,
+            analysis=notes,
+        )
+        self.assertNotIn("unstabilized", [item.get("pass") for item in notes])
 
 
 if __name__ == "__main__":

@@ -160,10 +160,12 @@ def run_phase(
         trace = []
     state_hash = doc.state_hash()
     counts = trace_counts(doc)
+    last_changing: list[str] = []
     for round_number in range(1, max_rounds + 1):
         report.rounds = round_number
         before = state_hash
         round_changes = 0
+        last_changing = []
         for one_pass in passes:
             if one_pass.spec.phase != phase:
                 continue
@@ -176,6 +178,7 @@ def run_phase(
             if result.changed or result.notes:
                 deltas: dict[str, int] = {}
                 if result.changed:
+                    last_changing.append(one_pass.spec.name)
                     state_hash = doc.state_hash()
                     fresh = trace_counts(doc)
                     deltas = {
@@ -204,6 +207,14 @@ def run_phase(
         if round_changes == 0 and state_hash == before:
             report.stable = True
             break
+    if not report.stable and analysis is not None:
+        # A phase that never converges used to leave only per-round trace lines behind, so the
+        # reader had to diff rounds to learn *which* pass kept editing.  Name it once, in the
+        # report, next to the other advisories.
+        note = f"no fixed point after {report.rounds} round(s)"
+        if last_changing:
+            note += "; still changing in the last round: " + ", ".join(last_changing)
+        analysis.append({"phase": phase.value, "pass": "unstabilized", "notes": [note]})
     # analysis passes run once, after the mechanical loop, and are never allowed to mutate
     for one_pass in passes:
         if one_pass.spec.kind is not Kind.ANALYSIS or one_pass.spec.phase != phase:
