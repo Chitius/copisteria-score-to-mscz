@@ -606,5 +606,83 @@ class AddCorrectionTest(unittest.TestCase):
         self.assertEqual(self._pitches_at(doc, 1), [])
 
 
+class PitchCorrectionElementOrderTest(unittest.TestCase):
+    """A corrected note must still be schema-valid MusicXML, not only correct-sounding.
+
+    ``<accidental>`` is part of MusicXML's ``<note>`` *sequence*: after ``<type>``/``<dot>`` and
+    before ``<time-modification>``/``<staff>``/``<notations>``.  Appending it (the old behaviour)
+    produced a note the bundled MusicXML XSD rejects, and OMR notes carry ``<staff>``, so that was
+    the common case.
+    """
+
+    def _document(self, note_xml: str) -> Document:
+        return _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+            + note_xml
+            + "</measure>"
+        )
+
+    def _correction(self) -> dict:
+        return _correction(
+            **{
+                "kind": "pitch",
+                "measure": 1,
+                "beat": 0,
+                "staff": 1,
+                "voice": "1",
+                "from": "F4",
+                "to": "F#4",
+            }
+        )
+
+    def test_accidental_is_written_before_staff_and_notations(self):
+        doc = self._document(
+            '<note><pitch><step>F</step><octave>4</octave></pitch>'
+            "<duration>16</duration><voice>1</voice><type>whole</type>"
+            "<staff>1</staff><notations><fermata/></notations></note>"
+        )
+        corrections = [self._correction()]
+        self.assertEqual(validate_corrections(corrections, doc, require_acceptance=True), [])
+        self.assertEqual(apply_corrections(doc, corrections), 1)
+
+        note = doc.measures()[0].find("note")
+        tags = [child.tag for child in note]
+        self.assertIn("accidental", tags)
+        self.assertLess(tags.index("accidental"), tags.index("staff"))
+        self.assertLess(tags.index("accidental"), tags.index("notations"))
+        self.assertEqual(tags[-1], "notations", "nothing was appended after the tail group")
+
+    def test_a_misplaced_accidental_is_moved_not_duplicated(self):
+        doc = self._document(
+            '<note><pitch><step>F</step><octave>4</octave></pitch>'
+            "<duration>16</duration><voice>1</voice><type>whole</type>"
+            "<staff>1</staff><accidental>sharp</accidental></note>"
+        )
+        self.assertEqual(apply_corrections(doc, [self._correction()]), 1)
+        note = doc.measures()[0].find("note")
+        tags = [child.tag for child in note]
+        self.assertEqual(tags.count("accidental"), 1)
+        self.assertLess(tags.index("accidental"), tags.index("staff"))
+
+    def test_corrected_note_validates_against_the_musicxml_schema(self):
+        doc = self._document(
+            '<note><pitch><step>F</step><octave>4</octave></pitch>'
+            "<duration>16</duration><voice>1</voice><type>whole</type>"
+            "<staff>1</staff><notations><fermata/></notations></note>"
+        )
+        self.assertEqual(apply_corrections(doc, [self._correction()]), 1)
+        try:
+            from lxml import etree
+
+            schema = etree.XMLSchema(
+                etree.parse(str(Path(__file__).parent / "fixtures" / "musicxml" / "sanity_schema.xsd"))
+            )
+            document = etree.fromstring(ElementTree.tostring(doc.root, encoding="utf-8"))
+            self.assertTrue(schema.validate(document), schema.error_log)
+        except ImportError:
+            pass
+
+
 if __name__ == "__main__":
     unittest.main()

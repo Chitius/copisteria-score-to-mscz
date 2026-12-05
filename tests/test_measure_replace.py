@@ -179,3 +179,156 @@ def test_measure_replace_survives_full_structural_inject_pipeline_cleanly():
     assert report.verifier == [], [f"{v.code} m{v.measure}: {v.detail}" for v in report.verifier]
     assert verify_corrections(doc, [corr]) == []
 
+
+# ---------------------------------------------------------------------------
+# Elements the rebuild does not generate itself.
+#
+# A rebuild re-emits the cursor stream (notes, backups, forwards).  Everything else in the bar --
+# chord symbols, figured bass, bookmarks, a mid-bar repeat barline -- has to be carried over, or the
+# correction silently changes the printed page.  The old classifier had no ``else``, so a whitelist
+# miss deleted the element without a word.
+# ---------------------------------------------------------------------------
+
+_EXTRAS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Song</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <harmony>
+        <root><root-step>C</root-step></root>
+        <kind text="maj7">major-seventh</kind>
+        <staff>1</staff>
+      </harmony>
+      <figured-bass>
+        <figure><figure-number>6</figure-number></figure>
+        <duration>2</duration>
+      </figured-bass>
+      <bookmark id="bm1"/>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <barline location="middle"/>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def _two_halves_correction() -> dict:
+    return {
+        "kind": "measure-replace",
+        "status": "accepted",
+        "measure": 1,
+        "beat": 0,
+        "staff": 1,
+        "page": 1,
+        "bbox": [10.0, 20.0, 30.0, 40.0],
+        "evidence": "the bar was retyped from the printed page",
+        "voices": [
+            {
+                "voice": "1",
+                "events": [
+                    {"pitch": "C5", "duration": "half"},
+                    {"pitch": "E5", "duration": "half"},
+                ],
+            }
+        ],
+    }
+
+
+def test_measure_replace_keeps_chord_symbols_figures_and_bookmarks():
+    doc = Document(ElementTree.fromstring(_EXTRAS_XML))
+    corr = _two_halves_correction()
+    assert validate_corrections([corr], doc, require_acceptance=True) == []
+    assert apply_corrections(doc, [corr]) == 1
+
+    measure = doc.parts()[0].find("measure")
+    harmony = measure.findall("harmony")
+    assert len(harmony) == 1, "the printed chord symbol was dropped by the rebuild"
+    assert harmony[0].findtext("root/root-step") == "C"
+    assert len(measure.findall("figured-bass")) == 1
+    assert len(measure.findall("bookmark")) == 1
+
+
+def test_measure_replace_keeps_a_mid_bar_barline_in_the_stream():
+    doc = Document(ElementTree.fromstring(_EXTRAS_XML))
+    assert apply_corrections(doc, [_two_halves_correction()]) == 1
+
+    measure = doc.parts()[0].find("measure")
+    tags = [child.tag for child in measure]
+    assert tags.count("barline") == 1
+    barline = measure.find("barline")
+    assert barline.get("location") == "middle"
+    # A right barline belongs at the end of music-data; a middle one marks where the music repeats
+    # and must stay between the two notes it splits.
+    notes = [index for index, tag in enumerate(tags) if tag == "note"]
+    assert notes[0] < tags.index("barline") < notes[-1], tags
+    assert measure[-1].tag == "note", "the mid-bar barline was moved to the end of the measure"
+
+
+def test_figured_bass_duration_follows_a_divisions_bump():
+    doc = Document(ElementTree.fromstring(_EXTRAS_XML))
+    part = doc.parts()[0]
+    # A 5:4 sixteenth forces the bar's divisions grid from 4 up to 20.
+    corr = _two_halves_correction()
+    corr["voices"] = [
+        {
+            "voice": "1",
+            "events": [{"pitch": "C5", "duration": "half."}]
+            + [
+                {"pitch": pitch, "duration": "16th", "tuplet": "5:4"}
+                for pitch in ("D5", "E5", "F5", "G5", "A5")
+            ],
+        }
+    ]
+    assert validate_corrections([corr], doc, require_acceptance=True) == []
+    assert apply_corrections(doc, [corr]) == 1
+
+    measure = doc.part_measures(part)[0]
+    assert doc.effective_divisions(measure, part) == 20.0
+    # The figure lasted 2 ticks of 4 per quarter; on the new grid it still lasts half a quarter.
+    assert measure.findtext("figured-bass/duration") == "10"
+
+
+def test_corrected_content_survives_the_structural_inject_fixpoint():
+    """A corrected bar must still hold its printed content after the pipeline reruns its passes."""
+    from scorepipe.core.invariants import VERIFIERS
+    from scorepipe.core.pipeline import run_pipeline
+    from scorepipe.passes import INJECT_PASSES, STRUCTURAL_PASSES
+
+    doc = Document(ElementTree.fromstring(_EXTRAS_XML))
+    corr = _two_halves_correction()
+    assert apply_corrections(doc, [corr]) == 1
+
+    report = run_pipeline(
+        doc,
+        Context(),
+        structural=list(STRUCTURAL_PASSES),
+        inject=list(INJECT_PASSES),
+        verifiers=list(VERIFIERS),
+    )
+    assert all(phase.stable for phase in report.phases)
+    assert report.verifier == [], [f"{v.code} m{v.measure}: {v.detail}" for v in report.verifier]
+
+    measure = doc.parts()[0].find("measure")
+    assert len(measure.findall("harmony")) == 1
+    assert len(measure.findall("figured-bass")) == 1
+    assert len(measure.findall("bookmark")) == 1
+    assert len(measure.findall("barline")) == 1
+
+    try:
+        from lxml import etree
+
+        schema = etree.XMLSchema(
+            etree.parse(str(ROOT / "tests" / "fixtures" / "musicxml" / "sanity_schema.xsd"))
+        )
+        document = etree.fromstring(ElementTree.tostring(doc.root, encoding="utf-8"))
+        assert schema.validate(document), schema.error_log
+    except ImportError:
+        pass
+

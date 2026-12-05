@@ -127,6 +127,21 @@ class SpanReplaceValidationTest(unittest.TestCase):
 
 
 class SpanReplaceApplyTest(unittest.TestCase):
+    def test_a_chord_symbol_survives_the_rebuild(self):
+        """The rebuild re-emits the cursor stream; a ``<harmony>`` is not part of it."""
+        body = (
+            "<harmony><root><root-step>D</root-step></root><kind>minor</kind><staff>1</staff></harmony>"
+            + "".join(sixteenth("C", 4) for _ in range(16))
+            + "<backup><duration>16</duration></backup>"
+            + whole("E", 3)
+        )
+        doc = document(f'<measure number="1">{ATTRS}{body}</measure>')
+        self.assertEqual(apply_corrections(doc, [span()]), 1)
+        measure = doc.part_measures(doc.part)[0]
+        harmonies = measure.findall("harmony")
+        self.assertEqual(len(harmonies), 1, "span-replace dropped the printed chord symbol")
+        self.assertEqual(harmonies[0].findtext("root/root-step"), "D")
+
     def test_apply_replaces_only_the_target_span(self):
         doc = document()
         self.assertEqual(apply_corrections(doc, [span()]), 1)

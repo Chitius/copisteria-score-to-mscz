@@ -11,6 +11,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from .core.document import Document
+from .core.note_values import set_written_type
 from .notation_patches.common import (
     NOTE_TYPE_BEATS,
     _pitch_name,
@@ -40,6 +41,91 @@ _ACCIDENTAL_TEXT = {
     1: "sharp",
     2: "double-sharp",
 }
+
+#: MusicXML ``<note>`` children that must follow ``<accidental>``.
+#:
+#: ``<accidental>`` sits after ``<type>``/``<dot>`` and before the tail group; appending it with
+#: ``SubElement`` writes a note that a schema-validating reader rejects (measured against the
+#: bundled MusicXML XSD): ``Element 'accidental': This element is not expected. Expected is one of
+#: ( beam, notations, lyric, play, listen )``.  OMR notes normally carry ``<staff>``, so the
+#: appended form was the common case, not an edge case.
+_NOTE_AFTER_ACCIDENTAL = frozenset(
+    {
+        "time-modification",
+        "stem",
+        "notehead",
+        "notehead-text",
+        "staff",
+        "beam",
+        "notations",
+        "lyric",
+        "play",
+        "listen",
+    }
+)
+
+#: MusicXML ``<note>`` children that follow ``<duration>`` (used when a note lost that element).
+_NOTE_AFTER_DURATION = frozenset(
+    {
+        "tie",
+        "instrument",
+        "footnote",
+        "level",
+        "voice",
+        "type",
+        "dot",
+        "accidental",
+        "time-modification",
+        "stem",
+        "notehead",
+        "notehead-text",
+        "staff",
+        "beam",
+        "notations",
+        "lyric",
+        "play",
+        "listen",
+    }
+)
+
+#: Cursor children the rebuild re-emits itself; the originals must be dropped, never preserved.
+_CURSOR_TAGS = frozenset({"backup", "forward"})
+
+
+def _place_note_child(
+    note: ElementTree.Element, element: ElementTree.Element, following: frozenset[str]
+) -> None:
+    """Move or insert ``element`` so it precedes every ``<note>`` child tagged in ``following``."""
+    if element in list(note):
+        note.remove(element)
+    index = len(note)
+    for position, child in enumerate(list(note)):
+        if child.tag in following:
+            index = position
+            break
+    note.insert(index, element)
+
+
+def _set_accidental(note: ElementTree.Element, text: str | None) -> None:
+    """Write ``<accidental>`` in MusicXML element order, or drop it when ``text`` is ``None``."""
+    element = note.find("accidental")
+    if text is None:
+        if element is not None:
+            note.remove(element)
+        return
+    if element is None:
+        element = ElementTree.Element("accidental")
+    element.text = text
+    _place_note_child(note, element, _NOTE_AFTER_ACCIDENTAL)
+
+
+def _ensure_duration(note: ElementTree.Element) -> ElementTree.Element:
+    """The note's ``<duration>``, inserted in MusicXML order when it is missing."""
+    element = note.find("duration")
+    if element is None:
+        element = ElementTree.Element("duration")
+        _place_note_child(note, element, _NOTE_AFTER_DURATION)
+    return element
 
 
 def load_corrections(path: str | Path) -> tuple[list[dict], dict | None]:
@@ -277,6 +363,16 @@ def _required_divisions_factor(
     return factor
 
 
+def _scale_divisions_text(element: ElementTree.Element | None, factor: int) -> None:
+    """Multiply one divisions-valued ``<offset>``/``<duration>`` in place, ignoring unparsable text."""
+    if element is None or not element.text:
+        return
+    try:
+        element.text = str(int(element.text.strip()) * factor)
+    except ValueError:
+        return
+
+
 def _scale_measure_divisions(
     doc: Document,
     part: ElementTree.Element,
@@ -293,16 +389,15 @@ def _scale_measure_divisions(
 
     for child in measure:
         if child.tag in ("note", "backup", "forward"):
-            dur_el = child.find("duration")
-            if dur_el is not None and dur_el.text and dur_el.text.strip().isdigit():
-                dur_el.text = str(int(dur_el.text.strip()) * factor)
+            _scale_divisions_text(child.find("duration"), factor)
         elif child.tag == "direction":
-            off_el = child.find("offset")
-            if off_el is not None and off_el.text:
-                try:
-                    off_el.text = str(int(off_el.text.strip()) * factor)
-                except ValueError:
-                    pass
+            _scale_divisions_text(child.find("offset"), factor)
+        elif child.tag == "figured-bass":
+            # A figure's own ``<duration>`` is written in divisions as well; leaving it unscaled made
+            # it last ``factor`` times too long after a grid bump.
+            _scale_divisions_text(child.find("duration"), factor)
+        elif child.tag == "harmony":
+            _scale_divisions_text(child.find("offset"), factor)
 
     attrs = measure.find("attributes")
     if attrs is None:
@@ -456,8 +551,6 @@ def _apply_measure_replace(
     correction: dict,
 ) -> None:
     """Replace all note/rest voices on one target staff of one measure, preserving sibling staves."""
-    from .core.measure_edit import insert_at_onset, onset_of
-
     measure_idx = int(correction["measure"]) - 1
     measures = doc.part_measures(part)
     measure = measures[measure_idx]
@@ -468,37 +561,17 @@ def _apply_measure_replace(
 
     factor = _required_divisions_factor(correction["voices"], old_divisions, expected_quarters)
     divisions = _scale_measure_divisions(doc, part, measure_idx, old_divisions, factor)
-    onsets = onset_of(measure, float(divisions))
 
-    leading_meta: list[ElementTree.Element] = []
-    trailing_barlines: list[ElementTree.Element] = []
-    mid_attributes: list[tuple[float, ElementTree.Element]] = []
-    directions: list[tuple[float, str, ElementTree.Element]] = []
-    preserved_notes: dict[tuple[str, str], list[tuple[float, ElementTree.Element]]] = {}
-
-    for child in list(measure):
-        onset = onsets.get(id(child), 0.0)
-        if child.tag in ("print", "sound"):
-            leading_meta.append(child)
-        elif child.tag == "barline":
-            if child.get("location") == "left":
-                leading_meta.append(child)
-            else:
-                trailing_barlines.append(child)
-        elif child.tag == "attributes":
-            if onset <= 1e-6:
-                leading_meta.append(child)
-            else:
-                mid_attributes.append((onset, child))
-        elif child.tag == "direction":
-            dir_staff = (child.findtext("staff") or "1").strip()
-            directions.append((onset, dir_staff, child))
-        elif child.tag == "note":
-            note_staff = (child.findtext("staff") or "1").strip()
-            if note_staff == target_staff:
-                continue
-            note_voice = (child.findtext("voice") or "1").strip()
-            preserved_notes.setdefault((note_staff, note_voice), []).append((onset, child))
+    # One view of the bar for both rebuild primitives; anything it does not classify is preserved
+    # rather than dropped (see ``_collect_measure_parts``).
+    (
+        leading_meta,
+        trailing_barlines,
+        mid_attributes,
+        directions,
+        timelines,
+        preserved,
+    ) = _collect_measure_parts(measure, divisions)
 
     # Build sequential voice blocks: (staff_str, voice_str, elements, end_ticks)
     blocks: list[tuple[str, str, list[ElementTree.Element], int]] = []
@@ -512,24 +585,14 @@ def _apply_measure_replace(
         )
         blocks.append((target_staff, vid, elems, end_ticks))
 
-    for (p_staff, p_voice), items in preserved_notes.items():
+    for (p_staff, p_voice), items in timelines.items():
+        if p_staff == target_staff:
+            # The correction replaces this staff's voices; keeping them would double the notes.
+            continue
         blocks.append(_timeline_block(p_staff, p_voice, items, divisions))
 
-    def _sort_key(item: tuple[str, str, list, int]) -> tuple[int, int, str]:
-        s_val = int(item[0]) if item[0].isdigit() else 999
-        v_val = int(item[1]) if item[1].isdigit() else 999
-        return (s_val, v_val, item[1])
-
-    blocks.sort(key=_sort_key)
-
-    # Re-attach mid-bar attributes and directions onto the first block of their staff (or first block).
-    for onset, attr_el in mid_attributes:
-        if blocks:
-            insert_at_onset(blocks[0][2], attr_el, onset, float(divisions))
-    for onset, dir_staff, dir_el in directions:
-        host = next((blk for blk in blocks if blk[0] == dir_staff), blocks[0] if blocks else None)
-        if host is not None:
-            insert_at_onset(host[2], dir_el, onset, float(divisions))
+    blocks.sort(key=_block_sort_key)
+    _reattach_measure_extras(blocks, mid_attributes, directions, preserved, divisions)
 
     _serialize_measure(
         doc,
@@ -719,15 +782,22 @@ def _validate_span_replace_spec(
 
 def _collect_measure_parts(
     measure: ElementTree.Element, divisions: int
-) -> tuple[list, list, list, list, dict[tuple[str, str], list[tuple[float, ElementTree.Element]]]]:
-    """Split a measure into meta, mid-bar attributes, directions and voice timelines.
+) -> tuple[list, list, list, list, dict[tuple[str, str], list[tuple[float, ElementTree.Element]]], list]:
+    """Split a measure into meta, cursor-anchored extras and voice timelines.
 
     ``measure-replace`` rebuilds the whole measure, ``span-replace`` rewrites one voice's slice of
     it; both need the same view of what stands where, so it lives here once.
+
+    Nothing is dropped by omission: an element this split does not recognise is preserved too.  A
+    whitelist with no ``else`` deleted ``<harmony>``, ``<figured-bass>``, ``<link>`` and
+    ``<bookmark>`` whenever a rebuild touched the bar, and a ``<barline location="middle">`` was
+    moved to the end of the measure (which is where MuseScore reads a right barline, not a repeat).
     """
-    from .core.measure_edit import onset_of
+    from .core.measure_edit import onset_of, preserved_extras
 
     onsets = onset_of(measure, float(divisions))
+    preserved = preserved_extras(measure, float(divisions))
+    preserved_ids = {id(element) for _onset, _staff, element in preserved}
     leading_meta: list = []
     trailing_barlines: list = []
     mid_attributes: list = []
@@ -735,10 +805,14 @@ def _collect_measure_parts(
     timelines: dict[tuple[str, str], list[tuple[float, ElementTree.Element]]] = {}
     for child in list(measure):
         onset = onsets.get(id(child), 0.0)
+        if child.tag in _CURSOR_TAGS or id(child) in preserved_ids:
+            # The rebuild re-emits its own cursor stream and re-attaches ``preserved`` itself.
+            continue
         if child.tag in ("print", "sound"):
             leading_meta.append(child)
         elif child.tag == "barline":
-            if child.get("location") == "left":
+            # ``location="middle"`` never reaches here: it is part of ``preserved``.
+            if (child.get("location") or "right") == "left":
                 leading_meta.append(child)
             else:
                 trailing_barlines.append(child)
@@ -753,7 +827,45 @@ def _collect_measure_parts(
             staff = (child.findtext("staff") or "1").strip()
             voice = (child.findtext("voice") or "1").strip()
             timelines.setdefault((staff, voice), []).append((onset, child))
-    return leading_meta, trailing_barlines, mid_attributes, directions, timelines
+        else:
+            # ``<link>``, ``<bookmark>``, ``<grouping>``, … carry no cursor position of their own;
+            # keeping them with the header is lossless and cannot disturb the rebuilt stream.
+            leading_meta.append(child)
+    return leading_meta, trailing_barlines, mid_attributes, directions, timelines, preserved
+
+
+def _block_sort_key(item: tuple[str, str, list, int]) -> tuple[int, int, str]:
+    """Order voice blocks by numeric staff, numeric voice, then the raw voice id."""
+    staff_value = int(item[0]) if item[0].isdigit() else 999
+    voice_value = int(item[1]) if item[1].isdigit() else 999
+    return (staff_value, voice_value, item[1])
+
+
+def _reattach_measure_extras(
+    blocks: list,
+    mid_attributes: list,
+    directions: list,
+    preserved: list,
+    divisions: int,
+) -> None:
+    """Put back what a rebuild does not generate: mid-bar attributes, directions, chord symbols."""
+    from .core.measure_edit import insert_at_onset
+
+    for onset, attr_el in mid_attributes:
+        if blocks:
+            insert_at_onset(blocks[0][2], attr_el, onset, float(divisions))
+    for onset, dir_staff, dir_el in directions:
+        host = next((blk for blk in blocks if blk[0] == dir_staff), blocks[0] if blocks else None)
+        if host is not None:
+            insert_at_onset(host[2], dir_el, onset, float(divisions))
+    for onset, staff, element in preserved:
+        host = None
+        if staff is not None:
+            host = next((blk for blk in blocks if blk[0] == staff), None)
+        if host is None and blocks:
+            host = blocks[0]
+        if host is not None:
+            insert_at_onset(host[2], element, onset, float(divisions))
 
 
 def _apply_span_replace(
@@ -762,7 +874,7 @@ def _apply_span_replace(
     correction: dict,
 ) -> None:
     """Replace one staff/voice beat span of one measure, leaving every other voice in place."""
-    from .core.measure_edit import duration_beats, insert_at_onset
+    from .core.measure_edit import duration_beats
 
     measure_idx = int(correction["measure"]) - 1
     measure = doc.part_measures(part)[measure_idx]
@@ -781,9 +893,14 @@ def _apply_span_replace(
     )
     divisions = _scale_measure_divisions(doc, part, measure_idx, old_divisions, factor)
 
-    leading_meta, trailing_barlines, mid_attributes, directions, timelines = _collect_measure_parts(
-        measure, divisions
-    )
+    (
+        leading_meta,
+        trailing_barlines,
+        mid_attributes,
+        directions,
+        timelines,
+        preserved,
+    ) = _collect_measure_parts(measure, divisions)
     old_items = timelines.get((target_staff, target_voice), [])
     kept = [
         (onset, element)
@@ -817,14 +934,8 @@ def _apply_span_replace(
     timelines[(target_staff, target_voice)] = merged
 
     blocks = [_timeline_block(staff, voice, items, divisions) for (staff, voice), items in timelines.items()]
-    blocks.sort(key=lambda blk: (int(blk[0]) if blk[0].isdigit() else 999, int(blk[1]) if blk[1].isdigit() else 999, blk[1]))
-    for onset, attr_el in mid_attributes:
-        if blocks:
-            insert_at_onset(blocks[0][2], attr_el, onset, float(divisions))
-    for onset, dir_staff, dir_el in directions:
-        host = next((blk for blk in blocks if blk[0] == dir_staff), blocks[0] if blocks else None)
-        if host is not None:
-            insert_at_onset(host[2], dir_el, onset, float(divisions))
+    blocks.sort(key=_block_sort_key)
+    _reattach_measure_extras(blocks, mid_attributes, directions, preserved, divisions)
 
     _serialize_measure(
         doc,
@@ -1497,37 +1608,20 @@ def _apply_pitch(note: ElementTree.Element, target: str) -> None:
         octave_el = ElementTree.SubElement(pitch_el, "octave")
     octave_el.text = str(octave)
 
-    accidental_el = note.find("accidental")
     accidental_name = _ACCIDENTAL_TEXT.get(alter)
-    if accidental_name is not None:
-        if accidental_el is None:
-            accidental_el = ElementTree.SubElement(note, "accidental")
-        accidental_el.text = accidental_name
-    elif accidental_el is not None:
-        note.remove(accidental_el)
+    _set_accidental(note, accidental_name)
 
 
 def _apply_duration(note: ElementTree.Element, target: str, divisions: float) -> None:
     parsed = _parse_duration(target)
-    assert parsed is not None
+    if parsed is None:
+        raise ValueError(f"cannot apply duration correction {target!r}")
     note_type, dots, beats = parsed
     ticks = int(round(float(beats) * divisions))
-    duration_el = note.find("duration")
-    if duration_el is None:
-        duration_el = ElementTree.SubElement(note, "duration")
-    duration_el.text = str(ticks)
-
-    type_el = note.find("type")
-    if type_el is None:
-        type_el = ElementTree.SubElement(note, "type")
-    type_el.text = note_type
-
-    for existing_dot in list(note.findall("dot")):
-        note.remove(existing_dot)
-    if dots:
-        type_idx = list(note).index(type_el) + 1
-        for offset in range(dots):
-            note.insert(type_idx + offset, ElementTree.Element("dot"))
+    _ensure_duration(note).text = str(ticks)
+    # ``set_written_type`` is the one place that knows where ``<type>``/``<dot>`` belong; writing
+    # them by hand here appended a missing ``<type>`` after ``<staff>``.
+    set_written_type(note, note_type, dots)
 
 
 __all__ = [
