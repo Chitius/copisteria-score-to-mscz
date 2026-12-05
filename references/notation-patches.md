@@ -61,6 +61,27 @@ drops the whole spanner on import (4.7 adds size 22), so the delivered score wou
 two octaves off with no bracket. Leave such a bracket unresolved, or notate it as `8va`/`8vb`. A
 size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) isreported by the verifier as `octave-shift-size-unsupported`.
 
+### `number` and the importer's 16 slots
+
+The importer keeps the open shifts in a fixed table, and a span it cannot index is skipped
+**silently**: the `Ottava` spanner is still created, the bracket prints, nothing is logged, but
+`<Note><pitch>` is never folded back -- the staff then shows every note one octave too high and
+playback adds that octave again. Measured on 4.6.5 with an isolated 8va: `number` 1..16 fold,
+17 and above do not. `passes/xml_ottava.NumberOctaveShifts` therefore recycles numbers into that
+range (a slot is released at the span's `stop` and the lowest free slot is reused), so a score with
+forty octave lines still hands the importer numbers 1..3; the constant lives in
+`core.invariants.OCTAVE_SHIFT_NUMBER_LIMIT` and the verifier `octave-shift-number-out-of-range`
+reports any file that arrives numbered above it.
+
+You do not need to number anything yourself: a patch omits `number`, the pass pairs its start and
+stop and assigns one. Reusing a `number` for two *overlapping* spans is the one thing that goes
+wrong, and the pass never does it -- do not hand-write a number to "fix" pairing.
+
+Because this fold happens inside MuseScore and can also be lost for a `stop` without `size`,
+`mscz_export` re-reads the imported `.mscx` and compares it bar by bar with the MusicXML it sent
+(`core/ottava_fold`). A disagreement is a blocker (`octave-shift-fold-mismatch`), not a warning:
+the two files look equally correct on their own.
+
 ## Modes
 
 `mode` is optional; the default is `add`.

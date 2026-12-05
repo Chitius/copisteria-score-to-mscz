@@ -40,6 +40,18 @@ LENGTH_CODES = frozenset(
 #: verifier below share this set.
 SUPPORTED_OCTAVE_SHIFT_SIZES = frozenset({8, 15})
 
+#: How many octave-shift ``number`` slots MuseScore's MusicXML importer keeps.
+#:
+#: Measured on 4.6.5 with an isolated one-bar 8va: ``number`` 1..16 fold ``<Note><pitch>`` by the
+#: octave on import, ``number`` 17 and above silently skip the fold.  The ``<Ottava>`` spanner is
+#: still built, so the delivery looks right -- bracket printed, nothing in the log -- but every
+#: note under it keeps the sounding octave it was written with: the staff shows it one octave too
+#: high and playback adds the octave again (two octaves above the printed pitch).  ``number`` is
+#: only a pairing key, so ``passes/xml_ottava`` recycles numbers inside this range; the verifier
+#: below reports any file that still arrives with a larger one.  ``mscz_export`` also re-reads the
+#: imported ``.mscx`` and fails the run when a span did not fold, whatever the reason.
+OCTAVE_SHIFT_NUMBER_LIMIT = 16
+
 
 def _prefix(doc: Document, part_id: str, detail: str) -> str:
     return f"{part_id} {detail}" if len(doc.parts()) > 1 else detail
@@ -842,6 +854,40 @@ def unsupported_octave_shifts(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+def octave_shift_numbers_out_of_range(doc: Document, ctx: Context) -> list[Violation]:
+    """An ``<octave-shift>`` numbered above MuseScore's 16 slots loses its pitch fold.
+
+    The ``number`` attribute is only a pairing key: MusicXML gives it no meaning, and a score can
+    carry as many octave lines as it likes.  MuseScore 4.6.5, though, tracks the open shifts in a
+    fixed table of 16 entries and silently ignores a start numbered above it -- the bracket still
+    prints, so nothing looks wrong, while every note under it stays at its sounding octave.  The
+    numbering pass recycles numbers into the table; this check catches a file that reached the
+    converter some other way (a hand-edited score, a future OMR producer).
+    """
+    out: list[Violation] = []
+    for part_id, _part, number, measure in doc.iter_part_measures():
+        for shift in measure.iter("octave-shift"):
+            text = (shift.get("number") or "").strip()
+            if not text.lstrip("-").isdigit():
+                continue
+            value = int(text)
+            if value > OCTAVE_SHIFT_NUMBER_LIMIT:
+                out.append(
+                    Violation(
+                        "octave-shift-number-out-of-range",
+                        number,
+                        _prefix(
+                            doc,
+                            part_id,
+                            f"octave-shift number {value} is above MuseScore's "
+                            f"{OCTAVE_SHIFT_NUMBER_LIMIT} slots: the bracket imports but the "
+                            "notes keep their sounding octave",
+                        ),
+                    )
+                )
+    return out
+
+
 EXTREME_CHORD_SPAN_SEMITONES = 24
 EXTREME_LEDGER_LINES = 6
 _STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -1045,6 +1091,7 @@ VERIFIERS = (
     degenerate_octave_shifts,
     tempo_words_as_text,
     unsupported_octave_shifts,
+    octave_shift_numbers_out_of_range,
 )
 
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI

@@ -53,3 +53,26 @@ def unpitched_key(note) -> str | None:
         + (unpitched.findtext("display-step") or "")
         + (unpitched.findtext("display-octave") or "")
     )
+
+
+_STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def midi(note) -> int | None:
+    """The note's MIDI number, ``None`` when it carries no usable ``<pitch>``.
+
+    Used where a caller has to compare a pitch with MuseScore's own ``<pitch>`` numbers (tie
+    pairing, the octave-shift fold check).  A microtonal ``<alter>`` is rounded, and an unpitched
+    note (percussion) has no number at all.
+    """
+    parts = pitch_parts(note)
+    if parts is None:
+        return None
+    step, alter, octave = parts
+    step = step.strip().upper()
+    if step not in _STEP_SEMITONES:
+        return None
+    try:
+        return (int(octave) + 1) * 12 + _STEP_SEMITONES[step] + int(round(float(alter)))
+    except ValueError:
+        return None

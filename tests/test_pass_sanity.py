@@ -503,6 +503,22 @@ def number_octave_shifts_nested():
     return build(measure(1, first) + measure(2, second))
 
 
+def number_octave_shifts_out_of_range():
+    """Two spans already numbered past MuseScore's 16-slot pairing table (a patch counter grew)."""
+    shift = (
+        '<direction placement="above"><direction-type>'
+        '<octave-shift type="{kind}" size="8" number="{number}"/></direction-type>'
+        "<staff>1</staff></direction>"
+    )
+    first = shift.format(kind="down", number=17) + note("C", 5, voice="1", staff=1)
+    second = shift.format(kind="stop", number=17) + note("D", 5, voice="1", staff=1)
+    third = shift.format(kind="down", number=18) + note("E", 5, voice="1", staff=1)
+    fourth = shift.format(kind="stop", number=18) + note("F", 5, voice="1", staff=1)
+    return build(
+        measure(1, first) + measure(2, second) + measure(3, third) + measure(4, fourth)
+    )
+
+
 def anchor_octave_shifts():
     """An 8va whose start and stop are both placed with <offset> before the first note."""
     shift = (
@@ -565,7 +581,11 @@ FACTORIES = {
     "restore_page_arpeggios": pages_notation,
     "restore_page_articulations": pages_notation,
     "restore_page_wedges": pages_notation,
-    "number_octave_shifts": [number_octave_shifts, number_octave_shifts_nested],
+    "number_octave_shifts": [
+        number_octave_shifts,
+        number_octave_shifts_nested,
+        number_octave_shifts_out_of_range,
+    ],
     "anchor_octave_shifts": anchor_octave_shifts,
     "normalize_percussion": percussion_drums,
     "apply_marks_facts": facts_marks,

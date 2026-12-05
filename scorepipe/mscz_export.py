@@ -14,7 +14,9 @@ from pathlib import Path
 from .core.document import Document
 from .core.mscz import MsczArchive
 from .core.mscx_invariants import ADVISORY_MSCX_VERIFIERS, MSCX_VERIFIERS
+from .core.ottava_fold import fold_violations as fold_mismatches
 from .core.pass_base import Context
+from .core.pitch import midi
 from .core.pipeline import PhaseReport, RunReport, TraceEntry, run_display
 from .core.process import MUSESCORE_TIMEOUT, run_tool
 from .discovery import find_musescore as _discover_musescore
@@ -133,6 +135,26 @@ def export_and_display(
             report.analysis.append(
                 {"phase": "advisories", "pass": "display-advisories", "notes": advisory}
             )
+        # The one thing the MusicXML cannot prove: MuseScore applies the octave-shift pitch fold
+        # inside the importer, silently skipping it for a span it cannot track.  Compare the
+        # exported tree with the imported one, and fail the run instead of shipping a score whose
+        # notes sit an octave high.
+        fold_violations, unchecked = fold_mismatches(document, archive.document)
+        if fold_violations:
+            report.verifier = list(report.verifier) + fold_violations
+        if unchecked:
+            report.analysis.append(
+                {
+                    "phase": "display",
+                    "pass": "octave-shift-fold",
+                    "notes": unchecked[:10]
+                    + (
+                        [f"... and {len(unchecked) - 10} more bar(s)"]
+                        if len(unchecked) > 10
+                        else []
+                    ),
+                }
+            )
         archive.save(destination)
         return report
     finally:
@@ -151,7 +173,7 @@ def extract_ties(document: Document) -> list[dict]:
         for event in document.events(measure, document.effective_divisions(measure, part)):
             if event.rest:
                 continue
-            pitch = _midi(event.element)
+            pitch = midi(event.element)
             if pitch is None:
                 continue
             local_num = int(event.staff) if str(event.staff).isdigit() else 1
@@ -185,15 +207,6 @@ def extract_ties(document: Document) -> list[dict]:
     return pairs
 
 
-def _midi(note) -> int | None:
-    step = note.findtext("pitch/step")
-    octave = note.findtext("pitch/octave")
-    if step is None or octave is None:
-        return None
-    semitones = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-    alter = note.findtext("pitch/alter") or "0"
-    return (int(octave) + 1) * 12 + semitones[step] + int(float(alter))
-
 
 def extract_chord_fragments(document: Document) -> list[dict]:
     """Chord members whose duration differs from the chord base (MuseScore would coerce them)."""
@@ -213,7 +226,7 @@ def extract_chord_fragments(document: Document) -> list[dict]:
             for event in events:
                 if abs(event.duration - base_duration) < 1e-6:
                     continue
-                pitch = _midi(event.element)
+                pitch = midi(event.element)
                 if pitch is None:
                     continue
                 fragments.append(
