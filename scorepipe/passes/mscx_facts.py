@@ -215,7 +215,9 @@ class ApplyCreditsDisplay:
         target = next((child for child in score if child.tag == "Staff"), score)
         position = 0
         created: set[int] = set()
-        credit_texts = {(credit.get("text") or "").strip() for credit in credits if (credit.get("text") or "").strip()}
+        credit_texts = {
+            line for credit in credits for line in _text_lines(credit.get("text") or "")
+        }
         side_lines: dict[str, list[str]] = {}
         for credit in credits:
             text = (credit.get("text") or "").strip()
@@ -224,8 +226,9 @@ class ApplyCreditsDisplay:
             style_name = self._credit_style(credit)
             if style_name in ("composer", "poet"):
                 bucket = side_lines.setdefault(style_name, [])
-                if text not in bucket:
-                    bucket.append(text)
+                for line in _text_lines(text):
+                    if line not in bucket:
+                        bucket.append(line)
         handled_sides: set[str] = set()
         for credit in credits:
             text = (credit.get("text") or "").strip()
@@ -237,20 +240,18 @@ class ApplyCreditsDisplay:
                     continue
                 handled_sides.add(style_name)
                 desired_lines = side_lines[style_name]
-                desired = "\n".join(desired_lines)
                 desired_set = set(desired_lines)
+                # A side slot is one text block, so the block to reconcile is any Text that
+                # already carries this style, or one that holds a printed line we asked for
+                # (that is what a MusicXML-imported block looks like).  Matching on the whole
+                # body instead used to miss a multiline facts text against its own lines, so a
+                # credit written as "A\nB" appended its lines again and spawned a second frame
+                # on every round -- the display phase then never reached a fixed point.
                 matching = [
                     node
                     for node in doc.root.iter("Text")
-                    if (node.findtext("text") or "").strip() == desired
-                    or (node.findtext("text") or "").strip() in desired_set
-                    or (
-                        node.findtext("style") == style_name
-                        and any(
-                            line.strip() in desired_set
-                            for line in (node.findtext("text") or "").splitlines()
-                        )
-                    )
+                    if node.findtext("style") == style_name
+                    or desired_set.intersection(_text_lines(_text_content(node)))
                 ]
                 if matching:
                     primary = next(
@@ -260,16 +261,14 @@ class ApplyCreditsDisplay:
                     added += self._ensure_text_style(primary, style_name)
                     extra_lines: list[str] = []
                     for node in matching:
-                        for raw_line in (node.findtext("text") or "").splitlines():
-                            cleaned = raw_line.strip()
-                            if cleaned and cleaned not in desired_set and cleaned not in extra_lines:
-                                extra_lines.append(cleaned)
+                        for line in _text_lines(_text_content(node)):
+                            if line not in desired_set and line not in extra_lines:
+                                extra_lines.append(line)
                     final_text = "\n".join(desired_lines + extra_lines)
                     target_text = primary.find("text")
                     if target_text is None:
                         target_text = ElementTree.SubElement(primary, "text")
-                    current_text = "".join(target_text.itertext()).strip()
-                    if current_text != final_text:
+                    if _text_lines(_text_content(primary)) != _text_lines(final_text):
                         for child in list(target_text):
                             target_text.remove(child)
                         target_text.text = final_text
@@ -290,7 +289,7 @@ class ApplyCreditsDisplay:
                 ElementTree.SubElement(vbox, "height").text = "10"
                 text_element = ElementTree.SubElement(vbox, "Text")
                 ElementTree.SubElement(text_element, "style").text = style_name
-                ElementTree.SubElement(text_element, "text").text = desired
+                ElementTree.SubElement(text_element, "text").text = "\n".join(desired_lines)
                 target.insert(position, vbox)
                 created.add(id(vbox))
                 position += 1
@@ -327,8 +326,12 @@ class ApplyCreditsDisplay:
         for vbox in list(doc.root.iter("VBox")):
             if id(vbox) in created:
                 continue
-            texts = [(node.findtext("text") or "").strip() for node in vbox.iter("Text")]
-            if not any(line.strip() in credit_texts for text in texts for line in text.splitlines()):
+            lines = [
+                line
+                for node in vbox.iter("Text")
+                for line in _text_lines(_text_content(node))
+            ]
+            if not any(line in credit_texts for line in lines):
                 continue
             parent = _parent_of(doc.root, vbox)
             if parent is target and list(target).index(vbox) < measure_index:
@@ -379,9 +382,14 @@ def _tempo_text(tempo_element) -> str:
     return "".join(text.itertext())
 
 
-def _plain_text(tempo_element) -> str:
-    """The words of a Tempo, ignoring <sym> glyph names (which are not visible text)."""
-    text = tempo_element.find("text")
+def _text_content(element) -> str:
+    """Visible body of a ``<Text>``/``<Tempo>``, keeping child text but dropping ``<sym>`` names.
+
+    MuseScore keeps a multi-line body as one text node with embedded line breaks, so the body is
+    not the only thing to look at: a ``<sym>`` child holds a glyph name (the metronome note), not
+    a character to compare against.  Callers therefore compare printed lines, never XML shapes.
+    """
+    text = element.find("text")
     if text is None:
         return ""
     parts = [text.text or ""]
@@ -390,6 +398,16 @@ def _plain_text(tempo_element) -> str:
             parts.append(child.text or "")
         parts.append(child.tail or "")
     return "".join(parts)
+
+
+def _plain_text(tempo_element) -> str:
+    """The words of a Tempo, ignoring <sym> glyph names (which are not visible text)."""
+    return _text_content(tempo_element)
+
+
+def _text_lines(value: str) -> list[str]:
+    """Non-empty printed lines of a credit/mark body, in order."""
+    return [line.strip() for line in (value or "").splitlines() if line.strip()]
 
 
 def _tempo_words(tempo_element) -> str:

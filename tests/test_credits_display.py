@@ -134,6 +134,57 @@ class CreditsDisplayTest(unittest.TestCase):
         again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
 
+    def test_multiline_side_credit_reaches_a_fixed_point(self):
+        # A credit whose text already contains its own line break used to be compared against
+        # the set of its joined lines, so every round appended the lines again and spawned a
+        # second frame: the display phase ran to max_rounds and the whole run failed.
+        facts = {
+            "credits": [
+                {"type": "title", "text": "A Song Title"},
+                {"type": "arranger", "text": "Site Name\nwww.example.com", "justify": "left"},
+                {"type": "composer", "text": "Studio Name\nExample Studio", "justify": "right"},
+            ]
+        }
+        doc = MsxcDocument(ElementTree.fromstring(MSCX))
+        ctx = Context(facts=facts)
+        run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
+        texts = list(doc.root.iter("Text"))
+        poet = [
+            node.findtext("text") for node in texts if node.findtext("style") == "poet"
+        ]
+        composer = [
+            node.findtext("text") for node in texts if node.findtext("style") == "composer"
+        ]
+        self.assertEqual(poet, ["Site Name\nwww.example.com"])
+        self.assertEqual(composer, ["Studio Name\nExample Studio"])
+        self.assertEqual(len(doc.root.findall("Score/Staff/VBox")), 3)
+        again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
+        self.assertEqual(again.changes, 0)
+        self.assertEqual(len(doc.root.findall("Score/Staff/VBox")), 3)
+
+    def test_imported_multiline_side_credit_moves_before_the_measures(self):
+        imported = """
+        <museScore><Score><Staff id="1">
+          <Measure><voice><Chord><durationType>whole</durationType>
+            <Note><pitch>60</pitch></Note></Chord></voice></Measure>
+          <VBox><Text><style>composer</style><text>Studio Name
+Example Studio</text></Text></VBox>
+        </Staff></Score></museScore>
+        """
+        facts = {
+            "credits": [
+                {"type": "composer", "text": "Studio Name\nExample Studio", "justify": "right"},
+            ]
+        }
+        doc = MsxcDocument(ElementTree.fromstring(imported))
+        run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        staff = doc.root.find("Score/Staff")
+        tags = [child.tag for child in staff]
+        self.assertEqual(tags.index("VBox"), 0, tags)
+        self.assertLess(tags.index("VBox"), tags.index("Measure"), tags)
+        again = run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        self.assertEqual(again.changes, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
