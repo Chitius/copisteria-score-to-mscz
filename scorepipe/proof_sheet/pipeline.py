@@ -134,6 +134,9 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
             "score": bucket["score"],
             "content_score": bucket["content_score"],
             "symbols": bucket["symbols"],
+            # Which heads tinted the bar (`cls`/`pos`/`alter`/`tup`/`real`): the summary table
+            # names them so a reader does not have to open the heat map to learn why.
+            "heads": dict(bucket.get("heads") or {}),
         }
         for measure, bucket in sorted(scores.items())
     ]

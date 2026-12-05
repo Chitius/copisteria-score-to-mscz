@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -407,6 +408,60 @@ def test_the_priority_list_is_ranked_across_the_whole_score():
     red_line = next(line for line in markdown.splitlines() if "p2" in line and "red" in line)
     yellow_line = next(line for line in markdown.splitlines() if "p1" in line and "yellow" in line)
     assert markdown.index(red_line) < markdown.index(yellow_line), markdown
+
+
+def test_the_priority_list_opens_with_page_alignment():
+    root = workspace("alignment-table")
+    pages = _two_page_score(
+        root,
+        {"real": {"p": 0.5}},  # page 1: yellow, existence
+        {"cls": {"det": "note", "v": "rest", "p": 0.99}},  # page 2: red, class
+    )
+    proof_sheet.review_sheets(pages, root / "out", musescore=None, width=420)
+    markdown = (root / "out" / "review_sheet.md").read_text(encoding="utf-8")
+    assert "## Page alignment" in markdown
+    rows = [line for line in markdown.splitlines() if re.match(r"\| p\d+ \|", line)]
+    assert len(rows) == 2, markdown
+    # Each tinted bar names the head that tinted it, so the reader skips the heat map for "why".
+    assert any("real×" in row for row in rows), rows
+    assert any("cls×" in row for row in rows), rows
+
+
+def test_the_alignment_table_carries_counts_offsets_and_tint_heads():
+    from scorepipe.proof_sheet.pdf import _alignment_table
+
+    reports = [
+        {
+            "page": "score_x_p01",
+            "scan_measures": 25,
+            "measures": 25,
+            "render_measures": 25,
+            "offset": 0,
+            "aligned": True,
+            "red": [],
+            "yellow": [],
+            "measure_scores": [],
+        },
+        {
+            "page": "score_x_p02",
+            "scan_measures": 28,
+            "measures": 28,
+            "render_measures": 28,
+            "offset": 25,
+            "aligned": True,
+            "red": [53],
+            "yellow": [39],
+            "measure_scores": [
+                {"measure": 53, "heads": {"cls": 2, "real": 1}},
+                {"measure": 39, "heads": {"alter": 1}},
+            ],
+        },
+    ]
+    text = "\n".join(_alignment_table(reports, 0))
+    assert "| p01 | 25 | 25 | m1 | yes | — | — |" in text, text
+    assert "| p02 | 28 | 28 | m26 | yes |" in text, text
+    assert "m53 (cls×2 real×1)" in text, text
+    assert "m39 (alter×1)" in text, text
 
 
 def test_a_length_issue_is_listed_as_an_objective_error():

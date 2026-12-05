@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from pathlib import Path
 from typing import Sequence
 
@@ -83,6 +84,7 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
     )
     lines.append("The order below is by content score, across the whole score.")
     lines.append("")
+    lines.extend(_alignment_table(reports, printed_offset))
     if objective:
         lines.append("## Objective errors: voices that do not add up to the metre")
         lines.append("")
@@ -108,6 +110,64 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
     markdown = "\n".join(lines) + "\n"
     (out_dir / "review_sheet.md").write_text(markdown, encoding="utf-8")
     return markdown
+
+
+def _short_page(page: str) -> str:
+    """``score_xxx_p02`` -> ``p02``; a page id without that suffix is kept as it is."""
+    match = re.search(r"_p(\d+)$", page or "")
+    return f"p{match.group(1)}" if match else (page or "?")
+
+
+def _tinted_cell(report: dict, measures: Sequence[int], printed_offset: int) -> str:
+    """One table cell: the tinted measures, each with the heads that tinted it."""
+    if not measures:
+        return "—"
+    heads_by_measure = {
+        entry.get("measure"): (entry.get("heads") or {}) for entry in report.get("measure_scores") or []
+    }
+    parts = []
+    for measure in measures:
+        heads = heads_by_measure.get(measure) or {}
+        detail = " ".join(f"{head}×{count}" for head, count in sorted(heads.items()))
+        parts.append(f"m{badge_label(measure, printed_offset)}" + (f" ({detail})" if detail else ""))
+    return ", ".join(parts)
+
+
+def _alignment_table(reports: Sequence[dict], printed_offset: int) -> list[str]:
+    """The page-by-page alignment facts, before the reading order.
+
+    A reader's first question about a review packet is "were the two sides numbered alike?", and
+    the answer used to need a crop-and-measure round: the page ids, the cell counts and the tinted
+    bars are all in ``<page>.compare.json`` but were never summarised where the reader starts.
+    """
+    lines = ["## Page alignment", ""]
+    lines.append("| page | scan cells | delivered | starts at | aligned | red | yellow |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for report in reports:
+        scan = report.get("scan_measures")
+        delivered = report.get("measures")
+        rendered = report.get("render_measures")
+        cells = f"{scan}" if scan is not None else "?"
+        shown = f"{delivered}" if delivered is not None else "?"
+        if rendered is not None and rendered != delivered:
+            shown = f"{delivered} ({rendered} rendered)"
+        starts = (report.get("offset") or 0) + 1
+        aligned = "yes" if report.get("aligned") else "**no**"
+        if report.get("partial"):
+            aligned += " (partial)"
+        lines.append(
+            f"| {_short_page(report.get('page'))} | {cells} | {shown} | m{starts} | {aligned} | "
+            f"{_tinted_cell(report, report.get('red') or [], printed_offset)} | "
+            f"{_tinted_cell(report, report.get('yellow') or [], printed_offset)} |"
+        )
+    lines.append("")
+    lines.append(
+        "`scan cells` is what the page's own barline grid holds, `delivered` what the score has on "
+        "that page, `starts at` its first measure.  The bracketed heads say what tinted a bar: "
+        "`cls` class, `pos` staff position, `alter` accidental, `tup` tuplet, `real` existence."
+    )
+    lines.append("")
+    return lines
 
 
 def _draw_text(draw, text: str, size: int, x: int, y: int, fill) -> None:

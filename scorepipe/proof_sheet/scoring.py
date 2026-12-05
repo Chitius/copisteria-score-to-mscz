@@ -146,12 +146,25 @@ def measure_scores(
         measure = offsets[system] + bar + 1
         bucket = scores.setdefault(
             measure,
-            {"measure": measure, "score": 0.0, "symbols": 0, "values": [], "content": []},
+            {
+                "measure": measure,
+                "score": 0.0,
+                "symbols": 0,
+                "values": [],
+                "content": [],
+                "heads": {},
+            },
         )
         bucket["values"].append(result["score"])
         bucket["symbols"] += 1
         if _content_change(result["reasons"]):
             bucket["content"].append(result["score"])
+            # What kind of doubt tinted the bar, so the summary can say "class ×2" instead of
+            # sending the reader back to the heat map to find out.
+            for reason in result["reasons"]:
+                head = reason.get("head")
+                if head in CONTENT_HEADS:
+                    bucket["heads"][head] = bucket["heads"].get(head, 0) + 1
     for bucket in scores.values():
         bucket["score"] = _tier_score(bucket.pop("values"))
         bucket["content_score"] = _tier_score(bucket.pop("content"))
