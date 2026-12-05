@@ -281,5 +281,44 @@ class ReviewKeyAuditTest(unittest.TestCase):
         self.assertIn("not next to --pages", audit["reason"])
 
 
+class SyntheticCorpusTest(unittest.TestCase):
+    """The fixture that separates a chord's accidentals from a real mid-system key change."""
+
+    PATH = Path(__file__).parent / "fixtures" / "key_audit" / "corpus.musicxml"
+
+    def test_the_fixture_keeps_the_two_shapes_apart(self):
+        from scorepipe.key_audit import score_key_changes
+
+        changes = score_key_changes(self.PATH)
+        self.assertEqual(changes, {1: 3, 6: -2}, "A major, then a mid-system change to B flat")
+
+        from xml.etree import ElementTree
+
+        measures = ElementTree.parse(self.PATH).getroot().find("part").findall("measure")
+        self.assertEqual(len(measures), 12)
+        accidental = [
+            note.findtext("accidental")
+            for note in measures[4].findall("note")
+            if note.findtext("accidental")
+        ]
+        self.assertEqual(
+            accidental, ["natural", "natural", "natural", "flat"],
+            "bar 5 is the accidental cluster (three naturals then a flat)",
+        )
+
+    def test_the_audit_does_not_report_a_real_mid_system_change(self):
+        # The fixture's own detections (measured on a rendered page): four accidentals in bar 5 and
+        # one key signature at the start of bar 6.  The modulation must survive, and the cluster
+        # must not be guessed at.
+        layout = _layout((6, 6))
+        detections = [
+            _glyph("accid_natural", 850, 130),
+            _glyph("accid_flat", 880, 135),
+            _glyph("keySig_2f", 1100, 130),
+        ]
+        report = audit_layout(layout, detections, {1: 3, 6: -2})
+        self.assertEqual(report["findings"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
