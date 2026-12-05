@@ -72,6 +72,40 @@ def is_pipeline_run(command) -> bool:
     return "scorepipe.cli" in command
 
 
+def write_blank_pdf(path: Path, *, pages: int = 1, width: int = 100, height: int = 100) -> Path:
+    """A minimal, valid PDF of empty pages.
+
+    Tests that exercise a poppler call (render, text layer) need a real PDF and must not depend on
+    a sample document or on a PDF-writing library, so the few objects poppler needs are written
+    here: one page object per page, a font and a catalog, with a correct cross-reference table.
+    """
+    objects: list[str] = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{' '.join(f'{4 + index} 0 R' for index in range(pages))}] "
+        f"/Count {pages} >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for _ in range(pages):
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+            "/Resources << /Font << /F1 3 0 R >> >> >>"
+        )
+
+    chunks: list[bytes] = [b"%PDF-1.4\n"]
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(sum(len(chunk) for chunk in chunks))
+        chunks.append(f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1"))
+    xref_offset = sum(len(chunk) for chunk in chunks)
+    xref = [f"xref\n0 {len(objects) + 1}\n", "0000000000 65535 f \n"]
+    xref.extend(f"{offset:010d} 00000 n \n" for offset in offsets)
+    xref.append(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n")
+    chunks.append("".join(xref).encode("latin-1"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"".join(chunks))
+    return path
+
+
 def run_pipeline(
     command,
     *,

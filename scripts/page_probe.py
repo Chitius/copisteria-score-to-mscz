@@ -243,8 +243,13 @@ def _cmd_crop(args: argparse.Namespace) -> int:
         if not getattr(args, "render_dir", None):
             raise ValueError("crop --measure needs --render-dir (the proof sheets' _render/_score directory)")
         return _crop_delivered_measure(args)
+    if getattr(args, "pdf_render", None):
+        return _crop_rendered_page(args)
     if not (getattr(args, "image", None) or getattr(args, "pages_dir", None)):
-        raise ValueError("crop requires --measure with --render-dir, or --image or --pages-dir")
+        raise ValueError(
+            "crop requires --measure with --render-dir, or --image, or --images-dir, "
+            "or --pdf-render with --render-page"
+        )
     image = _resolve_page_image(args)
     bbox = _parse_bbox(args.bbox, flag="--bbox")
     if (bbox is None) == (args.system is None):
@@ -265,6 +270,40 @@ def _cmd_crop(args: argparse.Namespace) -> int:
     )
     out = _save_image(args.output, out_img)
     print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    return 0
+
+
+def _crop_rendered_page(args: argparse.Namespace) -> int:
+    """Crop a page of a rendered PDF, e.g. the delivered ``score.pdf``.
+
+    The source page cannot answer "did the injected mark land where the print has it": that
+    question is about what MuseScore laid out.  The proof sheets show whole pages; this is the
+    zoomed region of the render, with the same PDF-point boxes the rest of the review uses.
+    """
+    if getattr(args, "render_page", None) is None:
+        raise ValueError("crop --pdf-render needs --render-page (1-based)")
+    if getattr(args, "image", None) or getattr(args, "pages_dir", None):
+        raise ValueError("crop --pdf-render cannot combine with --image or --images-dir")
+    bbox = _parse_bbox(args.bbox, flag="--bbox")
+    if bbox is None:
+        raise ValueError("crop --pdf-render needs --bbox (PDF points)")
+    from scorepipe.pdf_render import render_pdf_page
+
+    dpi = float(getattr(args, "render_dpi", None) or 150.0)
+    image, cleanup = render_pdf_page(args.pdf_render, int(args.render_page), dpi=dpi)
+    try:
+        out_img = crop_page(
+            image,
+            bbox,
+            bbox_space="pdf-points",
+            dpi=dpi,
+            zoom=args.zoom,
+            staff_guides=bool(getattr(args, "staff_guides", False)),
+        )
+        out = _save_image(args.output, out_img)
+        print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
+    finally:
+        cleanup.cleanup()
     return 0
 
 
@@ -1502,6 +1541,18 @@ def main(argv: list[str] | None = None) -> int:
         help="overlay subtle color-coded 5-line staff guides (L5..L1) and margin ledger ticks",
     )
     p_crop.add_argument("--measure", type=int, help="crop this measure of the delivered score (with --render-dir)")
+    p_crop.add_argument(
+        "--pdf-render",
+        metavar="PDF",
+        help=(
+            "render this PDF's --render-page to a PNG and crop that raster (e.g. the delivered "
+            "score.pdf, to check where an injected mark actually landed)"
+        ),
+    )
+    p_crop.add_argument("--render-page", type=int, help="1-based page of --pdf-render")
+    p_crop.add_argument(
+        "--render-dpi", type=float, default=150.0, help="dpi to render that page at (default 150)"
+    )
     p_crop.add_argument("--render-dir", help="review/sheets/_render/_score: the proof sheets' paginated render")
     p_crop.add_argument("-o", "--output", required=True)
     p_crop.set_defaults(func=_cmd_crop)
