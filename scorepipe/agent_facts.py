@@ -94,6 +94,27 @@ def load_agent_facts(path: str | Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def credit_notices(payload: dict) -> list[str]:
+    """What a credit fact cannot say about its own placement, said before a render shows it.
+
+    ``copyright`` is the one credit whose *position* on the page matters and is not part of the
+    claim: the display layer writes every non-side credit into the first-page title frame, so a
+    page whose copyright line sits in the footer gets it at the top.  Saying so at validate/merge
+    time is cheaper than finding it in a render, and it stays a note: the credit itself is correct.
+    """
+    notices: list[str] = []
+    for credit in payload.get("credits") or []:
+        if not isinstance(credit, dict):
+            continue
+        if (credit.get("type") or "").strip().lower() == "copyright":
+            notices.append(
+                "a copyright credit is written into the first-page title frame, not the page "
+                "footer; where the page prints it at the bottom, leave it to the delivery note"
+            )
+            break
+    return notices
+
+
 def validate_agent_facts(
     payload: dict,
     *,

@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe.agent_facts import (  # noqa: E402
+    credit_notices,
     load_agent_facts,
     merge_agent_facts,
     normalize_agent_facts,
@@ -290,6 +291,8 @@ def validate(args: argparse.Namespace) -> int:
           f"{len(payload.get('parts') or [])} parts, "
           f"{len(payload.get('corrections') or [])} corrections, "
           f"{len(payload.get('unresolved') or [])} unresolved")
+    for notice in credit_notices(payload):
+        print(f"note: {notice}")
     if problems or (args.strict_bbox and bbox_warnings):
         return 1
     return 0
@@ -393,6 +396,8 @@ def merge(args: argparse.Namespace) -> int:
     print(f"wrote {destination}")
     print(f"corrections: {corrections_path}")
     print(f"review report: {report_path}")
+    for notice in credit_notices(merged):
+        print(f"note: {notice}")
     if args.strict_bbox and bbox_warnings:
         return 1
     if missing_pages:

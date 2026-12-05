@@ -128,6 +128,10 @@ abbreviation — `cal.` → `calando`, `smorz.` → `smorzando`, `sost.` → `so
 moves the end backwards from that measure start. Quote the printed word exactly — the text match
 is literal, including italics.
 
+The spanner is drawn as a dashed line even when the page prints only the word (`rit.` with no
+line): that line is MuseScore's object for a gradual tempo change, and the printed word is kept as
+its `beginText`. It is not a missing element to delete.
+
 The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). `producer.pdf_sha256` and `producer.musicxml_sha256` (as well as root `source_pdf_sha256` / `musicxml_sha256` on notation patch files) can be used to bind evidence to exact source files; use `python scripts/page_probe.py excerpt --musicxml ... --pages-dir ... --page N` to export a page `<review>` XML excerpt with `<inherited-attributes>` and SHA-256 digests.
 
 ## Producers
@@ -195,6 +199,10 @@ first evidence is kept. `merge` preserves printed credit text verbatim (only tri
 whitespace); use optional `"justify": "left" | "center" | "right"` on `credits[]` to place
 left-aligned credits (such as `Arranged by: ...`) in MuseScore's `poet` slot separate from
 right-aligned `composer`.
+
+A `copyright` credit is written into the first-page **title frame**, not the page footer: the
+display layer puts every non-side credit there. When the page prints the line at the bottom, leave
+it to the delivery note; `agent_facts.py validate` and `merge` print a note saying where it lands.
 
 ### 3. Apply and re-check
 
