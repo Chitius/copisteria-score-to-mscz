@@ -75,8 +75,8 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 | `score.musicxml` | 未截断的语义主文件 |
 | `score.mscz` | 可编辑交付件；发生 forced 截断时是截断副本 |
 | `score.pdf` | 与实际交付 `.mscz` 对应的渲染 |
-| `review-sheets.pdf` | 全部逐页小节对照图，人工核对入口 |
 | `review-viewer.html` | 离线交互式核对页（双页并排 / 整页与单小节光学擦除叠合 / 导出待修清单） |
+| `review-sheets.pdf` | 全部逐页小节对照图，人工核对入口 |
 | `review/triage/` | 存在高危/标红小节时自动生成的精读切片包（高清原图 + 五色谱线引导 + XML 上下文） |
 | `report.json` / `review-report.json` | 修复轨迹、verifier、页覆盖、findings 和阻断项 |
 | `known-defects.md` | 由报告自动生成的“已知缺陷表”（unresolved、未识别符头、推测延音线、截断、findings），交付说明直接引用，不必手抄小节号 |
@@ -86,8 +86,15 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 | `semantic/` | 实际截断时保存未截断 reviewed 树 |
 | `work/copisteria/` | 逐页 OMR XML、reading JSON 和 HTML，审计证据 |
 
-不要只交付 `.mscz`。给人看的入口依次是 `review-sheets.pdf` 和 `score.pdf`；完整目录约定见
+不要只交付 `.mscz`。给人看的入口：`review-viewer.html`（可点可疑小节、做光学叠合的交互核对页）、
+`review-sheets.pdf`（整体扫查/打印用的对照图）、`score.pdf`（最终交付件的渲染）；完整目录约定见
 [`references/delivery.md`](references/delivery.md)。
+
+**交付汇报要求**：回答正文里必须**逐条列出全部关键交付件的路径**——至少覆盖 `score.musicxml`、
+`score.mscz`、`score.pdf`、`review-viewer.html`、`review-sheets.pdf`、`known-defects.md`、
+`review-report.json`、`mechanical/` 和 `work/copisteria/`。不要写成"产物都在 `review/score/`"，
+也不要用斜杠串把几件挤成一行。展示卡片（如 `present`）通常一次只能放 4 个文件，**不能**替代正文清单：
+卡片只放最重要的 2–4 件，其余靠正文路径；缺件、暂缺件同样要列出来并说明原因。
 
 ## 工作流
 
