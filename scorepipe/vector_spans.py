@@ -6,7 +6,8 @@ horizontal stroke.  This module reads the two with poppler and pairs them:
 
 * ``pdftotext -bbox`` gives the text-layer words with their x; the y it reports for music-font
   glyphs is the font box on MuseScore 4 exports (30-40 pt off), so only x and the vertical
-  *order* are trusted.
+  *order* are trusted.  The words themselves are read by :mod:`scorepipe.core.pdftext`, which
+  states that box rule once.
 * ``pdftocairo -svg`` gives every stroke; dashed horizontal ones are the lines, and the
   ``<use>`` elements give each glyph's true baseline y.
 
@@ -29,13 +30,13 @@ sample has been examined yet), so a miss there is reported unresolved, never gue
 from __future__ import annotations
 
 import collections
-import html
 import re
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .core import pdftext
 from .core.line_words import has_line_word, is_gradual_word
 from .core.process import ascii_safe_path, run_tool
 
@@ -73,9 +74,6 @@ OTTAVA_NUMERALS = {
 #: Pedal marks: the glyph MuseScore prints for "Ped." and the asterisk that closes a no-line pedal.
 PEDAL_GLYPHS = {"\ue650": "Ped.", "\ue651": "Ped.", "\ue652": "*", "\ue653": "*", "\ue654": "*"}
 
-_WORD = re.compile(
-    rf'<word xMin="({_NUMBER})" yMin="({_NUMBER})" xMax="({_NUMBER})" yMax="({_NUMBER})">([^<]*)</word>'
-)
 _PATH = re.compile(r"<path([^>]*)/>")
 _STYLE = re.compile(r'style="([^"]*)"')
 _D_ATTR = re.compile(r' d="([^"]*)"')
@@ -209,28 +207,28 @@ def _length_points(value: str) -> float:
 def parse_anchors(bbox_xml: str) -> list[Anchor]:
     """Text-layer anchors: ottava numerals, pedal glyphs, cresc./dim. words and gradual words.
 
-    The XML is read with a regex, not ``ElementTree``, so the character references ``pdftotext``
-    writes (``&amp;`` and ``&#xE510;``) are still encoded here and are unescaped explicitly.
+    The words come from :func:`scorepipe.core.pdftext.parse_bbox_words`, which decodes the
+    character references ``pdftotext`` writes (``&amp;`` and ``&#xE510;``) with the XML parser.
     """
     anchors: list[Anchor] = []
-    for m in _WORD.findall(bbox_xml):
-        text = html.unescape(m[4])
-        x0, x1 = float(m[0]), float(m[2])
+    for word in pdftext.parse_bbox_words(bbox_xml):
+        text = word.text
+        x0, x1 = word.x0, word.x1
         numeral_char = next((c for c in text if c in OTTAVA_NUMERALS), None)
         numeral = OTTAVA_NUMERALS[numeral_char] if numeral_char else None
         pedal = next((PEDAL_GLYPHS[c] for c in text if c in PEDAL_GLYPHS), None)
         if numeral:
             anchors.append(
-                Anchor("ottava", numeral, x0, x1, float(m[1]), f"U+{ord(numeral_char):04X}")
+                Anchor("ottava", numeral, x0, x1, word.y0, f"U+{ord(numeral_char):04X}")
             )
         elif pedal:
-            anchors.append(Anchor("pedal", pedal, x0, x1, float(m[1])))
+            anchors.append(Anchor("pedal", pedal, x0, x1, word.y0))
         elif not any(0xE000 <= ord(c) <= 0xF8FF for c in text):
-            word = text.strip()
-            if has_line_word(word):
-                anchors.append(Anchor("line-word", word, x0, x1, float(m[1])))
-            elif is_gradual_word(word):
-                anchors.append(Anchor("gradual", word, x0, x1, float(m[1])))
+            stripped = text.strip()
+            if has_line_word(stripped):
+                anchors.append(Anchor("line-word", stripped, x0, x1, word.y0))
+            elif is_gradual_word(stripped):
+                anchors.append(Anchor("gradual", stripped, x0, x1, word.y0))
     return anchors
 
 
@@ -512,7 +510,7 @@ def probe_pdf(
     bbox_xml = page_bbox(pdf, page, pdftotext)
     anchors = parse_anchors(bbox_xml)
     geometry = parse_geometry(page_svg(pdf, page, pdftocairo))
-    words = len(_WORD.findall(bbox_xml))
+    words = len(pdftext.parse_bbox_words(bbox_xml))
     spans, unresolved = match_spans(anchors, list(geometry.dashed))
     pedal_spans, pedal_unresolved = match_pedal(anchors, geometry)
     spans += pedal_spans

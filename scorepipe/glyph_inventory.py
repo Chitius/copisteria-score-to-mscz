@@ -10,25 +10,21 @@ score.
 Coordinates: x comes from the text layer and is exact.  Its y is the font box (81.7 pt tall on a
 MuseScore 3 export, 30-40 pt off on MuseScore 4), so the true y is taken from the page's SVG,
 where each glyph is a ``<use>`` whose ``y`` is its baseline; a word is matched to the ``<use>``
-elements at its left edge.  Nothing here touches a score: the result is proposed evidence.
+elements at its left edge.  The words themselves are read by :mod:`scorepipe.core.pdftext`, whose
+docstring states the font-box rule.  Nothing here touches a score: the result is proposed evidence.
 """
 
 from __future__ import annotations
 
 import collections
-import html
 import re
 from pathlib import Path
 
+from .core import pdftext
 from .core.process import ascii_safe_path, run_tool
 from .vector_spans import PROBE_TIMEOUT, find_tool, page_svg
 
-#: ``pdftotext -bbox`` word with its box (PDF points).
-_WORD = re.compile(
-    r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]*)</word>',
-    re.IGNORECASE,
-)
-_PAGE = re.compile(r"<page\b[^>]*>(.*?)</page>", re.DOTALL | re.IGNORECASE)
+#: The SVG's glyph instances: ``(x, baseline y)`` of every ``<use>``.
 _USE = re.compile(r'<use[^>]*\bx="([-\d.]+)" y="([-\d.]+)"')
 
 #: The music font's private-use area.
@@ -177,22 +173,21 @@ def parse_words(bbox_html: str, *, first_page: int = 1) -> list[dict]:
     """Music-font words of ``pdftotext -bbox`` output: ``{page, codepoints, x0, y0, x1, y1}``.
 
     ``first_page`` is the number of the page the output starts with: a single-page ``pdftotext``
-    run numbers its only ``<page>`` 1 whatever page of the PDF it was.
+    run numbers its only ``<page>`` 1 whatever page of the PDF it was.  The words are read by
+    :func:`scorepipe.core.pdftext.parse_bbox_words`.
     """
     words: list[dict] = []
-    for page, chunk in enumerate(_PAGE.findall(bbox_html), start=int(first_page)):
-        for raw in _WORD.findall(chunk):
-            text = html.unescape(raw[4])
-            codepoints = [ch for ch in text if PUA_MIN <= ord(ch) <= PUA_MAX]
-            if not codepoints:
-                continue
-            words.append(
-                {
-                    "page": page,
-                    "codepoints": codepoints,
-                    "x0": float(raw[0]), "y0": float(raw[1]), "x1": float(raw[2]), "y1": float(raw[3]),
-                }
-            )
+    for word in pdftext.parse_bbox_words(bbox_html, first_page=first_page):
+        codepoints = [ch for ch in word.text if PUA_MIN <= ord(ch) <= PUA_MAX]
+        if not codepoints:
+            continue
+        words.append(
+            {
+                "page": word.page,
+                "codepoints": codepoints,
+                "x0": word.x0, "y0": word.y0, "x1": word.x1, "y1": word.y1,
+            }
+        )
     return words
 
 

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import html
 import re
 import shutil
 from collections import Counter
 from pathlib import Path
 
+from .core import pdftext
 from .core.document import Document
 from .core.process import ascii_safe_path, run_tool
 from .review_excerpt import page_measure_ranges
@@ -45,12 +45,6 @@ LEGACY_MUSIC_BOX = 20.0
 #: The ASCII ``w`` is an ordinary letter too: only a word made of whole noteheads alone counts.
 LEGACY_WHOLE_WORD = re.compile(r"^w+$")
 
-_PAGE_SPLIT = re.compile(r"<page\b[^>]*>(.*?)</page>", re.DOTALL | re.IGNORECASE)
-_WORD_BOX = re.compile(
-    r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]*)</word>',
-    re.IGNORECASE,
-)
-
 #: Every recognised notehead code point -> the notehead shape it draws.
 _NOTEHEAD_KIND = {**SMUFL_NOTEHEADS, **MSCORE2_NOTEHEADS, **LEGACY_NOTEHEADS}
 
@@ -75,31 +69,25 @@ def parse_bbox_noteheads(bbox_html: str) -> dict:
     """Count music-font noteheads per page from ``pdftotext -bbox`` output.
 
     Recognises the SMuFL private-use range, MuseScore 2's, and the legacy Latin code points of
-    :data:`LEGACY_NOTEHEADS` (see there for how a text word is told from a music-font one).
+    :data:`LEGACY_NOTEHEADS` (see there for how a text word is told from a music-font one).  The
+    pages and words come from :func:`scorepipe.core.pdftext.parse_bbox_pages`.
     """
-    page_chunks = _PAGE_SPLIT.findall(bbox_html)
+    pages = pdftext.parse_bbox_pages(bbox_html)
     pages_out: list[dict] = []
     encodings_seen: set[str] = set()
     total_noteheads = 0
 
-    for page_num, chunk in enumerate(page_chunks, start=1):
+    for page in pages:
         counts: Counter[str] = Counter()
-        for raw in _WORD_BOX.findall(chunk):
-            word = {
-                "text": html.unescape(raw[4]),
-                "x0": float(raw[0]),
-                "y0": float(raw[1]),
-                "x1": float(raw[2]),
-                "y1": float(raw[3]),
-            }
-            for ch in _notehead_codepoints(word):
+        for entry in page.words:
+            for ch in _notehead_codepoints(_word_dict(entry)):
                 counts[_NOTEHEAD_KIND[ch]] += 1
                 encodings_seen.add(_ENCODING_OF[ch])
         page_total = sum(counts.values())
         total_noteheads += page_total
         pages_out.append(
             {
-                "page": page_num,
+                "page": page.page,
                 "whole": counts["whole"],
                 "half": counts["half"],
                 "black": counts["black"],
@@ -112,7 +100,7 @@ def parse_bbox_noteheads(bbox_html: str) -> dict:
         return {
             "vector_layer": False,
             "encoding": None,
-            "page_count": len(page_chunks),
+            "page_count": len(pages),
             "total_pdf_noteheads": 0,
             "pages": [],
             "note": "no vector music-font noteheads detected (scan or unsupported font encoding)",
@@ -126,25 +114,28 @@ def parse_bbox_noteheads(bbox_html: str) -> dict:
     return {
         "vector_layer": True,
         "encoding": encoding,
-        "page_count": len(page_chunks),
+        "page_count": len(pages),
         "total_pdf_noteheads": total_noteheads,
         "pages": pages_out,
     }
 
 
+def _word_dict(word: pdftext.BboxWord) -> dict:
+    """One text-layer word in the dict shape this module's reports carry."""
+    return {
+        "page": word.page,
+        "text": word.text,
+        "x0": word.x0, "y0": word.y0, "x1": word.x1, "y1": word.y1,
+    }
+
+
 def parse_bbox_words(bbox_html: str) -> list[dict]:
-    """Every text-layer word of ``pdftotext -bbox`` output with its PDF-point box."""
-    out: list[dict] = []
-    for page_num, chunk in enumerate(_PAGE_SPLIT.findall(bbox_html), start=1):
-        for raw in _WORD_BOX.findall(chunk):
-            out.append(
-                {
-                    "page": page_num,
-                    "text": html.unescape(raw[4]),
-                    "x0": float(raw[0]), "y0": float(raw[1]), "x1": float(raw[2]), "y1": float(raw[3]),
-                }
-            )
-    return out
+    """Every text-layer word of ``pdftotext -bbox`` output with its PDF-point box.
+
+    The words are read by :func:`scorepipe.core.pdftext.parse_bbox_words`; the y of a box is the
+    font box, not a baseline (see that module).
+    """
+    return [_word_dict(word) for word in pdftext.parse_bbox_words(bbox_html)]
 
 
 def _notehead_codepoints(word: dict) -> list[str]:

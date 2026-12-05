@@ -15,9 +15,9 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from xml.etree import ElementTree
 
 from .base import FactSet
+from ..core import pdftext
 from ..core.process import POPPLER_TIMEOUT, ascii_safe_path, run_tool
 
 #: Environment variable holding a ``pdftotext`` path when no explicit one is passed.
@@ -41,6 +41,11 @@ def find_pdftotext(explicit: str | None = None) -> str:
 def extract_words(
     pdf: str | Path, pdftotext: str | None = None, *, page: int | None = None
 ) -> list[dict]:
+    """The PDF's text-layer words as ``{page, text, x0, y0, x1, y1}``, in PDF points.
+
+    The XML is read by :mod:`scorepipe.core.pdftext`, whose docstring says what a box's y is (the
+    font box, not a baseline).
+    """
     binary = find_pdftotext(pdftotext)
     with ascii_safe_path(pdf) as safe_pdf:
         cmd = [binary]
@@ -54,34 +59,25 @@ def extract_words(
         )
     if completed.returncode != 0:
         raise RuntimeError(f"pdftotext failed: {(completed.stderr or '').strip()[:500]}")
-    root = ElementTree.fromstring(completed.stdout)
+    pages = pdftext.parse_bbox_pages(completed.stdout)
     words: list[dict] = []
-    for page_index, page_el in enumerate(_pages(root), start=1):
-        actual_page = int(page) if page is not None else page_index
-        for word in page_el.iter():
-            if not word.tag.endswith("word"):
-                continue
-            text = (word.text or "").strip()
+    for bbox_page in pages:
+        actual_page = int(page) if page is not None else bbox_page.page
+        for word in bbox_page.words:
+            text = word.text.strip()
             if not text:
                 continue
-            try:
-                words.append(
-                    {
-                        "page": actual_page,
-                        "text": text,
-                        "x0": float(word.get("xMin") or 0),
-                        "y0": float(word.get("yMin") or 0),
-                        "x1": float(word.get("xMax") or 0),
-                        "y1": float(word.get("yMax") or 0),
-                    }
-                )
-            except ValueError:
-                continue
+            words.append(
+                {
+                    "page": actual_page,
+                    "text": text,
+                    "x0": word.x0,
+                    "y0": word.y0,
+                    "x1": word.x1,
+                    "y1": word.y1,
+                }
+            )
     return words
-
-
-def _pages(root: ElementTree.Element) -> list[ElementTree.Element]:
-    return [element for element in root.iter() if element.tag.endswith("page")]
 
 
 def assign_measures(words: list[dict], layout: dict) -> list[dict]:
