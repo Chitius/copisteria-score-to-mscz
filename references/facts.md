@@ -289,6 +289,15 @@ A printed fast run that the OMR merged into plain notes — eleven sixteenths in
 
 The events must sound **exactly** the span length (`end_beat - start_beat`); a mismatch, a span past the barline, or a duration that no reachable `<divisions>` grid can express is refused with the reason. The other voices of the measure are preserved, and the bar keeps its length, so the trailing measures stay aligned. The collisions a reviewer must check first are ties and slurs that ran into the replaced notes: name a `"tie": "start"` / `"stop"` on the events when the printed line continues. `verify_corrections` then re-checks that the span's pitches are present in that measure, staff and beat range after the pipeline.
 
+A printed fast run has to be typed from the crops: the text layer cannot be read head by head.
+`pdftotext -bbox` batches a beamed group into word boxes that cover several heads at once, so the
+per-note x/y a `span-replace` needs is not there — on a real page a five-note group under a printed
+`5` exposed three boxes, one of them carrying two heads. `tuplets-audit --emit-patches` therefore
+reports such a numeral in `skipped` with the number of notes the bar's own beat holds, and proposes
+the `tuplet` op (which needs no new pitches) only when the bar already holds the group. Reading a
+run automatically would have to start from the SVG's per-glyph baselines
+(`glyph_inventory.attach_baselines`), not from the word boxes.
+
 Re-render after injection. A fact is not finished until the credit/mark appears in the expected
 place. Keep unresolved claims in the report; do not turn them into guessed facts.
 
