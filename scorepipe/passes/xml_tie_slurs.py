@@ -39,11 +39,18 @@ class ReconcileTieSlurs:
 
     def run(self, doc: Document, ctx: Context) -> PassResult:
         changed = 0
+        # A page run owns its slurs: ``restore_page_slurs`` rebuilds the whole set from the page
+        # MusicXML, so a slur invented here is deleted again on the next round -- and by then the
+        # tie it replaced is gone too, which silently leaves *neither* articulation in the delivery.
+        # ``sanitize_slurs`` skips page runs for the same reason.  The removals below stay: page
+        # restoration drops a slur that a tie already covers on its own.
+        page_run = getattr(ctx, "pages", None) is not None
         for part_id, part in doc.iter_parts():
             changed += _drop_ties_between_graces(doc, part)
             changed += _drop_slurs_under_ties(doc, part)
-            changed += _ties_with_other_pitches_to_slurs(doc, part_id, part, ctx)
-            changed += _tie_shaped_slurs_to_ties(doc, part)
+            if not page_run:
+                changed += _ties_with_other_pitches_to_slurs(doc, part_id, part, ctx)
+                changed += _tie_shaped_slurs_to_ties(doc, part)
             changed += _drop_orphan_slurs(doc, part)
         return PassResult(changed=changed)
 

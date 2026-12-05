@@ -25,6 +25,52 @@ def run() -> tuple:
     return merged.document, ctx, report
 
 
+class PageRunLeavesForeignArticulationsAloneTest(unittest.TestCase):
+    """A page run rebuilds the slur set from the pages; it must not delete what it cannot replace."""
+
+    XML = """<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>4</divisions>
+      <time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <tie type="start"/><notations><tied type="start"/></notations>
+      <voice>1</voice><type>quarter</type><staff>1</staff></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>quarter</type><staff>1</staff></note>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+      <tie type="stop"/><notations><tied type="stop"/></notations>
+      <voice>1</voice><type>quarter</type><staff>1</staff></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration>
+      <voice>1</voice><type>quarter</type><staff>1</staff></note>
+  </measure></part>
+</score-partwise>
+"""
+
+    def test_a_dubious_tie_is_left_for_review_instead_of_being_deleted_with_its_slur(self):
+        """``reconcile_tie_slurs`` used to turn this tie into a slur; page restoration then cleared
+        its slurs (the page has none here), so the round ended with neither articulation and the
+        pipeline still reported a stable fixpoint."""
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = Path(tmp) / "pages"
+            pages.mkdir()
+            (pages / "page1.musicxml").write_text(self.XML, encoding="utf-8")
+            merged = load_pages(pages)
+            context = Context(pages=merged)
+            report = run_pipeline(
+                merged.document, context, structural=STRUCTURAL_PASSES, verifiers=[]
+            )
+
+        doc = merged.document
+        self.assertTrue(all(phase.stable for phase in report.phases))
+        ties = [tie.get("type") for tie in doc.root.iter("tie")]
+        self.assertIn("start", ties, "the tie disappeared")
+        self.assertIn("stop", ties, "the tie disappeared")
+        self.assertEqual(
+            list(doc.root.iter("slur")), [], "a slur was invented that page restoration cannot keep"
+        )
+
+
 class PageRestoreTest(unittest.TestCase):
     def test_tie_crosses_the_page_boundary(self):
         doc, _ctx, _report = run()
