@@ -353,6 +353,14 @@ each retracted span in the run report.
 
 All of these support optional `part` targeting (defaulting to the first part) and require `page` + `bbox`/`crop` + `evidence`.
 
+## Lyrics
+
+- **`lyric`**: attaches (or removes) one `<lyric>` syllable on the pitched note at `measure`, `beat`, `staff` (optional `voice` to disambiguate a shared onset). `verse` defaults to `1`; `text` is required for `add`/`replace`; `syllabic` is `single` | `begin` | `middle` | `end` (default `single`, which is also how a plain one-syllable word is written); `extend` (boolean) continues the syllable under the following notes — the printed hyphen between `begin` and `end` is MuseScore's own engraving, not a second element. `mode`: `add` | `replace` | `remove`.
+
+## Harmony (chord symbols)
+
+- **`harmony`**: writes a `<harmony>` mark at `measure`, `beat` (optional `staff`, defaulting to the first). `root` is a step with an optional accidental (`C`, `F#`, `Bb`); `kind` is a MusicXML harmony kind such as `major`, `minor`, `dominant`, `major-seventh`, `minor-seventh`, `half-diminished`, `suspended-fourth`, `power`, or `none` (default `major`); optional `bass` for a slash chord, and optional `text` to override the printed symbol instead of letting the renderer derive it from `root`/`kind`. `mode`: `add` | `replace` | `remove`.
+
 ## 8va range safety
 
 The range is the risky part. The patch has one `staff` field; the compiler enforces:
@@ -374,4 +382,4 @@ Pixel coordinates are evidence only; the applied range comes from musical anchor
 ## Scope
 
 The supported patch operations are `ottava` (including single-chord same-beat), `clef`, `key`,
-constrained same-voice `tuplet`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, `parentheses`, and exact-pair `tie`/`slur` add, replace and remove. Controlled pitch/octave/duration/delete/add `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`: an `add` restores a printed note the OMR missed by turning a rest of the same duration into the note, or by joining a chord already in the score. Cross-voice rhythm repair and a note with no rest to take over still require dedicated compilers and render regressions.
+constrained same-voice `tuplet`, `chord-normalize`, `pedal`, `wedge`, `dynamic`, `repeat`, `volta`, `fermata`, `navigation`, `ornament`, `glissando`, `arpeggio`, `parentheses`, `lyric`, `harmony`, and exact-pair `tie`/`slur` add, replace and remove. Controlled pitch/octave/duration/delete/add `corrections` share the same `scripts/notation_patches.py accept/apply` CLI via `--corrections`: an `add` restores a printed note the OMR missed by turning a rest of the same duration into the note, or by joining a chord already in the score. Cross-voice rhythm repair and a note with no rest to take over still require dedicated compilers and render regressions.

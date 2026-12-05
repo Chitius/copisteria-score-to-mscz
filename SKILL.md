@@ -16,7 +16,7 @@ metadata:
 
 ## 按需阅读路由（省 token）
 
-不必一上来通读全部 `references/*.md`（总计约 73KB）；按当前任务按需读取：
+不必一上来通读全部 `references/*.md`（总计约 99KB）；按当前任务按需读取：
 
 | 场景 | 必读文档 | 可先跳过 |
 |---|---|---|
@@ -153,7 +153,7 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 音高/八度/时值/删除/补音/单小节替换/片段替换 `corrections` 不会自动应用。`kind: "delete"` 删除已核实不存在的 OMR 幽灵音符（不写 `to`）；`kind: "add"` 用 `pitch` 补回原谱印了而 OMR 没写的音：把同一声部里时值相同的休止符变成该音符（需写 `duration`），或用 `"chord": true` 给同一位置的已有和弦加一个成员；`kind: "measure-replace"` 仅用于局部结构严重损坏的小节（如连音拆散跨声部），按单小节单谱表的结构化 `voices`/`events` 替换；`kind: "span-replace"` 是它的窄版本，只替换**一个谱表、一个声部、一段 beat**（`start_beat`/`end_beat` + `events`，事件可带 `tuplet`），用于 OMR 把快速跑动合并成普通音符的连音段——不必重打整小节。两者提交前都强制通过精确拍值守恒与整除栅格校验（`span-replace` 还校验片段恰好处在小节内，并保留同小节其他声部）；两者重建小节时都会保留非音符元素（和弦标记、数字低音、中段小节线、书签），不会因为重打声部而丢掉印刷内容。人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 此外流水线会在 `report.json` 的 `analysis` 及 `review-report.json` 的 `advisories` 中自动报告 `extreme-chord-span`（和弦跨度 > 2 个八度）与 `extreme-ledger-lines`（单音 > 6 条加线）只读提示；矢量 PDF 还可用 `page_probe.py notehead-audit --pdf ... --musicxml ... --pages-dir ... --dets-dir ...` 逐个符头核对印刷谱与 OMR 检测，列出漏识别的符头及其小节，用 `page_probe.py glyphs` 列出页面印刷的全部音乐字形。
 
-`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`chord-normalize`（把一个和弦各成员写成同一 `type`/附点，绝不改时值）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie`、`slur`（均为精确双端 add/replace/remove）、`lyric`（歌词音节与连字符）和 `harmony`（和弦标记）使用音符锚点 patch，不用像素范围直接改谱：
+`ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`chord-normalize`（把一个和弦各成员写成同一 `type`/附点，绝不改时值）、`clef`、`key`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie`、`slur`（均为精确双端 add/replace/remove）、`lyric`（歌词音节与连字符）和 `harmony`（和弦标记）使用音符锚点 patch，不用像素范围直接改谱：
 
 ```bash
 python scripts/notation_patches.py map --input out/score/score.musicxml -o review/score-map.json
@@ -169,9 +169,10 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 ### 4. 运行 review 与视觉复核
 
 ```bash
-# 快速迭代检查（跳过 mechanical/forced/confidence/sheets，仅作 interim 验证，不可作最终交付）
+# 快速迭代检查（复用 mechanical 基线，跳过 forced/confidence/sheets/triage/符头审计；
+# 报告带 preset: "dev"，仅作 interim 验证，不可作最终交付）
 python scripts/review.py "score.pdf" --pages path/to/omr-pages \
-  --facts-dir review/facts --outdir review/score --fast
+  --facts-dir review/facts --outdir review/score --dev
 
 # 完整交付验收
 python scripts/review.py "score.pdf" --pages path/to/omr-pages \

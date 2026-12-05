@@ -95,11 +95,12 @@ python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/
   --patches review/patches.json --outdir review/score --dev
 ```
 
-It expands to `--reuse-mechanical --no-forced-truncation --no-sheets --no-confidence --brief
---allow-incomplete-delivery`: the cached mechanical baseline is reused, and the forced tree, the
-measure-level proof sheets and the confidence heat map are skipped. (The confidence map is included
-in the preset because painting every page is not cheap and adds nothing to one patch/render
-iteration; pass the individual flags instead if a debugging run needs only some of them.)
+It expands to `--reuse-mechanical --no-forced-truncation --no-sheets --no-confidence --no-triage
+--no-notehead-audit --brief --allow-incomplete-delivery`: the cached mechanical baseline is reused,
+and the forced tree, the measure-level proof sheets, the confidence heat map, the triage packets and
+the notehead audit are skipped. (The confidence map is included in the preset because painting every
+page is not cheap and adds nothing to one patch/render iteration; pass the individual flags instead
+if a debugging run needs only some of them.)
 
 A dev report cannot be mistaken for a final one: `review-report.json` (and `delivery.json`) record
 `preset: "dev"`, the report is `interim: true`, and the skipped forced tree is listed in
@@ -306,7 +307,7 @@ For standalone use, pass `--score` and `--report` explicitly:
 
 ```bash
 python scripts/review_sheet.py --pages out/song/work/copisteria --score out/song/score.mscz --report out/song/report.json
-python scripts/review_sheet.py --pages review/pages --scan-dir review/scans --score review/score/score.mscz --report review/score/report.json --musescore "...\MuseScore4.exe"
+python scripts/review_sheet.py --pages review/pages --scan-dir review/scans --score review/score/score.mscz --report review/score/report.json --musescore "/path/to/MuseScore4"
 ```
 
 In the default delivered-score mode, failing to auto-discover a score or MuseScore is an error; it

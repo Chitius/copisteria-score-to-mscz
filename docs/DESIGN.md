@@ -41,6 +41,12 @@ keeps the display invariants honest.
 
 ## Ownership table
 
+This table lists the properties that caused collisions in practice; it is not the full set. The
+registry has 62 passes and 61 of them declare `owns` tuples — run `scorepipe --list-passes` (or read
+`scorepipe/passes/__init__.py`) for the complete, executable list. What the table adds is the rule
+below it: one writer per property per phase, which `core/registry.validate_all` enforces *by name*,
+so two passes that write the same XML element under different `owns` strings can still both pass it.
+
 | Property | Owner pass |
 |---|---|
 | voice order within a measure | `canonical_voice_order` |
@@ -51,7 +57,7 @@ keeps the display invariants honest.
 | tempo objects | `upgrade_tempo_texts` |
 | gradual tempo spanners | `upgrade_gradual_texts` |
 | dashed text-line style | `apply_dashes_style` |
-| measure durations | `rebase_measures` |
+| measure content (overflow beyond the barline) | `rebase_measures` |
 | tie elements | `dedupe_ties` |
 | slur endpoints | `sanitize_slurs` |
 
@@ -69,7 +75,7 @@ Each mechanical pass names the counter it must not increase:
 | `drop_redundant_time_signatures` | repeated identical time signatures |
 | `unhide_real_rests` | hidden non-measure rests |
 | `drop_padding_voices` | rest-only voices next to a chord voice |
-| `rebase_measures` | measures whose content ≠ metre |
+| `rebase_measures` | overflow beats beyond the barline |
 | `sanitize_slurs` | unmatched slur endpoints and >N-bar pairs |
 
 The runner can therefore stop safely: a full round without a hash change means every pass is at

@@ -46,7 +46,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 | `review.py` | `--no-mechanical` | omit the no-agent baseline (blocked unless `--allow-incomplete-delivery`) |
 | `review.py` | `--no-forced-truncation` | omit the forced editable tree (same gate) |
 | `review.py` | `--always-forced-truncation` | build the forced tree even when the reviewed run has no measure-length finding (the default records `status: "not-needed"`) |
-| `review.py` | `--dev` | fast iteration preset: reuse the baseline, skip forced tree/proof sheets/confidence; `preset: "dev"`, never a final delivery |
+| `review.py` | `--dev` | fast iteration preset: reuse the baseline and skip forced tree, proof sheets, confidence map, triage packets and the notehead audit; `preset: "dev"`, never a final delivery |
 | `review.py` | `--no-sheets` | skip the measure-level page proof sheets (`review/sheets/`) |
 | `review.py` | `--allow-incomplete-delivery` | explicit interim override; still records `artifacts_missing` |
 | `review.py` | `--title` / `--composer` | inject manual credits before review |
@@ -172,10 +172,11 @@ MuseScore's `poet` slot. See [`references/facts.md`](../references/facts.md).
 
 ### Constrained notation patches
 
-Long-tail symbols are not forced into facts. The notation-patch compiler supports 16 musical-anchor
-operations: `tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `clef`, `pedal`, `wedge` (hairpin),
-`dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament`, `glissando`,
-`arpeggio`, `parentheses`, `tie`, and `slur`; the last two support exact-pair add/replace/remove.
+Long-tail symbols are not forced into facts. The notation-patch compiler supports 20 musical-anchor
+operations: `tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `chord-normalize`, `clef`, `key`, `pedal`,
+`wedge` (hairpin), `dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament`,
+`glissando`, `arpeggio`, `parentheses`, `lyric`, `harmony`, `tie` and `slur`; the last two support
+exact-pair add/replace/remove.
 The compiler writes standard MusicXML directions/elements and MuseScore builds the
 spanner/bracket. Accepted pitch/octave/duration `corrections` go through the same validated path
 (`scripts/notation_patches.py apply --corrections`):
@@ -218,7 +219,7 @@ final delivery. See [`references/review.md`](../references/review.md).
 
 - Agent/vision facts support page preparation, coverage checks, evidence validation and corrections
   review; delivery still requires per-page review and resolving `unresolved`/`corrections`.
-- The notation-patch compiler supports the 16 operations listed above, but a patch's range must be
+- The notation-patch compiler supports the 20 operations listed above, but a patch's range must be
   explicitly evidenced; `22ma`/`22mb` octave shifts are rejected because MuseScore 4.6 drops size 22 on
   import, and the rendered spanner/bracket still needs visual confirmation.
 - Beam reconstruction groups each staff/voice against the effective metre's beat spans (compound and
@@ -252,7 +253,6 @@ Install the development extra before running the tests:
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m unittest discover -s tests
 python -m pytest tests -q -p no:cacheprovider
 ```
 

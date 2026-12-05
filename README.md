@@ -19,7 +19,7 @@
 
 ## 核心特性
 
-- **编译器级不动点管线（MIT · 轻依赖）**：62 个声明所有权的机械 pass + 单调指标不动点收敛 + 只读 verifier（1,390+ 项自动化测试，严格守恒发声音符，不凭猜测改音高）；核心包仅依赖 `pillow` 和 `numpy`。
+- **编译器级不动点管线（MIT · 轻依赖）**：61 个机械 pass + 1 个只读分析 pass，全部声明所有权与单调指标，运行到不动点收敛 + 只读 verifier（1,500+ 项自动化测试，严格守恒发声音符，不凭猜测改音高）；核心包仅依赖 `pillow` 和 `numpy`。
 - **MuseScore 4 `.mscx` 显示层深度修复**：在 MusicXML 导入之后直接修复显示层真实缺陷——隐藏休止符、填充声部、意大利语速度对象、`cresc. ----` 虚线样式、SMuFL 速度音符码位（避免 `♩` 印成字母）以及八度线回放一致；语义权威 `score.musicxml` 永远不截断。
 - **离线交互式光学擦除核对页（`review-viewer.html`）**：无需后端服务与外部 CDN，双击浏览器即可离线打开，提供**双页并排同步高亮**、**整页光学擦除 / 红青差异叠合**与**单小节自动对齐光学擦除**（即使系统换行不同也能按小节线 1:1 叠合），支持一键勾出疑难小节导出 `triage-selection.json`。
 - **只修 5%–10% 标红小节的增量精修闭环**：`review.py` 默认把超拍、verifier 违规、置信度标红与符头计数异常小节自动打成 `review/triage/` 精读包（每小节含高清原图 + 渲染对照 + XML 上下文），配合 20 种受限 notation patch 与强制拍值守恒的 `measure-replace`，大幅节省精校时间与成本。
@@ -82,6 +82,7 @@
 | `review-viewer.html`                                       | **离线交互式光学擦除核对页**（双页并排 / 整页与单小节擦除 / 导出待修清单）                      |
 | `review-sheets.pdf`                                        | 全部页面的逐小节对照 PDF                                                                              |
 | `review/triage/`                                           | 存在高危/标红小节时自动生成的定向精读包（高清原图 + 五色谱线引导 + XML 上下文）                       |
+| `known-defects.md`                                         | 由报告生成的“已知缺陷表”（unresolved、未识别符头、推测延音线、截断、findings），交付说明可直接引用     |
 | `score.mid` / `parts/` / `score-concert.musicxml`      | 可选导出：MIDI、独立分谱包、实音 C 谱（`--export-midi` / `--export-parts` / `--concert-score`） |
 | `report.json` / `review-report.json` / `delivery.json` | 修复轨迹、只读校验结果、页覆盖、符头审计和阻断项                                                      |
 | `work/copisteria/`                                         | 逐页 OMR 原始输出，保留用于完整审计追溯                                                               |

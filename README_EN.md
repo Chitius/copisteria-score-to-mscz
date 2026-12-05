@@ -19,7 +19,7 @@ Recognition, compiler-grade structural repair, MuseScore display-layer cleanup, 
 
 ## Highlights
 
-- **Compiler-grade fixed-point pipeline (MIT · lightweight deps)**: 62 mechanical passes with declared single-property ownership, monotone measures, hash-carried fixed-point convergence, and read-only verifiers backed by 1,390+ automated contract tests (no sounding note may silently disappear, and pitches are never guessed). Core Python dependencies are only `pillow` and `numpy`.
+- **Compiler-grade fixed-point pipeline (MIT · lightweight deps)**: 61 mechanical passes (plus one read-only analysis pass), each declaring single-property ownership and a monotone measure, run to a fixed point with hash-carried convergence and read-only verifiers backed by 1,500+ automated contract tests (no sounding note may silently disappear, and pitches are never guessed). Core Python dependencies are only `pillow` and `numpy`.
 - **Deep MuseScore 4 `.mscx` display-layer repair**: Fixes real MuseScore import issues directly on `.mscx` — hidden real rests, padding voices, Italian tempo objects, `cresc. ----` dashed line styling, SMuFL metronome noteheads, and octave-shift playback consistency — while keeping `score.musicxml` as the untruncated semantic master.
 - **Zero-dependency offline optical-wipe viewer (`review-viewer.html`)**: Opens locally in any modern browser with no backend server or CDN. Provides **synced side-by-side**, **full-page curtain / opacity / red-cyan overlay**, and **measure-aligned optical wipe** (automatically aligns a single bar across scan and delivered render even when system breaks differ), plus one-click export of `triage-selection.json`.
 - **Surgical refinement loop for the 5%–10% flagged bars**: `review.py` automatically packages P0/P1 flagged bars (length mismatches, verifier failures, red proof-sheet measures, notehead-audit gaps) into `review/triage/` with zoomed clean crops, delivered render crops, and compact XML context — paired with 20 constrained notation patch ops and beat-conserving `measure-replace`.
@@ -82,6 +82,7 @@ Delivery generates two complementary review entry points by default:
 | `review-viewer.html`                                       | **Offline interactive optical-wipe proof viewer** (side-by-side, page/measure wipe, triage export) |
 | `review-sheets.pdf`                                        | Measure-by-measure comparison PDF for every page                                                         |
 | `review/triage/`                                           | Auto-packaged zoomed clean + 5-line staff-guide crops and XML context for flagged measures               |
+| `known-defects.md`                                         | A generated "known defects" table (unresolved, undetected noteheads, inferred ties, trims, findings) that a delivery note can cite directly |
 | `score.mid` / `parts/` / `score-concert.musicxml`      | Optional exports via `--export-midi` / `--export-parts` / `--concert-score`                        |
 | `report.json` / `review-report.json` / `delivery.json` | Repair traces, read-only verifier results, page coverage, notehead audit, and blockers                   |
 | `work/copisteria/`                                         | Raw per-page OMR output retained for full audit traceability                                             |
