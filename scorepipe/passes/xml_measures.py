@@ -5,16 +5,13 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 from ..core.document import Document
+from ..core.note_values import DURATION_TYPE_BEATS
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
-_TYPE_BY_DURATION = {
-    4.0: "whole",
-    2.0: "half",
-    1.0: "quarter",
-    0.5: "eighth",
-    0.25: "16th",
-    0.125: "32nd",
-}
+#: Beats -> written type for a padding rest.  Only these six values are named; any other gap (a
+#: whole note or more, or less than a 32nd) leaves the rest untyped, as the table always did.
+_PAD_TYPES = ("whole", "half", "quarter", "eighth", "16th", "32nd")
+_TYPE_BY_DURATION = {DURATION_TYPE_BEATS[name]: name for name in _PAD_TYPES}
 
 
 class FillShortMeasures:

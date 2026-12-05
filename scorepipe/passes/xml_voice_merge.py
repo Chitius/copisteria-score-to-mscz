@@ -22,8 +22,16 @@ from ..core.measure_edit import (
     preserved_extras,
 )
 from ..core.musescore_ticks import TICKS_PER_WHOLE, duration_parts, legal_ticks_parts
+from ..core.note_values import DURATION_TYPE_BEATS, dot_multiplier
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.pitch import pitch_parts
+
+#: The written values ``_notated_duration`` trusts a note's ``<type>`` for; anything else is
+#: unjudged, as before.
+_NOTATED_BEATS = {
+    name: DURATION_TYPE_BEATS[name]
+    for name in ("whole", "half", "quarter", "eighth", "16th", "32nd", "64th")
+}
 
 
 class MergeStaffVoices:
@@ -209,20 +217,12 @@ def _would_shrink_notated_note(event, proposed: float) -> bool:
 
 def _notated_duration(note_element) -> float | None:
     note_type = (note_element.findtext("type") or "").strip()
-    base = {
-        "whole": 4.0,
-        "half": 2.0,
-        "quarter": 1.0,
-        "eighth": 0.5,
-        "16th": 0.25,
-        "32nd": 0.125,
-        "64th": 0.0625,
-    }.get(note_type)
+    base = _NOTATED_BEATS.get(note_type)
     if base is None:
         return None
     dots = len(note_element.findall("dot"))
     if dots:
-        base *= 2.0 - 0.5**dots
+        base *= float(dot_multiplier(dots))
     modification = note_element.find("time-modification")
     if modification is not None:
         try:

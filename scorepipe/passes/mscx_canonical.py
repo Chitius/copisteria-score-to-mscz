@@ -33,24 +33,26 @@ from ..core.musescore_ticks import (
     measure_expected_fraction,
     voice_timeline,
 )
+from ..core.note_values import dot_multiplier
+
+
+def _legal_rest_parts() -> tuple[tuple[str, int, int], ...]:
+    """Dotted values up to a whole note with integral ticks, largest first.
+
+    The one-dot / one-whole-note cap is deliberate: a padding rest never needs more, and a value
+    whose tick count is not integral (``128th.`` = 22.5) cannot be written as a type at all.
+    """
+    parts: list[tuple[str, int, int]] = []
+    for name, base in BASE_WHOLE.items():
+        for dots in (0, 1):
+            ticks = base * dot_multiplier(dots) * TICKS_PER_WHOLE
+            if ticks.denominator == 1 and 0 < ticks <= TICKS_PER_WHOLE:
+                parts.append((name, dots, int(ticks)))
+    return tuple(sorted(parts, key=lambda part: part[2], reverse=True))
+
 
 # Legal written values, largest first, used when a padding gap must be split.
-_LEGAL_REST_PARTS = (
-    ("whole", 0, 1920),
-    ("half", 1, 1440),
-    ("half", 0, 960),
-    ("quarter", 1, 720),
-    ("quarter", 0, 480),
-    ("eighth", 1, 360),
-    ("eighth", 0, 240),
-    ("16th", 1, 180),
-    ("16th", 0, 120),
-    ("32nd", 1, 90),
-    ("32nd", 0, 60),
-    ("64th", 1, 45),
-    ("64th", 0, 30),
-    ("128th", 0, 15),
-)
+_LEGAL_REST_PARTS = _legal_rest_parts()
 
 
 def canonicalize(

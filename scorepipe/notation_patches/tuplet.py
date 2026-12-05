@@ -7,6 +7,7 @@ from fractions import Fraction
 from xml.etree import ElementTree
 
 from ..core.document import Document
+from ..core.note_values import dot_multiplier
 from .common import (
     NOTE_TYPE_BEATS,
     _duration_ticks,
@@ -186,7 +187,7 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
                         )
                 note_type = item["note_type"]
                 dots = int(item.get("dots", 0))
-                nominal = NOTE_TYPE_BEATS[note_type] * (2 - Fraction(1, 2**dots))
+                nominal = NOTE_TYPE_BEATS[note_type] * dot_multiplier(dots)
                 duration = divisions * nominal * normal / actual
                 if duration.denominator != 1:
                     problems.append(f"{prefix}: notes[{idx}] new duration is not an integer tick")
@@ -216,7 +217,7 @@ def _select_tuplet(patch: dict, doc: Document, prefix: str) -> tuple[dict | None
                     if note_type is not None:
                         problems.append(f"{prefix}: unsupported note type {note_type!r}")
                     continue
-                nominal = NOTE_TYPE_BEATS[note_type] * (2 - Fraction(1, 2 ** len(note.findall("dot"))))
+                nominal = NOTE_TYPE_BEATS[note_type] * dot_multiplier(len(note.findall("dot")))
                 duration = divisions * nominal * normal / actual
                 group_durations.append(duration)
                 if duration.denominator != 1:

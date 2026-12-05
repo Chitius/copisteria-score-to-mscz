@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from ..core.note_values import dot_multiplier
+
 
 def parse_meter_beats(meter: Any, default: float = 4.0) -> float:
     """Return quarter-note beats per measure for a copisteria meter token value."""
@@ -71,7 +73,7 @@ def _infer_page_bar_beats(rd: Any, default: float = 4.0) -> float:
             dots = int((rec.get("dots") or {}).get("v") or 0)
         except (TypeError, ValueError):
             dots = 0
-        dur = base * (1.0 + sum(0.5**i for i in range(1, max(0, dots) + 1)))
+        dur = base * float(dot_multiplier(dots))
         end = float(on) + dur
         key = (s.staff, s.bar)
         if end > bar_ends.get(key, 0.0):

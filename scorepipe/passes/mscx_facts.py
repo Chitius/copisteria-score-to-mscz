@@ -7,6 +7,9 @@ from xml.etree import ElementTree
 
 from ..core.fractions import fraction_quarters as _fraction_quarters
 from ..core.mscx import MsxcDocument
+from ..core.mscx_invariants import iter_measures_with_meter
+from ..core.musescore_ticks import measure_expected_fraction
+from ..core.note_values import DURATION_TYPE_BEATS, dot_multiplier
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from .tempo_text import (
     TEMPO_WORDS,
@@ -466,28 +469,33 @@ def _append_printed_metronome(
     return 0
 
 
-_LENGTHS = {
-    "whole": 4.0,
-    "half": 2.0,
-    "quarter": 1.0,
-    "eighth": 0.5,
-    "16th": 0.25,
-    "32nd": 0.125,
-}
+def _measure_lengths(doc: MsxcDocument) -> dict[int, float]:
+    """Quarter notes a whole-measure rest spans, per measure: the metre in force, not four beats."""
+    return {
+        id(measure): float(measure_expected_fraction(measure, meter) * 4)
+        for _staff, _index, measure, meter in iter_measures_with_meter(doc)
+    }
 
 
-def _duration_quarters(element) -> float:
+def _duration_quarters(element, measure_quarters: float = 4.0) -> float:
+    """A Chord/Rest length in quarter notes; ``measure_quarters`` is the metre in force.
+
+    ``durationType="measure"`` carries no length of its own -- it is the whole bar, so it has to
+    be measured against the metre (3/4 is three quarters, not four).
+    """
     kind = element.findtext("durationType") or ""
     if kind == "measure":
-        return 4.0
-    length = _LENGTHS.get(kind, 0.0)
+        return measure_quarters
+    length = DURATION_TYPE_BEATS.get(kind, 0.0)
     dots = element.findtext("dots")
     if dots and dots.isdigit():
-        length *= 1 + (1 - 0.5 ** int(dots))
+        length *= float(dot_multiplier(int(dots)))
     return length
 
 
-def _insert_point(voice, target_quarters: float) -> tuple[int, Fraction]:
+def _insert_point(
+    voice, target_quarters: float, measure_quarters: float = 4.0
+) -> tuple[int, Fraction]:
     """``(index, cursor)`` for the chord/rest that *starts at or covers* the target beat.
 
     A voice element is read at the tick the reader has reached, so a spanner inserted **before**
@@ -499,7 +507,7 @@ def _insert_point(voice, target_quarters: float) -> tuple[int, Fraction]:
     ticks = 0.0
     for index, child in enumerate(voice):
         if child.tag in ("Chord", "Rest"):
-            length = _duration_quarters(child)
+            length = _duration_quarters(child, measure_quarters)
             if ticks + length > target_quarters + 1e-6:
                 return index, _exact(ticks)
             ticks += length
@@ -530,6 +538,7 @@ class UpgradeGradualTexts:
             return PassResult()
         changed = 0
         notes: list[str] = []
+        measure_quarters = _measure_lengths(doc)
         for fact in facts:
             gradual = fact.get("gradual")
             text = (fact.get("text") or "").strip()
@@ -579,8 +588,14 @@ class UpgradeGradualTexts:
                 continue
             if staff_text in list(voice):
                 voice.remove(staff_text)
-            start_index, start_cursor = _insert_point(start_voice, beat)
-            end_index, end_cursor = _insert_point(end_voice, _fraction_quarters(span_fractions))
+            start_index, start_cursor = _insert_point(
+                start_voice, beat, measure_quarters.get(id(measure), 4.0)
+            )
+            end_index, end_cursor = _insert_point(
+                end_voice,
+                _fraction_quarters(span_fractions),
+                measure_quarters.get(id(end_measure), 4.0),
+            )
             # MuseScore stores a spanner end as a *relative* location: ``measures`` is the measure
             # delta and ``fractions`` the accumulated whole-note offset within that measure
             # (measured on 4.6.5: a tie from beat 2 of a bar to the next barline is written as

@@ -11,20 +11,27 @@ from xml.etree import ElementTree
 
 from ..core.mscx import MsxcDocument
 from ..core.mscx_invariants import iter_measures_with_meter
-from ..core.note_values import DURATION_TYPE_BEATS
+from ..core.note_values import DURATION_TYPE_BEATS, dot_multiplier
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
-TYPE_FOR_BEATS = [
-    (4.0, "whole", 0),
-    (3.0, "half", 1),
-    (2.0, "half", 0),
-    (1.5, "quarter", 1),
-    (1.0, "quarter", 0),
-    (0.75, "eighth", 1),
-    (0.5, "eighth", 0),
-    (0.375, "16th", 1),
-    (0.25, "16th", 0),
-]
+
+def _type_for_beats() -> list[tuple[float, str, int]]:
+    """``(beats, durationType, dots)`` for every fragment value, largest first.
+
+    Capped at a whole note with one dot, as the literal table was: a fragment never needs more.
+    """
+    limit = DURATION_TYPE_BEATS["whole"]
+    values = []
+    for name in ("whole", "half", "quarter", "eighth", "16th"):
+        for dots in (0, 1):
+            beats = DURATION_TYPE_BEATS[name] * float(dot_multiplier(dots))
+            if beats <= limit:
+                values.append((beats, name, dots))
+    return sorted(values, reverse=True)
+
+
+#: The note value a split chord fragment can be written as.
+TYPE_FOR_BEATS = _type_for_beats()
 
 
 class SplitChordFragments:
@@ -179,7 +186,7 @@ def _beats(element) -> float:
     name = element.findtext("durationType") or "quarter"
     base = DURATION_TYPE_BEATS.get(name, 1.0)
     dots = int(element.findtext("dots") or 0)
-    return base * sum(0.5**index for index in range(dots + 1))
+    return base * float(dot_multiplier(dots))
 
 
 FRAGMENTS = SplitChordFragments()

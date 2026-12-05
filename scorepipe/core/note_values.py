@@ -40,6 +40,17 @@ NOTE_TYPE_BEATS = {
 DURATION_TYPE_BEATS = {name: float(beats) for name, beats in NOTE_TYPE_BEATS.items()}
 
 
+def dot_multiplier(dots: int) -> Fraction:
+    """Length multiplier of ``dots`` augmentation dots: ``1``, ``3/2``, ``7/4``, ``15/8``, ...
+
+    One spelling for the arithmetic every layer used to write its own way (``1 + (1 - 0.5**dots)``,
+    ``2 - 0.5**dots``, ``sum(0.5**i ...)``); a negative count is no dot at all.
+    """
+    return sum(
+        (Fraction(1, 2) ** index for index in range(max(0, int(dots)) + 1)), Fraction(0)
+    )
+
+
 def set_written_type(note, note_type: str, dots: int) -> None:
     """Rewrite a note's ``<type>``/``<dot>`` in place, keeping MusicXML's element order.
 

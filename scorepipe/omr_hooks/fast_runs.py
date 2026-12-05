@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.note_values import dot_multiplier
 from .geometry import (
     active_bar_beats,
     count_beam_bars,
@@ -39,7 +40,7 @@ def _token_quarter_beats(tok: dict[str, Any]) -> float:
         dots = int((tok.get("dots") or {}).get("v") or 0)
     except (TypeError, ValueError):
         dots = 0
-    return base * (1.0 + sum(0.5**i for i in range(1, max(0, dots) + 1)))
+    return base * float(dot_multiplier(dots))
 
 
 def pick_run_duration(

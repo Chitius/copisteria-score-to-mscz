@@ -19,6 +19,7 @@ from __future__ import annotations
 from fractions import Fraction
 
 from ..core.document import Document
+from ..core.note_values import dot_multiplier
 from .common import (
     NOTE_TYPE_BEATS,
     _pitch_name,
@@ -63,7 +64,7 @@ def _resolve_members(doc: Document, part, patch: dict) -> tuple[list, float, flo
 
 def _expected_ticks(note, note_type: str, dots: int, divisions: float) -> Fraction:
     """The ``<duration>`` a note of this written value must carry at this resolution."""
-    nominal = Fraction(str(NOTE_TYPE_BEATS[note_type])) * (2 - Fraction(1, 2**dots))
+    nominal = Fraction(str(NOTE_TYPE_BEATS[note_type])) * dot_multiplier(dots)
     modification = note.find("time-modification")
     if modification is not None:
         try:
