@@ -182,7 +182,7 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 
 - **facts**：注入标题、作曲、速度、排练号以及多声部乐器元数据（`parts`：声部名、简称、乐器预设或 GM 音色）等明确事实；每项必须带页码和证据。见 [`references/facts.md`](references/facts.md)。
 - **20 种受限 notation patch**：用音符锚点补入证据充分的 `ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、`tuplet`、`chord-normalize`、`clef`、`key`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（颤音/波音/回音/单音震音）、`glissando`、`arpeggio`（含跨谱表琶音）、`parentheses`（括号音符/变音记号）、`lyric`（歌词音节与连字符）与 `harmony`（和弦标记），支持精确双端 add/replace/remove 的 `tie` / `slur`。见 [`references/notation-patches.md`](references/notation-patches.md)。
-- **受控 corrections（含 `measure-replace`）**：支持人工接受后的单音 `pitch`/`octave`/`duration`/`delete`/`add`，以及面向局部严重坍塌小节（如连音拆散跨声部）的 `measure-replace`（单小节单谱表结构化替换，强制通过精确 `Fraction` 拍值守恒校验与自动局部 `divisions` 抬升，无损保留同小节其他谱表）。
+- **受控 corrections（含 `measure-replace`）**：支持人工接受后的单音 `pitch`/`octave`/`duration`/`delete`/`add`，以及面向局部严重坍塌小节（如连音拆散跨声部）的 `measure-replace`（单小节单谱表结构化替换，强制通过精确 `Fraction` 拍值守恒校验与自动局部 `divisions` 抬升，无损保留同小节其他谱表，以及和弦标记、数字低音、中段小节线等非音符元素）。
 - **AI 助手**：本仓库提供 [`SKILL.md`](SKILL.md)，约束助手按“纯本地初稿 → 仅对标红/分诊小节用高清+五色谱线引导图精准提案 → 人工审阅接受 → 重验交付”流程工作；助手不得把未接受的提案当作最终结果。
 
 ---
