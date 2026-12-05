@@ -1094,6 +1094,59 @@ VERIFIERS = (
     octave_shift_numbers_out_of_range,
 )
 
+
+def ottava_with_transposing_clef(doc: Document, ctx: Context) -> list[Violation]:
+    """Advisory: an octave bracket starts under a clef that already carries the same 8.
+
+    A ``G8va`` clef (``clef-octave-change=1``) and an ``8va`` bracket both mean "sound one
+    octave higher"; the same is true for ``F8vb`` and ``8vb``.  Seeing both at once is
+    unusual enough to be a reading error -- the printed 8 may belong to the clef, not to a
+    bracket.  This check is deliberately non-blocking: a score can legitimately combine
+    them, and only the reviewer can decide from the page.
+    """
+    out: list[Violation] = []
+    for part_id, part in doc.iter_parts():
+        clefs: dict[str, tuple[str, int]] = {}
+        for number, measure in enumerate(doc.part_measures(part), start=1):
+            for child in measure:
+                if child.tag == "attributes":
+                    for clef in child.findall("clef"):
+                        staff = (clef.get("number") or "1").strip() or "1"
+                        sign = (clef.findtext("sign") or "").strip().upper()
+                        try:
+                            change = int((clef.findtext("clef-octave-change") or "0").strip())
+                        except ValueError:
+                            change = 0
+                        clefs[staff] = (sign, change)
+                    continue
+                if child.tag != "direction":
+                    continue
+                staff = (child.findtext("staff") or "1").strip() or "1"
+                sign, change = clefs.get(staff, ("", 0))
+                for shift in child.findall("direction-type/octave-shift"):
+                    kind = (shift.get("type") or "").strip().lower()
+                    if kind not in ("up", "down"):
+                        continue
+                    same_direction = (change > 0 and kind == "down") or (change < 0 and kind == "up")
+                    if not same_direction:
+                        continue
+                    size = (shift.get("size") or "8").strip() or "8"
+                    bracket = f"{size}va" if kind == "down" else f"{size}vb"
+                    out.append(
+                        Violation(
+                            "ottava-with-transposing-clef",
+                            number,
+                            _prefix(
+                                doc,
+                                part_id,
+                                f"staff {staff}: {bracket} starts while {sign} clef has "
+                                f"clef-octave-change {change:+d}; the printed 8 may belong to the clef",
+                            ),
+                        )
+                    )
+    return out
+
+
 #: Read-only checks that cannot decide on their own and therefore never fail a run; the CLI
 #: writes their findings into the report's ``analysis`` section for the reviewer.
 ADVISORY_VERIFIERS = (
@@ -1101,4 +1154,5 @@ ADVISORY_VERIFIERS = (
     extreme_chord_spans,
     extreme_ledger_lines,
     tie_tied_mismatch,
+    ottava_with_transposing_clef,
 )

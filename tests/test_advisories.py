@@ -13,6 +13,7 @@ from scorepipe.core.invariants import (
     VERIFIERS,
     extreme_chord_spans,
     extreme_ledger_lines,
+    ottava_with_transposing_clef,
 )
 from scorepipe.core.pass_base import Context
 
@@ -32,8 +33,10 @@ class StructuralAdvisoriesTest(unittest.TestCase):
     def test_advisories_are_non_blocking_and_not_in_verifiers(self):
         self.assertIn(extreme_chord_spans, ADVISORY_VERIFIERS)
         self.assertIn(extreme_ledger_lines, ADVISORY_VERIFIERS)
+        self.assertIn(ottava_with_transposing_clef, ADVISORY_VERIFIERS)
         self.assertNotIn(extreme_chord_spans, VERIFIERS)
         self.assertNotIn(extreme_ledger_lines, VERIFIERS)
+        self.assertNotIn(ottava_with_transposing_clef, VERIFIERS)
 
     def test_bb6_plus_f1_in_treble_triggers_both_advisories_while_normal_chords_are_clean(self):
         doc = _doc(
@@ -89,6 +92,58 @@ class StructuralAdvisoriesTest(unittest.TestCase):
         )
         # First G2 is 6 ledgers below G2 (not > 6); second G2 is on F4 staff (0 ledgers); percussion staff skipped.
         self.assertEqual(extreme_ledger_lines(doc, Context()), [])
+
+    def test_ottava_under_matching_transposing_clef_is_advisory(self):
+        treble = _doc(
+            """
+            <measure number="1">
+              <attributes>
+                <divisions>4</divisions>
+                <time><beats>4</beats><beat-type>4</beat-type></time>
+                <clef><sign>G</sign><line>2</line><clef-octave-change>1</clef-octave-change></clef>
+              </attributes>
+              <direction><direction-type><octave-shift type="down" size="8"/></direction-type><staff>1</staff></direction>
+              <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+            </measure>
+            """
+        )
+        treble_hits = ottava_with_transposing_clef(treble, Context())
+        self.assertEqual(len(treble_hits), 1)
+        self.assertEqual(treble_hits[0].code, "ottava-with-transposing-clef")
+        self.assertIn("8va", treble_hits[0].detail)
+        self.assertIn("G clef", treble_hits[0].detail)
+
+        bass = _doc(
+            """
+            <measure number="1">
+              <attributes>
+                <divisions>4</divisions>
+                <time><beats>4</beats><beat-type>4</beat-type></time>
+                <clef><sign>F</sign><line>4</line><clef-octave-change>-1</clef-octave-change></clef>
+              </attributes>
+              <direction><direction-type><octave-shift type="up" size="8"/></direction-type><staff>1</staff></direction>
+              <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+            </measure>
+            """
+        )
+        bass_hits = ottava_with_transposing_clef(bass, Context())
+        self.assertEqual(len(bass_hits), 1)
+        self.assertIn("8vb", bass_hits[0].detail)
+
+        plain = _doc(
+            """
+            <measure number="1">
+              <attributes>
+                <divisions>4</divisions>
+                <time><beats>4</beats><beat-type>4</beat-type></time>
+                <clef><sign>G</sign><line>2</line></clef>
+              </attributes>
+              <direction><direction-type><octave-shift type="down" size="8"/></direction-type><staff>1</staff></direction>
+              <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+            </measure>
+            """
+        )
+        self.assertEqual(ottava_with_transposing_clef(plain, Context()), [])
 
     def test_cli_reports_structural_anomalies_in_analysis_with_zero_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
