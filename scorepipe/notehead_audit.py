@@ -342,6 +342,62 @@ def _staff_band_pt(layout: dict, system, staff: int) -> tuple[float, float] | No
     return None
 
 
+def notehead_hrefs(
+    words: list[dict], uses: list[dict], *, minimum: int = 3, dominance: float = 0.8
+) -> dict[str, str]:
+    """Which SVG glyph references are printed noteheads, and which codepoint each one draws.
+
+    Learned from the page itself: a word that carries exactly one notehead codepoint and has
+    exactly one ``<use>`` at its left edge pairs the two.  A reference is claimed only when it
+    paired at least ``minimum`` times and one codepoint owns ``dominance`` of those votes, so a
+    glyph that happens to sit beside one word is not classified from a single look.
+    """
+    from .glyph_inventory import BASELINE_X_TOLERANCE, BASELINE_Y_TOLERANCE
+
+    votes: dict[str, dict[str, int]] = {}
+    for word in words:
+        codepoints = _notehead_codepoints(word)
+        if len(codepoints) != 1:
+            continue
+        low = float(word["y0"]) - BASELINE_Y_TOLERANCE
+        high = float(word["y1"]) + BASELINE_Y_TOLERANCE
+        near = [
+            use
+            for use in uses
+            if abs(float(use["x"]) - float(word["x0"])) <= BASELINE_X_TOLERANCE
+            and low <= float(use["y"]) <= high
+        ]
+        if len(near) != 1:
+            continue
+        bucket = votes.setdefault(str(near[0]["href"]), {})
+        bucket[codepoints[0]] = bucket.get(codepoints[0], 0) + 1
+    claimed: dict[str, str] = {}
+    for href, counts in votes.items():
+        total = sum(counts.values())
+        if total < minimum:
+            continue
+        codepoint, votes_for = max(counts.items(), key=lambda item: item[1])
+        if votes_for / total >= dominance:
+            claimed[href] = codepoint
+    return claimed
+
+
+def printed_noteheads(words: list[dict], svg: str, *, minimum: int = 3) -> list[dict]:
+    """Every printed notehead of a page, read from the SVG instead of from word boxes.
+
+    ``pdftotext`` reports one box per word, so a beamed group can arrive as two boxes carrying
+    five heads, and a chord's members share a single box with one y for all of them.  The SVG draws
+    each head as its own ``<use>`` with its own baseline, which is the resolution a per-note pitch
+    or rhythm needs.  The heads are the glyph references :func:`notehead_hrefs` learned from this
+    page's own words.
+    """
+    from .glyph_inventory import svg_uses
+
+    uses = svg_uses(svg)
+    hrefs = notehead_hrefs(words, uses, minimum=minimum)
+    return [{**use, "codepoint": hrefs[use["href"]]} for use in uses if use["href"] in hrefs]
+
+
 def locate_unmatched_noteheads(
     bbox_html: str,
     dets_dir,

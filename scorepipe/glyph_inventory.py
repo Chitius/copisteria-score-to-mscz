@@ -27,6 +27,11 @@ from .vector_spans import PROBE_TIMEOUT, find_tool, page_svg
 #: The SVG's glyph instances: ``(x, baseline y)`` of every ``<use>``.
 _USE = re.compile(r'<use[^>]*\bx="([-\d.]+)" y="([-\d.]+)"')
 
+#: The same instances with the glyph they draw, as ``(href, x, baseline y)``.
+_USE_WITH_HREF = re.compile(
+    r'<use[^>]*xlink:href="#([^"]+)"[^>]*\bx="([-\d.]+)" y="([-\d.]+)"'
+)
+
 #: The music font's private-use area.
 PUA_MIN, PUA_MAX = 0xE000, 0xF8FF
 
@@ -237,6 +242,20 @@ def attach_baselines(words: list[dict], svg: str) -> list[dict]:
         )
         out.append({**word, "baselines": baselines})
     return out
+
+
+def svg_uses(svg: str) -> list[dict]:
+    """Every glyph the SVG draws, with the glyph it references and its baseline.
+
+    An ``<use>`` is one printed glyph: ``x`` is where it starts and ``y`` its baseline.  The
+    ``href`` names the glyph in the font subset, so two instances of the same character share one,
+    which is what makes a notehead distinguishable from the numeral above it.  Which references
+    are noteheads is a music-font question, answered in :mod:`scorepipe.notehead_audit`.
+    """
+    return [
+        {"href": href, "x": float(x), "y": float(y)}
+        for href, x, y in _USE_WITH_HREF.findall(svg)
+    ]
 
 
 def page_words(pdf, page: int | None = None, *, pdftotext: str | None = None) -> tuple[str, list[dict]]:
