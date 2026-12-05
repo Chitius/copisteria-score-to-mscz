@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Iterator
 from xml.etree import ElementTree
 
+from .measure_edit import duration_ticks as _duration_ticks
+
 
 @dataclass(frozen=True)
 class Event:
@@ -65,13 +67,6 @@ def measure_slots(measure: ElementTree.Element) -> list[MeasureSlot]:
         previous = onset
     return slots
 
-
-def _duration_ticks(element: ElementTree.Element) -> int:
-    text = element.findtext("duration")
-    try:
-        return int(text) if text is not None else 0
-    except ValueError:
-        return 0
 
 
 def _positive_float(text: str | None) -> float | None:
@@ -361,10 +356,12 @@ class Document:
             if tag != "note":
                 continue
             item = measure[index]
-            text = item.findtext("duration")
-            if text is None:
+            # A note whose ``<duration>`` is absent or unreadable is not an event: ``measure_slots``
+            # already advanced the cursor by 0 for it, so the bar reads short and the length verifier
+            # reports it.  ``int(text)`` here used to raise on exactly that input instead.
+            duration = _duration_ticks(item)
+            if duration <= 0:
                 continue
-            duration = int(text)
             events.append(
                 Event(
                     element=item,

@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 
 from .directions import direction_onsets
 from .document import Document
+from .measure_edit import duration_ticks, positive_duration_ticks
 from .line_words import has_line_word
 from .musescore_ticks import duration_parts
 from .note_values import NOTE_TYPE_BEATS
@@ -107,6 +108,11 @@ def hidden_rests(doc: Document, ctx: Context) -> list[Violation]:
     return out
 
 
+# The verifiers below each walk a measure themselves instead of sharing ``measure_slots``: they ask
+# different questions of the same stream (cursor sign and chord context; per-(staff, voice) chord
+# grouping; tick-level direction offsets; clef and active octave shifts), and one walker wide enough
+# for all four would hide which of those each verifier depends on.  What they do share is
+# ``duration_ticks``, so a dirty ``<duration>`` reads the same in all of them.
 def chord_semantics(doc: Document, ctx: Context) -> list[Violation]:
     """The cursor/chord rules an importer needs but an XSD will not catch."""
     out: list[Violation] = []
@@ -116,7 +122,7 @@ def chord_semantics(doc: Document, ctx: Context) -> list[Violation]:
         for item in measure:
             if item.tag in ("backup", "forward"):
                 text = item.findtext("duration")
-                value = int(text) if text is not None else 0
+                value = duration_ticks(item)
                 cursor += -value if item.tag == "backup" else value
                 previous = None
                 if cursor < 0:
@@ -131,7 +137,7 @@ def chord_semantics(doc: Document, ctx: Context) -> list[Violation]:
             if text is None:
                 previous = None
                 continue
-            duration = int(text)
+            duration = duration_ticks(item)
             if item.find("chord") is None:
                 cursor += duration
             elif previous is None:
@@ -238,8 +244,7 @@ def _measure_streams(measure) -> dict[tuple[str, str], list[tuple[str, object]]]
     for item in measure:
         if item.tag == "forward":
             key = (item.findtext("staff") or "1", item.findtext("voice") or "1")
-            dur_text = item.findtext("duration")
-            dur = int(dur_text) if dur_text and dur_text.strip().isdigit() else 0
+            dur = duration_ticks(item)
             streams.setdefault(key, []).append(("forward", dur))
             last_key.pop(key, None)
             continue
@@ -388,10 +393,10 @@ def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
                         rest_el is not None
                         and rest_el.get("measure") != "yes"
                         and dur_text is not None
-                        and dur_text.strip().isdigit()
+                        and positive_duration_ticks(base) > 0
                         and div_frac > 0
                     ):
-                        whole = Fraction(int(dur_text), 1) / div_frac / 4
+                        whole = Fraction(positive_duration_ticks(base), 1) / div_frac / 4
                         if whole > 0 and duration_parts(whole) is None:
                             out.append(
                                 Violation(
@@ -473,9 +478,9 @@ def tuplet_structure(doc: Document, ctx: Context) -> list[Violation]:
                             )
                         else:
                             written_ticks = sum(
-                                int(g[0].findtext("duration") or 0)
+                                positive_duration_ticks(g[0])
                                 for g in b_groups
-                                if (g[0].findtext("duration") or "").strip().isdigit()
+                                if positive_duration_ticks(g[0])
                             )
                             if abs(float(sounding) - written_ticks / float(divisions)) > 1e-4:
                                 out.append(
@@ -668,14 +673,12 @@ def degenerate_octave_shifts(doc: Document, ctx: Context) -> list[Violation]:
             cursor = 0
             for item in measure:
                 if item.tag in ("backup", "forward"):
-                    text = item.findtext("duration")
-                    step = int(text) if text is not None and text.strip().lstrip("-").isdigit() else 0
+                    step = duration_ticks(item)
                     cursor += -step if item.tag == "backup" else step
                     continue
                 if item.tag == "note":
-                    text = item.findtext("duration")
-                    if text is not None and text.strip().isdigit() and item.find("chord") is None:
-                        cursor += int(text)
+                    if item.find("chord") is None:
+                        cursor += duration_ticks(item)
                     continue
                 if item.tag != "direction":
                     continue

@@ -316,5 +316,39 @@ class ChordSemanticsTest(unittest.TestCase):
         self.assertIn("duplicate dynamic 'other-dynamics:sffz' (2x)", other_violations[0].detail)
 
 
+class DirtyDurationTest(unittest.TestCase):
+    """A read-only verifier must not crash on the input it is auditing.
+
+    OMR leaves ``<duration>`` values that are not integers (``480.0``, ``1/2``).  ``events()`` and
+    three of the four verifier walks parsed that text with ``int()``, so one dirty note ended the run
+    with a traceback instead of a finding; the walks that guarded with ``isdigit()`` used 0.  They
+    all go through ``measure_edit.duration_ticks`` now.
+    """
+
+    DIRTY = """
+<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+<part id="P1"><measure number="1">
+<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>480.0</duration><voice>1</voice></note>
+</measure></part></score-partwise>
+"""
+
+    def test_a_dirty_duration_is_not_an_event_and_does_not_raise(self):
+        doc = Document(ElementTree.fromstring(self.DIRTY))
+        measure = doc.measures()[0]
+        self.assertEqual(doc.events(measure), [], "a note that advances nothing is not an event")
+        # The verifiers walk the same measure without raising; the short bar is what reports it.
+        self.assertEqual(chord_semantics(doc, Context()), [])
+        self.assertIn("measure-length", {v.code for v in measure_lengths(doc, Context())})
+
+    def test_a_negative_duration_is_kept_for_cursors_and_clamped_for_sums(self):
+        from scorepipe.core.measure_edit import duration_ticks, positive_duration_ticks
+
+        element = ElementTree.fromstring("<note><duration>-480</duration></note>")
+        self.assertEqual(duration_ticks(element), -480)
+        self.assertEqual(positive_duration_ticks(element), 0)
+        self.assertEqual(duration_ticks(ElementTree.fromstring("<note/>")), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

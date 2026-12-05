@@ -9,15 +9,31 @@ from xml.etree import ElementTree
 TIME_POSITIONED_TAGS = frozenset({"harmony", "figured-bass"})
 
 
+def duration_ticks(element: ElementTree.Element) -> int:
+    """``<duration>`` in divisions; 0 when it is missing or not an integer.
+
+    The one tolerant reader for the cursor walks that used to parse this text themselves, three of
+    them with different tolerances: ``int(text)`` raised on the dirty values OMR leaves behind
+    (``480.0``, ``1/2``), while the walks that guarded with ``s.isdigit()`` silently used 0.  A
+    read-only verifier must not crash on the input it is auditing.
+    """
+    text = element.findtext("duration")
+    if text is None:
+        return 0
+    try:
+        return int(text)
+    except ValueError:
+        return 0
+
+
+def positive_duration_ticks(element: ElementTree.Element) -> int:
+    """``duration_ticks`` clamped at zero: the written length of something that sounds."""
+    return max(0, duration_ticks(element))
+
+
 def duration_beats(element: ElementTree.Element, divisions: float) -> float:
     """The ``<duration>`` of ``element`` in quarter beats; 0 when absent or unparsable."""
-    text = element.findtext("duration")
-    if not text or not divisions:
-        return 0.0
-    try:
-        return int(text) / divisions
-    except ValueError:
-        return 0.0
+    return duration_ticks(element) / divisions if divisions else 0.0
 
 
 def onset_of(measure, divisions: float) -> dict[int, float]:
