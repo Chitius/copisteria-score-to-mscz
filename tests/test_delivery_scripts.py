@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from scripts import convert as convert_script
 from scripts import review as review_script
+from support import is_pipeline_run, run_pipeline, write_at
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
@@ -224,8 +225,8 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
         outdir = work / "out"
 
         def fake_run(command, cwd, tolerate=False):
-            Path(command[command.index("-o") + 1]).write_text("musicxml", encoding="utf-8")
-            Path(command[command.index("--report") + 1]).write_text("{}", encoding="utf-8")
+            write_at(command, "-o", "musicxml")
+            write_at(command, "--report", "{}")
             return 0, ""
 
         with (
@@ -553,17 +554,9 @@ class ReviewBaselineFindingTest(_TempWorkMixin, unittest.TestCase):
         log = work / "logs" / "review.log"
 
         def fake_run(command, cwd):
-            if "scorepipe.cli" in command:
-                musicxml = Path(command[command.index("-o") + 1])
-                musicxml.parent.mkdir(parents=True, exist_ok=True)
-                musicxml.write_text("musicxml", encoding="utf-8")
-                Path(command[command.index("--report") + 1]).write_text(
-                    json.dumps({"verifier": []}), encoding="utf-8"
-                )
-                if "--mscz-out" in command:
-                    Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
-                return 0
-            Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+            if is_pipeline_run(command):
+                return run_pipeline(command)
+            write_at(command, "-o", b"pdf")
             return 0
 
         with (

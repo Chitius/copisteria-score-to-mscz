@@ -24,7 +24,6 @@ import os
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from scorepipe.core.env import default_env_file, load_env, pick
 from scorepipe.core.fractions import fraction_quarters
@@ -36,26 +35,7 @@ from scorepipe.notation_patches import apply_patches, validate_patches, verify_p
 from scorepipe.notation_patches.pedal import list_pedals
 from scorepipe.notation_patches.wedge import list_wedges
 from test_b3_patches import bar, build, note, pedal, promote, wedge
-
-ENV_VARIABLES = ("SCOREPIPE_PYTHON", "COPISTERIA_PYTHON", "COPISTERIA_REPO", "MUSESCORE_EXE")
-
-
-@contextmanager
-def isolated_environment(**values):
-    """The suite may run on a workstation that already points at a real interpreter."""
-    saved = {name: os.environ.get(name) for name in ENV_VARIABLES}
-    for name in ENV_VARIABLES:
-        os.environ.pop(name, None)
-    try:
-        for name, value in values.items():
-            os.environ[name] = value
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+from support import TempCase as _TempCase, isolated_environment
 
 
 @contextmanager
@@ -66,13 +46,6 @@ def working_directory(path: Path):
         yield path
     finally:
         os.chdir(previous)
-
-
-class _TempCase(unittest.TestCase):
-    def _tmp(self) -> Path:
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        return Path(temporary.name)
 
 
 # ---------------------------------------------------------------------------

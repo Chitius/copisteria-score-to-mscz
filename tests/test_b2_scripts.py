@@ -15,10 +15,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
-import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,38 +23,9 @@ from scripts import convert as convert_script
 from scripts import notation_patches as patch_script
 from scripts import preflight as preflight_script
 from scripts import review as review_script
+from support import TempCase as _TempCase, isolated_environment
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
-ENV_VARIABLES = ("SCOREPIPE_PYTHON", "COPISTERIA_PYTHON", "COPISTERIA_REPO", "MUSESCORE_EXE")
-
-
-@contextmanager
-def isolated_environment(**values):
-    """Set exactly the SCOREPIPE_*/COPISTERIA_* variables a test needs.
-
-    The suite may run on a workstation whose environment already points at a real interpreter or
-    MuseScore; leaking those would make the priority assertions depend on the machine.
-    """
-    saved = {name: os.environ.get(name) for name in ENV_VARIABLES}
-    for name in ENV_VARIABLES:
-        os.environ.pop(name, None)
-    try:
-        for name, value in values.items():
-            os.environ[name] = value
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-
-
-class _TempCase(unittest.TestCase):
-    def _tmp(self) -> Path:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        return Path(tmp.name)
 
 
 class ConvertConfigPriorityTest(_TempCase):

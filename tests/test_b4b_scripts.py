@@ -25,13 +25,10 @@ import contextlib
 import hashlib
 import io
 import json
-import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,36 +49,11 @@ from scripts import convert as convert_script
 from scripts import preflight as preflight_script
 from scripts import review as review_script
 from scripts import review_sheet as review_sheet_script
+from support import is_pipeline_run, run_pipeline, write_at, TempCase as _TempCase, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 PAGE_PROBE = ROOT / "scripts" / "page_probe.py"
-ENV_VARIABLES = ("SCOREPIPE_PYTHON", "COPISTERIA_PYTHON", "COPISTERIA_REPO", "MUSESCORE_EXE")
-
-
-@contextmanager
-def isolated_environment(**values):
-    """Set exactly the SCOREPIPE_*/COPISTERIA_* variables a test needs (as in test_b2_scripts)."""
-    saved = {name: os.environ.get(name) for name in ENV_VARIABLES}
-    for name in ENV_VARIABLES:
-        os.environ.pop(name, None)
-    try:
-        for name, value in values.items():
-            os.environ[name] = value
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-
-
-class _TempCase(unittest.TestCase):
-    def _tmp(self) -> Path:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        return Path(tmp.name)
 
 
 def _page_png(path: Path, size: tuple[int, int] = (40, 60), *, dpi: int | None = None) -> Path:
@@ -126,17 +98,9 @@ class ReviewArrangerCreditTest(_TempCase):
         outdir = work / "out"
 
         def fake_run(command, cwd):
-            if "scorepipe.cli" in command:
-                musicxml = Path(command[command.index("-o") + 1])
-                musicxml.parent.mkdir(parents=True, exist_ok=True)
-                musicxml.write_text("musicxml", encoding="utf-8")
-                Path(command[command.index("--report") + 1]).write_text(
-                    json.dumps({"verifier": []}), encoding="utf-8"
-                )
-                if "--mscz-out" in command:
-                    Path(command[command.index("--mscz-out") + 1]).write_bytes(b"mscz")
-                return 0
-            Path(command[command.index("-o") + 1]).write_bytes(b"pdf")
+            if is_pipeline_run(command):
+                return run_pipeline(command)
+            write_at(command, "-o", b"pdf")
             return 0
 
         with (

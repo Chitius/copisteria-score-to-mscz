@@ -12,6 +12,7 @@ from PIL import Image
 from scorepipe import copisteria
 from scripts import convert as convert_script
 from scripts import preflight as preflight_script
+from support import write_at
 
 
 class CopisteriaAdapterTest(unittest.TestCase):
@@ -245,8 +246,8 @@ class CopisteriaAdapterTest(unittest.TestCase):
             (raw_dir / "source_p01.musicxml").write_text("<score-partwise/>", encoding="utf-8")
 
             def fake_run(command, cwd, tolerate=False):
-                Path(command[command.index("-o") + 1]).write_text("musicxml", encoding="utf-8")
-                Path(command[command.index("--report") + 1]).write_text("{}", encoding="utf-8")
+                write_at(command, "-o", "musicxml")
+                write_at(command, "--report", "{}")
                 return 0, ""
 
             with (
