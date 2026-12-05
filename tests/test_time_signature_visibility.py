@@ -95,11 +95,12 @@ class NormalizeUnprintedMetersTest(unittest.TestCase):
         self.assertIsNone(measure.find("attributes/time"))
         self.assertIsNotNone(measure.find("attributes/clef"))
 
-    def test_keeps_an_unprinted_opening_meter_as_transcribed(self):
+    def test_makes_an_unprinted_opening_meter_visible(self):
         doc = document(bar(1, 6, 8, 3, printed=False), bar(2, 4, 4, 4, printed=False))
-        # nothing to compare the opening bar against; the second one changes the bar, so it shows
-        self.assertEqual(run(doc).changed, 1)
-        self.assertEqual(time_of(doc, 0).get("print-object"), "no")
+        # The opening signature has no predecessor; hiding it is an OMR artefact (the print
+        # shows its opening meter).  The second one changes the bar length, so it shows too.
+        self.assertEqual(run(doc).changed, 2)
+        self.assertIsNone(time_of(doc, 0).get("print-object"))
         self.assertIsNone(time_of(doc, 1).get("print-object"))
 
     def test_is_idempotent(self):

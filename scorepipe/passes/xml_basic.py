@@ -156,7 +156,7 @@ class NormalizeUnprintedMeters:
         changed = 0
         for _part_id, part in doc.iter_parts():
             current: float | None = None
-            for measure in doc.part_measures(part):
+            for measure_index, measure in enumerate(doc.part_measures(part)):
                 attributes = measure.find("attributes")
                 time = attributes.find("time") if attributes is not None else None
                 if time is None:
@@ -164,15 +164,27 @@ class NormalizeUnprintedMeters:
                 quarter_beats = _quarter_beats(time)
                 if quarter_beats is None:
                     continue
-                if time.get("print-object") == "no" and current is not None:
-                    if abs(quarter_beats - current) < 1e-6:
+                if time.get("print-object") == "no":
+                    if current is None and measure_index == 0:
+                        # The opening meter has no predecessor to compare with.  Hiding it is
+                        # almost always an OMR artefact (the printed score shows its opening
+                        # time signature); make it visible instead of leaving the grey
+                        # hidden TimeSig in the delivery.  A first hidden meter later in the
+                        # score has no such default and stays hidden.
+                        time.attrib.pop("print-object", None)
+                        changed += 1
+                    elif current is None:
+                        current = quarter_beats
+                        continue
+                    elif abs(quarter_beats - current) < 1e-6:
                         attributes.remove(time)
                         if len(attributes) == 0:
                             measure.remove(attributes)
                         changed += 1
                         continue
-                    time.attrib.pop("print-object", None)
-                    changed += 1
+                    else:
+                        time.attrib.pop("print-object", None)
+                        changed += 1
                 current = quarter_beats
         return PassResult(changed=changed)
 

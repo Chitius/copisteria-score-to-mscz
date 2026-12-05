@@ -130,6 +130,37 @@ def unprinted_meter():
     )
 
 
+def initial_hidden_meter():
+    """The OMR marked the printed opening 4/4 as hidden; it must become visible, not stay grey."""
+    return build(
+        '<measure number="1"><attributes><divisions>4</divisions>'
+        '<time print-object="no"><beats>4</beats><beat-type>4</beat-type></time>'
+        f"</attributes>{note('C', duration=16)}</measure>"
+    )
+
+
+def synthesized_start_clef():
+    """A mid-bar G is also written at beat 0; only the beat-1 G and final F are real."""
+    body = (
+        '<measure number="1"><attributes><divisions>4</divisions>'
+        '<time><beats>4</beats><beat-type>4</beat-type></time>'
+        '<clef number="2"><sign>F</sign><line>4</line></clef></attributes>'
+        + note("C", duration=16, staff=2, voice="5")
+        + "</measure>"
+    )
+    body += (
+        '<measure number="2"><attributes><divisions>4</divisions>'
+        '<clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+        + note("D", duration=4, staff=2, voice="5")
+        + '<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>'
+        + note("E", duration=4, staff=2, voice="5")
+        + '<attributes><clef number="2"><sign>F</sign><line>4</line></clef></attributes>'
+        + note("F", duration=8, staff=2, voice="5")
+        + "</measure>"
+    )
+    return build(body)
+
+
 def meters_facts():
     """The transcription reads 4/4 and invents a 5/8; the facts say the page prints 3/4 once."""
 
@@ -546,10 +577,10 @@ FACTORIES = {
     "restore_beams": beam_run,
     "merge_adjacent_slurs": adjacent_slurs,
     "drop_redundant_time_signatures": redundant_time,
-    "normalize_unprinted_meters": unprinted_meter,
+    "normalize_unprinted_meters": [unprinted_meter, initial_hidden_meter],
     "apply_meters_facts": meters_facts,
     "unhide_rests": hidden_rest,
-    "drop_redundant_clefs": redundant_clef_key,
+    "drop_redundant_clefs": [redundant_clef_key, synthesized_start_clef],
     "drop_redundant_key_signatures": redundant_clef_key,
     "drop_duplicate_notes": duplicate_notes,
     "drop_trailing_duplicate_measure": trailing_duplicate,
@@ -768,3 +799,27 @@ def test_pass_reports_its_own_state_change(name, factory):
 
 def _rebuild(doc):
     return Document(ElementTree.fromstring(ElementTree.tostring(doc.root)))
+
+
+def test_initial_hidden_meter_becomes_visible():
+    doc = initial_hidden_meter()
+    STRUCTURAL["normalize_unprinted_meters"].run(doc, Context())
+    time = doc.part_measures(next(iter(doc.iter_parts()))[1])[0].find("attributes/time")
+    assert time is not None
+    assert time.get("print-object") is None
+
+
+def test_synthesized_start_clef_is_dropped_but_mid_measure_clef_stays():
+    doc = synthesized_start_clef()
+    STRUCTURAL["drop_redundant_clefs"].run(doc, Context())
+    measure = doc.part_measures(next(iter(doc.iter_parts()))[1])[1]
+    clef_attributes = [attrs for attrs in measure.findall("attributes") if attrs.find("clef") is not None]
+    assert [clef.findtext("sign") for attrs in clef_attributes for clef in attrs.findall("clef")] == [
+        "G",
+        "F",
+    ]
+    children = list(measure)
+    first_clef_index = children.index(clef_attributes[0])
+    assert any(child.tag == "note" for child in children[:first_clef_index]), (
+        "the surviving G clef must stay at its mid-measure beat, not move to the barline"
+    )
