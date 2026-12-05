@@ -88,7 +88,31 @@ _GRADUAL_TYPES = {
 }
 
 #: Kinds whose printed form is a lone word and whose suggestion is therefore a ``marks`` fact.
-_TEXT_KINDS = ("rehearsal", "metronome", "tempo-word", "gradual", "line-word", "tempo-reset")
+_TEXT_KINDS = ("rehearsal", "metronome", "tempo-word", "gradual", "line-word", "tempo-reset", "expression")
+
+#: Printed performance instructions that are plain staff text.  The OMR usually drops them (they are
+#: not dynamics and carry no spanner), and nothing else in the pipeline notices: a hand indication, a
+#: ``sempre`` or a ``loco`` simply disappears from the delivery.  Only words with one meaning are
+#: listed -- a generic Italian word would also match lyrics -- and the match is the whole phrase,
+#: case-insensitive, so ``r.h.`` stays ``r.h.``.
+_EXPRESSION_WORDS = {
+    "r.h.": "right hand",
+    "rh.": "right hand",
+    "l.h.": "left hand",
+    "lh.": "left hand",
+    "sempre": "always",
+    "leggiero": "light",
+    "leggero": "light",
+    "loco": "return to written pitch",
+    "sub.": "subito",
+    "subito": "subito",
+    "più": "more",
+    "piu": "more",
+}
+
+#: Words an ottava-only reading would claim: the facts validator refuses them as plain text unless
+#: the mark says it is deliberately non-functional.
+_OTTAVA_LOOKING_WORDS = {"loco"}
 
 #: Printed credit lines, recognised by the role they name.  The printed wording is kept verbatim;
 #: a title block carries no role, so it is never guessed from position or size.
@@ -461,6 +485,14 @@ def classify(text: str) -> dict | None:
         }
     if _REHEARSAL.match(stripped):
         return {"kind": "rehearsal", "fact": {"rehearsal": stripped.rstrip(".").upper()}}
+    expression = _EXPRESSION_WORDS.get(_norm(stripped))
+    if expression:
+        fact: dict[str, object] = {"text": stripped}
+        if _norm(stripped) in _OTTAVA_LOOKING_WORDS:
+            # "loco" is also an ottava term the validator rejects as bare text; here the page
+            # prints it as a plain word after a bracket, which is the non-functional reading.
+            fact["literal_text"] = True
+        return {"kind": "expression", "fact": fact, "meaning": expression}
     if has_line_word(stripped):
         return {"kind": "line-word", "fact": {"text": stripped, "dashes": True}}
     if _TEMPO_RESET.match(stripped):
@@ -752,9 +784,15 @@ def _suggestion(kind: dict, entry: dict) -> dict:
             "evidence": f"text-layer word '{entry['text']}' printed {entry['staff_position']}",
             "status": "proposed",
         }
+    beat = entry["beat_hint"]
+    if kind["kind"] == "rehearsal":
+        # A rehearsal mark labels the bar, not a point inside it.  Its box sits a fraction into the
+        # bar because the engraver centres it over the music, so the linear beat estimate is not an
+        # anchor: writing it would move the letter off the barline it belongs to.
+        beat = 0.0
     fact = {
         "measure": entry["measure"],
-        "beat": entry["beat_hint"],
+        "beat": beat,
         "placement": entry["placement"],
         "page": entry["page"],
         "bbox": entry["bbox"],

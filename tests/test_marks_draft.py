@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 from scorepipe.core.document import Document
 from scorepipe.marks_draft import (
     _split_letter_prefix,
+    _suggestion,
     classify,
     credit_type,
     draft_credits,
@@ -116,6 +117,64 @@ class ClassifyTest(unittest.TestCase):
             self.assertIsNone(classify(text), text)
         # A capital F is a note name, not a dynamic; the lower-case mark is.
         self.assertEqual(classify("f")["kind"], "dynamic")
+
+
+class ExpressionWordTest(unittest.TestCase):
+    """Performance words that are neither dynamics nor spanners, and so used to vanish."""
+
+    def test_hand_and_expression_words_are_proposed_as_text(self):
+        for text in ("r.h.", "R.H.", "l.h.", "sempre", "leggiero", "sub.", "più", "piu"):
+            with self.subTest(text=text):
+                classified = classify(text)
+                self.assertEqual(classified["kind"], "expression")
+                self.assertEqual(classified["fact"]["text"], text)
+                self.assertNotIn("literal_text", classified["fact"])
+
+    def test_loco_is_proposed_as_deliberate_literal_text(self):
+        # The facts validator refuses "loco" as bare text, because it also names an ottava term.
+        classified = classify("loco")
+        self.assertEqual(classified["kind"], "expression")
+        self.assertTrue(classified["fact"]["literal_text"])
+
+    def test_ordinary_words_are_still_not_marks(self):
+        for text in ("dolce", "cantabile", "Strings", "Verse 1"):
+            self.assertIsNone(classify(text), text)
+
+
+class SuggestionAnchorTest(unittest.TestCase):
+    """Where a proposal anchors: a bar label belongs to the barline, a played word to its estimate."""
+
+    def _entry(self, **overrides):
+        entry = {
+            "measure": 10,
+            "beat_hint": 0.82,
+            "placement": "above",
+            "page": 1,
+            "bbox": [60.0, 40.0, 70.0, 56.0],
+            "system": 1,
+            "staff": 1,
+            "staff_position": "above staff 1",
+            "text": "A",
+        }
+        entry.update(overrides)
+        return entry
+
+    def test_a_rehearsal_letter_is_anchored_to_the_barline(self):
+        fact = _suggestion({"kind": "rehearsal", "fact": {"rehearsal": "A"}}, self._entry())
+        self.assertEqual(fact["beat"], 0.0)
+
+    def test_a_metronome_mark_keeps_the_beat_it_is_printed_at(self):
+        fact = _suggestion(
+            {"kind": "metronome", "fact": {"text": "q = 120", "tempo": 120}},
+            self._entry(text="q = 120"),
+        )
+        self.assertAlmostEqual(fact["beat"], 0.82)
+
+    def test_an_expression_word_keeps_its_estimated_beat(self):
+        fact = _suggestion(
+            {"kind": "expression", "fact": {"text": "r.h."}}, self._entry(text="r.h.", beat_hint=3.1)
+        )
+        self.assertAlmostEqual(fact["beat"], 3.1)
 
 
 class MetronomeRecognitionTest(unittest.TestCase):
