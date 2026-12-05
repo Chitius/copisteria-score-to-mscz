@@ -809,6 +809,24 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("missing.musicxml", res.stderr)
 
+    def test_words_place_says_what_it_needs_before_reading_the_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "words",
+                    "--pdf",
+                    str(Path(tmp) / "missing.pdf"),
+                    "--place",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("--page", res.stderr)
+
     def test_the_image_directory_is_not_offered_as_the_page_musicxml(self):
         """``--pages-dir`` is an alias of ``--page-xml-dir`` on commands that read page XML."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -368,6 +368,28 @@ def locate(
     return result
 
 
+def place_word(row: dict, layout: dict) -> dict:
+    """The cell a text-layer word is printed in, located by its glyph baseline.
+
+    ``pdftotext -bbox`` reports the font's ascent/descent box, whose y is 30-40 pt off on a
+    MuseScore 4 export (and the whole box tall on MuseScore 3), so locating a word by that box
+    lands it on the wrong system or in the gap between two.  :func:`scorepipe.glyph_inventory.
+    attach_baselines` adds the SVG baseline of the glyphs at the word's left edge; that y is where
+    the page actually prints the word.
+
+    A word with no baseline is reported as not placed rather than placed by its box: the box y is
+    exactly the number that must not become an evidence anchor.
+    """
+    baselines = [float(value) for value in (row.get("baselines") or [])]
+    if not baselines:
+        return {"placed": False, "reason": "no glyph baseline in the page SVG"}
+    y = sum(baselines) / len(baselines)
+    located = locate(
+        float(row["x0"]), y, layout, bbox_space="pdf-points", box_right=row.get("x1")
+    )
+    return {"placed": True, **located}
+
+
 #: A printed bar number may differ from the running count by this many bars (a barline the cells
 #: missed, or one found twice); anything further is a page number or a fingering, not a bar number.
 ANCHOR_DRIFT = 4

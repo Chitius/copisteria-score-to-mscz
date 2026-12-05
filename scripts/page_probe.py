@@ -82,7 +82,7 @@ from scorepipe.notation_probe import (  # noqa: E402
     score_survey,
     tuplet_ratios,
 )
-from scorepipe.page_layout import dump  # noqa: E402
+from scorepipe.page_layout import dump, place_word  # noqa: E402
 from scorepipe.producers.pdf import extract_words  # noqa: E402
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
 from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
@@ -1028,7 +1028,19 @@ def _cmd_survey(args: argparse.Namespace) -> int:
 
 
 def _cmd_words(args: argparse.Namespace) -> int:
+    placing = bool(getattr(args, "place", False))
+    if placing:
+        _require_word_layout(args)
     rows = extract_words(args.pdf, pdftotext=args.pdftotext, page=args.page)
+    if placing:
+        from scorepipe.glyph_inventory import attach_baselines
+        from scorepipe.vector_spans import page_svg
+
+        # The text layer carries the word but not its true y: the glyph baseline in the page SVG
+        # does, and that y is what the measure cells are keyed on.
+        rows = attach_baselines(
+            rows, page_svg(args.pdf, int(args.page), getattr(args, "pdftocairo", None))
+        )
     bbox = _parse_bbox(args.bbox, flag="--bbox")
     if bbox is not None:
         bx0, by0, bx1, by1 = bbox
@@ -1043,24 +1055,86 @@ def _cmd_words(args: argparse.Namespace) -> int:
         from scorepipe.glyph_inventory import is_text_word
 
         rows = [row for row in rows if is_text_word(row.get("text", ""))]
+    if placing:
+        page, layout = _build_layout(args)
+        untrusted = layout.get("count_ok") is False
+        placed_rows = []
+        for row in rows:
+            row = {**row, **place_word(row, layout)}
+            if row.get("placed") and untrusted:
+                # Same rule as ``place``: a cell the layout does not trust is not an anchor.
+                row = _withhold_measure(row)
+            placed_rows.append(row)
+        rows = placed_rows
+        numbering = (
+            "page-local (no --musicxml-dir: this is not the score's measure number)"
+            if layout.get("expected") is None
+            else "score"
+        )
+    else:
+        page, layout, numbering = None, None, None
     if args.json:
         payload = {
             "source": str(args.pdf),
             "page": args.page,
             "bbox_space": "pdf-points",
             "count": len(rows),
+            "placed": placing,
             "words": rows,
         }
+        if placing:
+            payload.update(
+                {
+                    "measure_numbering": numbering,
+                    "count_ok": layout["count_ok"],
+                    "cell_warning": CELL_TRUST_NOTE if layout.get("count_ok") is False else None,
+                }
+            )
         text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     elif not rows:
         text = "no words\n"
     else:
-        text = "\n".join(
-            f"p{row['page']:02d} [{row['x0']:6.1f}, {row['y0']:6.1f}, {row['x1']:6.1f}, {row['y1']:6.1f}]  {row['text']}"
+        header = ""
+        if placing:
+            header = (
+                f"page {page}: {len(layout['systems'])} system(s), {layout['count']} measure cell(s)"
+                f" -- measure numbering: {numbering}\n"
+            )
+        text = header + "\n".join(
+            f"p{row['page']:02d} [{row['x0']:6.1f}, {row['y0']:6.1f}, {row['x1']:6.1f}, {row['y1']:6.1f}]"
+            f"  {row['text']}{_word_place_suffix(args, row) if placing else ''}"
             for row in rows
         ) + "\n"
     _write_text(args.output, text)
     return 0
+
+
+def _require_word_layout(args: argparse.Namespace) -> None:
+    """``words --place`` needs one page's rasters: the cells come from the page image."""
+    if getattr(args, "page", None) is None:
+        raise ValueError(
+            "words --place needs --page: the measure cells are read from one page's raster"
+        )
+    if not (getattr(args, "pages_dir", None) or getattr(args, "image", None)):
+        raise ValueError(
+            "words --place needs --images-dir (the page PNGs) so the measure cells can be read"
+        )
+
+
+def _word_place_suffix(args: argparse.Namespace, row: dict) -> str:
+    """``m12@~2.1 staff 1`` (or why the word could not be placed)."""
+    if not row.get("placed"):
+        return f"  [{row.get('reason') or 'not placed'}]"
+    measure = row.get("measure")
+    label = f"m{measure}" if measure is not None else "no measure"
+    if measure is not None and getattr(args, "printed_offset", 0) and row.get("printed_measure"):
+        label += f" (print {row['printed_measure']})"
+    beat = f"@~{row['beat_estimate']:g}" if row.get("beat_estimate") is not None else ""
+    staff = f" staff {row['staff']}" if row.get("staff") else ""
+    note = f"  [{row['reason']}]" if row.get("reason") and row.get("inside") is False else ""
+    if row.get("cell_trust") == "unverified":
+        note += f"  [cells unverified: m{row['unverified_measure']}]"
+    return f"  {label}{beat}{staff}{note}"
 
 
 def _layout_page_number(args: argparse.Namespace) -> int:
@@ -1749,6 +1823,36 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     p_words.add_argument("--json", action="store_true", help="print the word list as JSON")
+    p_words.add_argument(
+        "--place",
+        action="store_true",
+        help=(
+            "add the system/staff/measure/beat each word is printed in; needs --page and the "
+            "page rasters (--images-dir). The y comes from the glyph baseline in the page SVG, "
+            "not from the text-layer font box."
+        ),
+    )
+    words_source = p_words.add_mutually_exclusive_group()
+    words_source.add_argument("--image", help="page PNG of the probed page (with --place)")
+    words_source.add_argument(
+        "--images-dir",
+        "--pages-dir",
+        dest="pages_dir",
+        help="directory of page images (with --place)",
+    )
+    p_words.add_argument(
+        "--dets-dir",
+        help="OMR detection JSON (*_pNN.dets_*.json); barlines are read from it when given, else from ink",
+    )
+    p_words.add_argument(
+        "--musicxml-dir",
+        help="per-page OMR MusicXML: numbers the cells from the score's first measure",
+    )
+    p_words.add_argument("--printed-offset", type=int, default=0)
+    p_words.add_argument("--dpi", type=float, default=None)
+    p_words.add_argument(
+        "--pdftocairo", help="path to poppler's pdftocairo (default: PATH; used by --place)"
+    )
     p_words.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_words.set_defaults(func=_cmd_words)
 
