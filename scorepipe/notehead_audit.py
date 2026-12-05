@@ -29,12 +29,37 @@ MSCORE2_NOTEHEADS = {
     "\ue12d": "black",
 }
 
+#: Noteheads of the pre-SMuFL music fonts that place the glyph at an ordinary Latin code point
+#: instead of a private-use one (Sibelius ``Opus``/``OpusStd``, MuseScore 1/2 ``MScore`` and the
+#: ``Chaconne`` font of many piano-sheet exports): ``pdftotext`` decodes them as ``œ`` U+0153
+#: noteheadBlack, ``˙`` U+02D9 noteheadHalf and the ASCII letter ``w`` U+0077 noteheadWhole.
+#: Verified against ``pdftocairo -svg`` glyph instances on three PDFs / 29 pages.
+LEGACY_NOTEHEADS = {"\u0153": "black", "\u02d9": "half", "\u0077": "whole"}
+
+#: A music-font word box is the font's whole ascent+descent (~1.56x the music point size: 37.5 pt
+#: for a 24 pt font), while a text word box is ~1.2x its size.  Requiring this keeps an ``œ`` in a
+#: title or a lyric from being counted as a notehead.  Music smaller than ~13 pt is therefore not
+#: audited and falls back to the "unsupported encoding" message -- an undercount, never a guess.
+LEGACY_MUSIC_BOX = 20.0
+
+#: The ASCII ``w`` is an ordinary letter too: only a word made of whole noteheads alone counts.
+LEGACY_WHOLE_WORD = re.compile(r"^w+$")
+
 _PAGE_SPLIT = re.compile(r"<page\b[^>]*>(.*?)</page>", re.DOTALL | re.IGNORECASE)
-_WORD_TEXT = re.compile(r"<word\b[^>]*>(.*?)</word>", re.DOTALL | re.IGNORECASE)
 _WORD_BOX = re.compile(
     r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]*)</word>',
     re.IGNORECASE,
 )
+
+#: Every recognised notehead code point -> the notehead shape it draws.
+_NOTEHEAD_KIND = {**SMUFL_NOTEHEADS, **MSCORE2_NOTEHEADS, **LEGACY_NOTEHEADS}
+
+#: Every recognised notehead code point -> the encoding family reported for it.
+_ENCODING_OF = {
+    **{ch: "smufl" for ch in SMUFL_NOTEHEADS},
+    **{ch: "mscore2" for ch in MSCORE2_NOTEHEADS},
+    **{ch: "legacy" for ch in LEGACY_NOTEHEADS},
+}
 
 #: OMR detection classes that are one printed notehead (``note_eighth``, ``note_quarter``, ...).
 NOTE_DETECTION_PREFIX = "note"
@@ -47,7 +72,11 @@ NOTEHEAD_Y_TOLERANCE = 6.0
 
 
 def parse_bbox_noteheads(bbox_html: str) -> dict:
-    """Count SMuFL and MuseScore 2 notehead codepoints per page from ``pdftotext -bbox`` output."""
+    """Count music-font noteheads per page from ``pdftotext -bbox`` output.
+
+    Recognises the SMuFL private-use range, MuseScore 2's, and the legacy Latin code points of
+    :data:`LEGACY_NOTEHEADS` (see there for how a text word is told from a music-font one).
+    """
     page_chunks = _PAGE_SPLIT.findall(bbox_html)
     pages_out: list[dict] = []
     encodings_seen: set[str] = set()
@@ -55,15 +84,17 @@ def parse_bbox_noteheads(bbox_html: str) -> dict:
 
     for page_num, chunk in enumerate(page_chunks, start=1):
         counts: Counter[str] = Counter()
-        for raw_word in _WORD_TEXT.findall(chunk):
-            word = html.unescape(raw_word)
-            for ch in word:
-                if ch in SMUFL_NOTEHEADS:
-                    counts[SMUFL_NOTEHEADS[ch]] += 1
-                    encodings_seen.add("smufl")
-                elif ch in MSCORE2_NOTEHEADS:
-                    counts[MSCORE2_NOTEHEADS[ch]] += 1
-                    encodings_seen.add("mscore2")
+        for raw in _WORD_BOX.findall(chunk):
+            word = {
+                "text": html.unescape(raw[4]),
+                "x0": float(raw[0]),
+                "y0": float(raw[1]),
+                "x1": float(raw[2]),
+                "y1": float(raw[3]),
+            }
+            for ch in _notehead_codepoints(word):
+                counts[_NOTEHEAD_KIND[ch]] += 1
+                encodings_seen.add(_ENCODING_OF[ch])
         page_total = sum(counts.values())
         total_noteheads += page_total
         pages_out.append(
@@ -116,8 +147,24 @@ def parse_bbox_words(bbox_html: str) -> list[dict]:
     return out
 
 
-def _notehead_codepoints(text: str) -> list[str]:
-    return [ch for ch in text if ch in SMUFL_NOTEHEADS or ch in MSCORE2_NOTEHEADS]
+def _notehead_codepoints(word: dict) -> list[str]:
+    """The notehead characters one text-layer word carries.
+
+    SMuFL and MuseScore 2 code points are unambiguous.  A legacy Latin code point is only read as
+    a notehead when the word's font box is tall enough to be a music font (a title or lyric ``œ``
+    is a text glyph), and ``w`` only in a word of whole noteheads alone.
+    """
+    text = word["text"]
+    out = [ch for ch in text if ch in SMUFL_NOTEHEADS or ch in MSCORE2_NOTEHEADS]
+    if float(word["y1"]) - float(word["y0"]) < LEGACY_MUSIC_BOX:
+        return out
+    for ch in LEGACY_NOTEHEADS:
+        if ch not in text:
+            continue
+        if ch == "w" and not LEGACY_WHOLE_WORD.match(text):
+            continue
+        out.extend([ch] * text.count(ch))
+    return out
 
 
 def parse_bbox_notehead_words(bbox_html: str) -> list[dict]:
@@ -129,7 +176,7 @@ def parse_bbox_notehead_words(bbox_html: str) -> list[dict]:
     """
     out: list[dict] = []
     for word in parse_bbox_words(bbox_html):
-        codepoints = _notehead_codepoints(word["text"])
+        codepoints = _notehead_codepoints(word)
         if codepoints:
             out.append({**word, "codepoints": codepoints})
     return out
@@ -237,8 +284,80 @@ def _detections_per_cell(detections: list[dict], layout: dict) -> dict[tuple[int
     return counts
 
 
+def _staff_context(doc) -> tuple[dict[tuple[int, int], str], dict[int, int]]:
+    """The clef sign per ``(measure, staff)`` and the key signature per measure, in force.
+
+    MusicXML writes ``<clef>`` and ``<key>`` only where they change, so the value in force at a
+    measure is the last declaration at or before it -- the same rule ``Document.effective_divisions``
+    uses for the grid.  Without them a printed notehead's y cannot become a pitch: the bottom line of
+    a bass staff is ``G2`` and of a treble staff ``E4``.
+    """
+    clefs: dict[tuple[int, int], str] = {}
+    fifths: dict[int, int] = {}
+    current_clefs: dict[int, str] = {}
+    current_fifths = 0
+    for _part_id, _part, number, measure in doc.iter_part_measures():
+        for attributes in measure.findall("attributes"):
+            key = attributes.find("key")
+            if key is not None and key.findtext("fifths") is not None:
+                current_fifths = int(key.findtext("fifths"))
+            for clef in attributes.findall("clef"):
+                staff = clef.get("number") or "1"
+                sign = (clef.findtext("sign") or "").strip()
+                if sign:
+                    current_clefs[int(staff) if staff.isdigit() else 1] = sign
+        for staff, sign in current_clefs.items():
+            clefs[(int(number), staff)] = sign
+        fifths[int(number)] = current_fifths
+    return clefs, fifths
+
+
+def _pitch_of(entry: dict, placed: dict, layout: dict, clefs: dict, fifths: dict) -> str | None:
+    """The note a printed notehead draws, or ``None`` when the page cannot be read that precisely.
+
+    The y of an entry is the notehead's centre (calibrated against the note detections), which is
+    also the glyph's own baseline; the staff's line positions come from the layout, and the clef and
+    key signature in force at that measure come from the score.  Anything missing means the pitch is
+    unknown, never guessed.
+    """
+    from .glyph_inventory import pitch_on_staff
+
+    measure = entry.get("measure")
+    staff = entry.get("staff") or placed.get("staff")
+    system = entry.get("system")
+    if measure is None or not staff or system is None:
+        return None
+    sign = clefs.get((int(measure), int(staff)))
+    if not sign:
+        return None
+    band = _staff_band_pt(layout, system, int(staff))
+    if band is None:
+        return None
+    return pitch_on_staff(float(entry["y"]), band, sign, int(fifths.get(int(measure), 0)))
+
+
+def _staff_band_pt(layout: dict, system, staff: int) -> tuple[float, float] | None:
+    """The ``(top line, bottom line)`` of one staff of a system, in PDF points."""
+    for entry in (layout or {}).get("systems") or []:
+        if entry.get("system") != system:
+            continue
+        bands = entry.get("staff_bands_px") or []
+        if not 1 <= staff <= len(bands):
+            return None
+        top, bottom = bands[staff - 1]
+        dpi = float(layout.get("dpi") or 150.0)
+        scale = 72.0 / dpi
+        return float(top) * scale, float(bottom) * scale
+    return None
+
+
 def locate_unmatched_noteheads(
-    bbox_html: str, dets_dir, *, musicxml_dir=None, score_counts: dict | None = None
+    bbox_html: str,
+    dets_dir,
+    *,
+    musicxml_dir=None,
+    score_counts: dict | None = None,
+    musicxml_path=None,
 ) -> dict:
     """Where the printed noteheads the OMR has no detection for sit in the score.
 
@@ -268,9 +387,15 @@ def locate_unmatched_noteheads(
     noteheads = [
         {**word, "codepoints": codepoints}
         for word in words
-        for codepoints in [_notehead_codepoints(word["text"])]
+        for codepoints in [_notehead_codepoints(word)]
         if codepoints
     ]
+    clefs: dict[tuple[int, int], str] = {}
+    fifths: dict[int, int] = {}
+    if musicxml_path is not None:
+        from .core.document import Document
+
+        clefs, fifths = _staff_context(Document.load(musicxml_path))
     pages: list[dict] = []
     unmatched_all: list[dict] = []
     detected: dict[tuple[int, int], int] = {}
@@ -308,6 +433,9 @@ def locate_unmatched_noteheads(
                 placed = locate(entry["x"], entry["y"], layout)
                 entry.update(
                     {key: placed.get(key) for key in ("system", "staff", "staff_position", "measure", "beat_estimate")}
+                )
+                entry["pitch"] = _pitch_of(
+                    entry, placed, layout, clefs, fifths
                 )
             unmatched_all.append(entry)
         if layout is not None and score_counts is not None:
@@ -374,6 +502,145 @@ def _count_musicxml_notes(
     return dict(notes_by_page), dict(tie_stops_by_page), total
 
 
+#: How far from a printed notehead a score onset may sit and still be "the chord it belongs to".
+#: The beat of an entry is an x-derived estimate, so a quarter beat either way is normal.
+ONSET_TOLERANCE_BEATS = 0.5
+
+
+def _note_pitch(note) -> str | None:
+    """``C#5``-style name of a MusicXML ``<note>``, or ``None`` for a rest."""
+    pitch = note.find("pitch")
+    if pitch is None:
+        return None
+    step = (pitch.findtext("step") or "").strip()
+    if not step:
+        return None
+    try:
+        alter = int(float(pitch.findtext("alter") or 0))
+    except ValueError:
+        alter = 0
+    accidental = "#" * alter if alter > 0 else "b" * (-alter)
+    return f"{step}{accidental}{pitch.findtext('octave') or '4'}"
+
+
+def score_onsets(musicxml_path) -> dict[tuple[int, int], dict[float, set[str]]]:
+    """Pitches of the score per ``(measure, staff)`` and onset in quarter beats.
+
+    A printed notehead without a detection is only restorable as a chord member when the score
+    already holds the chord it belongs to, so the onsets are what the proposer matches against.
+    """
+    from .core.document import Document, measure_slots
+
+    doc = Document.load(musicxml_path)
+    onsets: dict[tuple[int, int], dict[float, set[str]]] = {}
+    for _part_id, part, number, measure in doc.iter_part_measures():
+        divisions = doc.effective_divisions(measure, part)
+        if not divisions:
+            continue
+        for index, onset, tag, staff, _chord in measure_slots(measure):
+            if tag != "note":
+                continue
+            name = _note_pitch(measure[index])
+            if name is None:
+                continue
+            staff_id = int(staff) if str(staff).isdigit() else 1
+            beat = round(onset / divisions * 4.0) / 4.0
+            # A chord member shares its head's onset, so the set collects the whole chord and the
+            # dict key stays the one onset: the proposer needs both the onset and its pitches.
+            onsets.setdefault((int(number), staff_id), {}).setdefault(beat, set()).add(name)
+    return onsets
+
+
+def propose_notehead_corrections(report: dict, musicxml_path) -> dict:
+    """Turn the printed noteheads the OMR never detected into proposed ``add`` corrections.
+
+    Only the case that can be decided without guessing a duration is emitted: the notehead sits at
+    the onset of a chord the score already holds and adds a pitch that chord lacks, so the
+    correction is ``kind: add`` with ``chord: true`` and the member takes the chord's own duration.
+    Everything else -- an ambiguous onset, a pitch the score already has, a page whose clef or staff
+    could not be read -- goes to ``needs_crop`` with the reason, never into the score.
+
+    The proposals are a review queue: each keeps its page, bbox and evidence, and a reviewer accepts
+    them with ``notation_patches.py accept --corrections`` before they are applied.
+    """
+    onsets = score_onsets(musicxml_path)
+    detail = report.get("detail") or {}
+    corrections: list[dict] = []
+    needs_crop: list[dict] = []
+    for entry in detail.get("unmatched") or []:
+        pitch = entry.get("pitch")
+        measure = entry.get("measure")
+        staff = entry.get("staff")
+        beat = entry.get("beat_estimate")
+        base = {
+            "page": entry.get("page"),
+            "measure": measure,
+            "staff": staff,
+            "bbox": entry.get("bbox"),
+        }
+        if pitch is None or measure is None or staff is None or beat is None:
+            needs_crop.append(
+                {
+                    **base,
+                    "pitch": pitch,
+                    "reason": "the page layout, staff or clef/key of this notehead could not be read",
+                }
+            )
+            continue
+        groups = onsets.get((int(measure), int(staff)), {})
+        near = sorted(onset for onset in groups if abs(onset - float(beat)) <= ONSET_TOLERANCE_BEATS)
+        if len(near) != 1:
+            needs_crop.append(
+                {
+                    **base,
+                    "pitch": pitch,
+                    "reason": (
+                        "no unambiguous score onset near the printed notehead "
+                        f"({len(near)} candidate onset(s) within {ONSET_TOLERANCE_BEATS:g} beat)"
+                    ),
+                }
+            )
+            continue
+        onset = near[0]
+        chord = groups[onset]
+        if pitch in chord:
+            needs_crop.append(
+                {
+                    **base,
+                    "pitch": pitch,
+                    "reason": "the score already holds that pitch at this onset",
+                }
+            )
+            continue
+        corrections.append(
+            {
+                "kind": "add",
+                "pitch": pitch,
+                "chord": True,
+                "measure": int(measure),
+                "beat": onset,
+                "staff": int(staff),
+                "page": entry.get("page"),
+                "bbox": entry.get("bbox"),
+                "status": "proposed",
+                "confidence": 0.6,
+                "evidence": (
+                    f"printed {entry['codepoints'][0]} notehead at beat ~{float(beat):g} on staff "
+                    f"{staff} with no OMR detection; the score holds {sorted(chord)} at {onset:g}, so "
+                    "the page prints one more chord member there"
+                ),
+                "source": "notehead-audit",
+            }
+        )
+    return {
+        "schema": "scorepipe-notehead-corrections/v1",
+        "source_pdf": report.get("pdf"),
+        "musicxml": str(musicxml_path),
+        "corrections": corrections,
+        "needs_crop": needs_crop,
+    }
+
+
 def audit_pdf_noteheads(
     pdf_path: str | Path,
     *,
@@ -407,6 +674,7 @@ def audit_pdf_noteheads(
             dets_dir,
             musicxml_dir=pages_dir,
             score_counts=_count_score_notes(musicxml_path) if musicxml_path else None,
+            musicxml_path=musicxml_path,
         )
 
     if musicxml_path is not None:
