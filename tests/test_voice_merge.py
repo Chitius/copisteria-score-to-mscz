@@ -38,6 +38,21 @@ LAST = '<measure number="2"><note><pitch><step>A</step><octave>4</octave></pitch
 
 
 class MergeStaffVoicesTest(unittest.TestCase):
+    def test_a_chord_symbol_survives_the_merge(self):
+        """The merged line is re-emitted from notes; a ``<harmony>`` is not part of it."""
+        body = (
+            "<harmony><root><root-step>G</root-step></root><kind>dominant</kind><staff>1</staff></harmony>"
+            + note("C", 4, 16)
+            + "<backup><duration>16</duration></backup>"
+            + "<forward><duration>8</duration></forward>"
+            + note("D", 4, 8, voice="2")
+        )
+        doc = Document(ElementTree.fromstring(PART.format(measures=measure(body) + LAST)))
+        run_pipeline(doc, Context(), structural=STRUCTURAL_PASSES, verifiers=[])
+        harmonies = doc.measures()[0].findall("harmony")
+        self.assertEqual(len(harmonies), 1, "the merge dropped the printed chord symbol")
+        self.assertEqual(harmonies[0].findtext("root/root-step"), "G")
+
     def test_two_voices_become_one_retimed_line(self):
         body = (
             note("C", 4, 16)

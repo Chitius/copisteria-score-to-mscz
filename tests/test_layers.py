@@ -229,6 +229,38 @@ class VoiceLayersTest(unittest.TestCase):
         ]
         self.assertEqual(clefs, [("G", 2.5), ("F", 4.0)])
 
+    def test_chord_symbol_and_mid_bar_barline_survive_the_rebuild(self):
+        """A rebuild re-emits the cursor stream; printed content between the notes is not in it.
+
+        The classifier used to have no ``else``: ``<harmony>`` was dropped without a word and a
+        ``<barline location="middle">`` was moved to the end of the measure, where MuseScore reads a
+        right barline instead of a repeat.
+        """
+        from scorepipe.passes.xml_layers import REBUILD_VOICE_LAYERS
+
+        body = (
+            "<harmony><root><root-step>C</root-step></root><kind>major</kind><staff>1</staff></harmony>"
+            + note("C", 4, 8)
+            + '<barline location="middle"/>'
+            + "<backup><duration>8</duration></backup>"
+            + note("E", 4, 8)
+        )
+        doc = build(measure(1, body))
+        result = REBUILD_VOICE_LAYERS.run(doc, Context())
+        self.assertEqual(result.changed, 1, "the overlapping onset must trigger the rebuild")
+
+        first = doc.measures()[0]
+        harmonies = first.findall("harmony")
+        self.assertEqual(len(harmonies), 1, "the rebuild dropped the printed chord symbol")
+        self.assertEqual(harmonies[0].findtext("root/root-step"), "C")
+        barlines = first.findall("barline")
+        self.assertEqual(len(barlines), 1)
+        self.assertEqual(barlines[0].get("location"), "middle")
+        self.assertIsNot(
+            first[-1], barlines[0], "the mid-bar barline was moved to the end of the measure"
+        )
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
     def test_mid_measure_clef_splits_spanning_forward(self):
         from scorepipe.core.measure_edit import insert_at_onset, onset_of
 

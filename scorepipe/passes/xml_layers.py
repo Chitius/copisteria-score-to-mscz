@@ -16,7 +16,13 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
-from ..core.measure_edit import attributes_staff, insert_at_onset, insert_grace_at_onset, onset_of
+from ..core.measure_edit import (
+    attributes_staff,
+    insert_at_onset,
+    insert_grace_at_onset,
+    onset_of,
+    preserved_extras,
+)
 from ..core.musescore_ticks import TICKS_PER_WHOLE, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 
@@ -75,11 +81,17 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
     limit = _measure_limit(doc, measure, part, events)
     onsets = direction_onsets(measure)
     graces = _grace_notes(measure)
+    preserved = preserved_extras(measure, divisions)
+    preserved_ids = {id(element) for _onset, _staff, element in preserved}
     leading: list[ElementTree.Element] = []
     trailing: list[ElementTree.Element] = []
     deferred: list[tuple[float, ElementTree.Element]] = []
     positions = onset_of(measure, divisions)
     for child in list(measure):
+        if id(child) in preserved_ids:
+            # A ``location="middle"`` barline is re-attached at its own beat below; classifying it
+            # as a trailing (right) barline would emit the same element twice.
+            continue
         if child.tag == "barline" and child.get("location", "right") != "left":
             # ``<barline location="right">`` must be the last element of music-data (XSD); putting
             # it first makes MuseScore reject the measure or drop the barline.
@@ -116,6 +128,15 @@ def _rebuild(doc: Document, measure, part=None) -> bool:
             insert_at_onset(target, attributes, onset, divisions)
         else:
             leading.append(attributes)
+
+    # Chord symbols, figured bass and a mid-bar repeat barline are not part of the cursor stream,
+    # so the rebuild has to put them back itself; a whitelist that forgets them ships a bar without
+    # its printed content.  Insert before ``children`` is assembled: it holds the same block lists.
+    for onset, extra_staff, element in preserved:
+        staff_blocks = by_staff_blocks.get(extra_staff) if extra_staff else None
+        host = staff_blocks[0] if staff_blocks else (contents[0] if contents else None)
+        if host is not None:
+            insert_at_onset(host, element, onset, divisions)
 
     for event in events:
         element = event.element

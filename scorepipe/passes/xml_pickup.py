@@ -121,10 +121,16 @@ def _blocks(measure, shift: float, divisions: float) -> list:
     hoisted: set[int] = set()
     for child in list(measure):
         if child.tag == "barline":
-            if child.get("location") == "right" or child.get("location") is None:
+            location = child.get("location") or "right"
+            if location == "right":
                 trailer.append(child)
-            else:
+            elif location == "left":
                 header.append(child)
+            else:
+                # A ``location="middle"`` barline marks where the music repeats inside the bar: it
+                # belongs to the music, so let it shift with its voice instead of hoisting it into
+                # the header (which would move the repeat sign to the start of the bar).
+                continue
             hoisted.add(id(child))
         elif child.tag in ("attributes", "print", "sound", "direction"):
             if child.tag == "direction":

@@ -13,7 +13,14 @@ from xml.etree import ElementTree
 
 from ..core.directions import direction_onsets, set_direction_offset
 from ..core.document import Document
-from ..core.measure_edit import attributes_staff, insert_at_onset, insert_grace_at_onset, onset_of
+from ..core.measure_edit import (
+    attributes_staff,
+    block_staffs,
+    insert_at_onset,
+    insert_grace_at_onset,
+    onset_of,
+    preserved_extras,
+)
 from ..core.musescore_ticks import TICKS_PER_WHOLE, duration_parts, legal_ticks_parts
 from ..core.pass_base import Context, Kind, PassResult, PassSpec, Phase
 from ..core.pitch import pitch_parts
@@ -351,6 +358,7 @@ def _replace_staff(
 ) -> None:
     onsets = direction_onsets(measure)
     graces = _staff_graces(measure, staff)
+    preserved = preserved_extras(measure, divisions)
     children = list(measure)
     positions = onset_of(measure, divisions)
     deferred = [
@@ -395,7 +403,7 @@ def _replace_staff(
         if (
             other_blocks
             and preceding_backup is not None
-            and _block_staffs(other_blocks[-1]) == staffs
+            and block_staffs(other_blocks[-1]) == staffs
         ):
             # The source split one staff's stream on a backup of its own (an overlapping rest).
             # Re-inserting the halves as separate blocks moves that rest to the barline; keep the
@@ -415,10 +423,19 @@ def _replace_staff(
         target = blocks[0]
         if target_staff is not None and target_staff != staff:
             target = next(
-                (block for block in other_blocks if target_staff in _block_staffs(block)),
+                (block for block in other_blocks if target_staff in block_staffs(block)),
                 blocks[0],
             )
         insert_at_onset(target, attributes, onset, divisions)
+
+    # Chord symbols, figured bass and a mid-bar repeat barline are not notes and not cursor
+    # elements: the rebuilt stream would drop them.  Put each one back on the block that owns its
+    # staff (the first block when the element names no staff), exactly where the bar had it.
+    for onset, extra_staff, element in preserved:
+        host = blocks[0]
+        if extra_staff is not None:
+            host = next((block for block in blocks if extra_staff in block_staffs(block)), blocks[0])
+        insert_at_onset(host, element, onset, divisions)
 
     for child in children:
         measure.remove(child)
@@ -507,10 +524,6 @@ def _block_ticks(block: list) -> int:
             if text:
                 total += int(text)
     return total
-
-
-def _block_staffs(block: list) -> set[str]:
-    return {child.findtext("staff") or "1" for child in block if child.tag == "note"}
 
 
 def _element_beats(element: ElementTree.Element, divisions: float) -> float:
