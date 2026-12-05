@@ -1855,14 +1855,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 #: The paths a delivery manifest can answer, and the option each subcommand spells them with.
-#: A command that does not take one of these simply never receives it.
+#: A command that does not take one of these simply never receives it.  The image directory has no
+#: ``--pages-dir`` fallback: that spelling is an alias of ``--page-xml-dir`` on the commands that
+#: read per-page XML, so injecting it there would answer a different question.
 _RUN_INJECTABLE = (
     ("musicxml", "--musicxml"),
     ("pdf", "--pdf"),
     ("page_xml_dir", "--page-xml-dir"),
     ("page_xml_dir", "--musicxml-dir"),
     ("images_dir", "--images-dir"),
-    ("images_dir", "--pages-dir"),
     ("dets_dir", "--dets-dir"),
     ("mscz", "--mscz"),
     ("report", "--report"),

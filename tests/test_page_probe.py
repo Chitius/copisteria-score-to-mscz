@@ -638,6 +638,17 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         art.save(image)
         return image
 
+    @staticmethod
+    def _score_xml() -> str:
+        measure = (
+            '<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
+            "<duration>4</duration><type>whole</type></note></measure>"
+        )
+        return (
+            '<score-partwise><part-list><score-part id="P1"><part-name>P</part-name>'
+            f'</score-part></part-list><part id="P1">{measure}</part></score-partwise>'
+        )
+
     def _delivery(self, root: Path) -> Path:
         """A minimal delivery: manifest, page image + detections, page XML and merged score."""
         pages = root / "work" / "pages"
@@ -645,14 +656,7 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         (pages / "s_p01.dets_v7_1.json").write_text("[]", encoding="utf-8")
         xml_dir = root / "work" / "copisteria"
         xml_dir.mkdir(parents=True, exist_ok=True)
-        measure = (
-            '<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
-            "<duration>4</duration><type>whole</type></note></measure>"
-        )
-        page_xml = (
-            '<score-partwise><part-list><score-part id="P1"><part-name>P</part-name>'
-            f'</score-part></part-list><part id="P1">{measure}</part></score-partwise>'
-        )
+        page_xml = self._score_xml()
         (xml_dir / "s_p01.musicxml").write_text(page_xml, encoding="utf-8")
         (root / "score.musicxml").write_text(page_xml, encoding="utf-8")
         (root / "delivery.json").write_text(
@@ -804,6 +808,34 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
             )
         self.assertEqual(res.returncode, 1)
         self.assertIn("missing.musicxml", res.stderr)
+
+    def test_the_image_directory_is_not_offered_as_the_page_musicxml(self):
+        """``--pages-dir`` is an alias of ``--page-xml-dir`` on commands that read page XML."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pages = root / "pages"
+            self._page(pages)
+            (pages / "s_p01.dets_v7_1.json").write_text("[]", encoding="utf-8")
+            (root / "score.musicxml").write_text(self._score_xml(), encoding="utf-8")
+            (root / "delivery.json").write_text(
+                json.dumps(
+                    {
+                        "artifacts": {
+                            "musicxml": str(root / "score.musicxml"),
+                            "pages": str(pages),
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = subprocess.run(
+                [sys.executable, str(PAGE_PROBE), "survey", "--run", str(root), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout)["measure_count"], 1)
 
 
 if __name__ == "__main__":
