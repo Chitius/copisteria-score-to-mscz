@@ -16,6 +16,7 @@ from .assign import (
     fix_ottava_staff_assignments,
     ottava_side,
 )
+from .clefs import fix_barline_clef_copies
 from .fast_runs import (
     BEAMED_NOTE_CLASSES,
     NOTE_QUARTER_BEATS,
@@ -98,6 +99,7 @@ def install_hooks() -> dict[str, bool]:
             image = kwargs.get("image")
             if image is None and len(args) >= 7:
                 image = args[6]
+            fix_barline_clef_copies(rd)
             fix_inside_staff_positions(rd)
             fast_run_measures: set[int] = set()
             normalize_fast_beamed_runs(rd, image, touched_measures=fast_run_measures)
@@ -171,6 +173,7 @@ __all__ = [
     "apply_tremolo_xml",
     "clef_step_offset",
     "count_beam_bars",
+    "fix_barline_clef_copies",
     "fix_inside_staff_assignments",
     "fix_inside_staff_positions",
     "fix_ottava_staff_assignments",
