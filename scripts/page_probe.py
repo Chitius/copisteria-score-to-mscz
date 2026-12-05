@@ -303,7 +303,8 @@ def _crop_rendered_page(args: argparse.Namespace) -> int:
         out = _save_image(args.output, out_img)
         print(f"wrote {out} ({out_img.width}x{out_img.height}px)")
     finally:
-        cleanup.cleanup()
+        if cleanup is not None:
+            cleanup.cleanup()
     return 0
 
 
@@ -2073,11 +2074,27 @@ def _take_run_argument(argv: list[str]) -> str | None:
     return value
 
 
+def _command_token(argv: list[str], sub: "argparse._SubParsersAction") -> str | None:
+    """The subcommand ``argparse`` will pick: the first bare token, skipping option values.
+
+    Matching any token against the command names is not enough -- ``-o survey`` names an output
+    file, and treating it as the command injected that command's flags into the real one.
+    """
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token.startswith("-"):
+            index += 1 if "=" in token else 2
+            continue
+        return token if token in sub.choices else None
+    return None
+
+
 def _inject_run_paths(
     argv: list[str], sub: "argparse._SubParsersAction", context
 ) -> None:
     """Append the delivery paths ``args.command`` accepts but ``argv`` does not spell out."""
-    command = next((token for token in argv if token in sub.choices), None)
+    command = _command_token(argv, sub)
     if command is None:
         return
     parser = sub.choices[command]

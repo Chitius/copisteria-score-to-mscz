@@ -827,6 +827,32 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("--page", res.stderr)
 
+    def test_an_output_file_named_like_a_command_does_not_redirect_the_injection(self):
+        """``-o survey`` names a file; the subcommand is still the first bare token after it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            root = self._delivery(work / "delivery")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(PAGE_PROBE),
+                    "-o",
+                    "survey",
+                    "words",
+                    "--pdf",
+                    str(root / "missing.pdf"),
+                    "--run",
+                    str(root),
+                ],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotIn("unrecognized arguments", res.stderr)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("missing.pdf", res.stderr)
+
     def test_the_image_directory_is_not_offered_as_the_page_musicxml(self):
         """``--pages-dir`` is an alias of ``--page-xml-dir`` on commands that read page XML."""
         with tempfile.TemporaryDirectory() as tmp:
