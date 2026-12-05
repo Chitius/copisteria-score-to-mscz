@@ -175,6 +175,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip automatic flagged-measure triage packets (review/triage)",
     )
     parser.add_argument(
+        "--triage-rescan",
+        action="store_true",
+        help="run 3-view OMR re-detection on auto-triaged flagged measures (requires OMR env)",
+    )
+    parser.add_argument("--omr-python", help="OMR Python interpreter path (for --triage-rescan)")
+    parser.add_argument("--repo", help="upstream copisteria repository path (for --triage-rescan)")
+    parser.add_argument(
+        "--detector",
+        default="28m",
+        help="copisteria detector checkpoint (for --triage-rescan, default 28m)",
+    )
+    parser.add_argument("--device", help="OMR device (for --triage-rescan, e.g. cpu, cuda)")
+    parser.add_argument(
         "--no-notehead-audit",
         action="store_true",
         help="skip the read-only printed-notehead count comparison (advisory; only applies to a "
@@ -292,6 +305,12 @@ def main(argv: list[str] | None = None) -> int:
     config = _load_config(env_path)
     python = _pick(args.python, "SCOREPIPE_PYTHON", config, "python") or sys.executable
     musescore = find_musescore(_pick(args.musescore, "MUSESCORE_EXE", config, "musescore"))
+    args.omr_python = _pick(args.omr_python, "COPISTERIA_PYTHON", config, "omr_python") or python
+    args.repo = _pick(args.repo, "COPISTERIA_REPO", config, "copisteria_repo")
+    if args.triage_rescan and not args.no_triage and not args.fast and not args.repo:
+        parser.error(
+            "--triage-rescan requires --repo, COPISTERIA_REPO, or copisteria_repo in env.local.json"
+        )
     hooks = ReviewHooks(
         run=_run,
         pdf_pages=_pdf_pages,

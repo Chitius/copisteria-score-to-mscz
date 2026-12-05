@@ -44,7 +44,10 @@ bracket the score does not cover: the dashed segments of one stroke are merged f
 comes from the side of the staff (the printed numeral is not decodable in many exports), a stroke
 that opens a printed `cresc.`/`rit.` word is skipped as a text line, and the start snaps to the
 barline when it begins a system. It is a proposal list: confirm each entry with a crop and accept it
-with `notation_patches.py accept` like any hand-written patch.
+with `notation_patches.py accept` like any hand-written patch. For bitmap scans or dense scores
+where vector-only `ottava-audit` does not apply, `page_probe.py rescan --run … --emit-patches patches.json`
+surfaces missed `8va`/`8vb` brackets by re-running OMR detection on system strips (still a proposal
+list to confirm with `crop` and promote with `notation_patches.py accept`).
 
 MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches shifted down so they
 sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated

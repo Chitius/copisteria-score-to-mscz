@@ -754,6 +754,7 @@ def _build_auto_triage(
         dets_dir = sources["dets_dir"]
         render_dir = sheets_dir / "_render" / "_score"
         triage_dir = outdir / "review" / "triage"
+        triage_rescan = bool(getattr(args, "triage_rescan", False))
         manifest = build_triage_packets(
             musicxml,
             triage_dir,
@@ -765,19 +766,35 @@ def _build_auto_triage(
             report_path=report_path if report_path.is_file() else None,
             include_yellow=False,
             printed_offset=int((report.get("numbering") or {}).get("printed_offset") or 0),
+            rescan=triage_rescan,
+            omr_python=getattr(args, "omr_python", None),
+            repo=getattr(args, "repo", None),
+            detector=getattr(args, "detector", "28m"),
+            device=getattr(args, "device", None),
         )
         manifest_path = triage_dir / "manifest.json"
         print(
             f"triage:        {manifest['flagged_count']}/{manifest['total_measures']} "
             f"flagged ({manifest['flagged_ratio'] * 100:.1f}%) -> {manifest_path}"
         )
-        return {
+        rescan_summary = manifest.get("rescan")
+        if isinstance(rescan_summary, dict):
+            disagreements = rescan_summary.get("disagreement_measures") or []
+            if disagreements:
+                bars = ", ".join(f"m{m}" for m in disagreements)
+                print(
+                    f"triage rescan: {len(disagreements)} measure(s) with OMR view disagreement ({bars})"
+                )
+        summary = {
             "dir": str(triage_dir),
             "manifest": str(manifest_path),
             "flagged_count": manifest["flagged_count"],
             "total_measures": manifest["total_measures"],
             "flagged_ratio": manifest["flagged_ratio"],
         }
+        if rescan_summary is not None:
+            summary["rescan"] = rescan_summary
+        return summary
     except Exception as error:  # noqa: BLE001 - optional reading aid must never block delivery
         return {"available": False, "reason": str(error)}
 

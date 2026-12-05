@@ -145,9 +145,11 @@ python scripts/page_probe.py grid --pages-dir review/facts --page 1 -o review/fa
 # Sibelius/Finale 的 "8va" 在无 ToUnicode 的字体里，文字层取不到，这类虚线会以 `ottava?` 候选行
 # 输出（带它左侧的字形位置）；候选行同样只是证据，仍需 crop 确认 8va 还是 8vb 再写 patch。
 python scripts/page_probe.py vector-spans --pdf "score.pdf" --page 1 --json
+# （位图扫描件或密集谱表，不依赖矢量 PDF）按系统条重跑 OMR 检测，查出整页漏检的 8va/力度/踏板并可导出 draft patches
+python scripts/page_probe.py rescan --run out/score --page 1 --emit-patches review/rescan-ottava.json
 python scripts/page_probe.py crop --pages-dir review/facts --page 1 --system 1 --zoom 2 --staff-guides -o review/facts/crop-p1-s1.png
 python scripts/page_probe.py triage --musicxml out/score/score.musicxml --sheets-dir review/score/review/sheets \
-  --report review/score/review-report.json -o review/triage
+  --report review/score/review-report.json --rescan -o review/triage
 python scripts/page_probe.py ink-bbox --pages-dir review/facts --page 1 --bbox "60,60,300,180" --json
 # 查“这块区域被识别成了什么”：按坐标窗列出 OMR 检出（--cls-prefix all 看全部类别，默认只看 note*）
 python scripts/page_probe.py notes --dets-dir out/score/work/pages --page 1 --bbox "2200,3040,2960,3660" --bbox-space image-px --cls-prefix all --json
@@ -185,7 +187,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 python scripts/review.py "score.pdf" --pages path/to/omr-pages \
   --facts-dir review/facts --outdir review/score --dev
 
-# 完整交付验收
+# 完整交付验收（可选 --triage-rescan 在自动生成 review/triage/ 时附带三视图 OMR 复检共识）
 python scripts/review.py "score.pdf" --pages path/to/omr-pages \
   --facts-dir review/facts --patches review/patches.accepted.json --outdir review/score
 ```

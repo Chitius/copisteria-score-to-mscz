@@ -26,6 +26,7 @@ from .bbox_probe import (
     discover_detection_image_sizes,
     discover_detection_paths,
     discover_page_images,
+    load_detections,
     overlay_staff_guides,
 )
 from .core.document import Document
@@ -243,20 +244,20 @@ def _padded_crop_image(
     return clean, guided, list(padded)
 
 
-def _page_layout_index(
+def _page_layout_bundle(
     pages_needed: set[int],
     *,
     pages_dir: Path | None,
     musicxml_dir: Path | None,
     dets_dir: Path | None,
     dpi: float | None,
-) -> tuple[dict[int, dict], dict[int, int]]:
-    """Build ``measure -> {page, image, bbox_px, bbox_pt}`` for the requested pages."""
+) -> tuple[dict[int, dict], dict[int, int], dict[int, dict], dict[int, Path]]:
+    """Build cell index, measure->page map, per-page layouts, and page images."""
     if pages_dir is None:
-        return {}, {}
+        return {}, {}, {}, {}
     page_images = discover_page_images(pages_dir)
     if not page_images:
-        return {}, {}
+        return {}, {}, {}, {}
     dets_paths = discover_detection_paths(dets_dir) if dets_dir is not None else {}
     det_sizes = discover_detection_image_sizes(dets_dir) if dets_dir is not None else {}
 
@@ -277,6 +278,8 @@ def _page_layout_index(
         target_pages = set(page_images)
 
     cell_index: dict[int, dict] = {}
+    page_layouts: dict[int, dict] = {}
+    selected_images: dict[int, Path] = {}
     for p_idx in sorted(target_pages):
         img_path = page_images.get(p_idx)
         if img_path is None:
@@ -298,6 +301,9 @@ def _page_layout_index(
             expected=expected,
             reading=reading_path,
         )
+        layout["page"] = p_idx
+        page_layouts[p_idx] = layout
+        selected_images[p_idx] = img_path
         for system in layout.get("systems") or []:
             for cell in system.get("cells") or []:
                 m = int(cell["measure"])
@@ -308,6 +314,25 @@ def _page_layout_index(
                     "bbox_pt": cell.get("bbox_pt"),
                     "system": system.get("system"),
                 }
+    return cell_index, measure_to_page, page_layouts, selected_images
+
+
+def _page_layout_index(
+    pages_needed: set[int],
+    *,
+    pages_dir: Path | None,
+    musicxml_dir: Path | None,
+    dets_dir: Path | None,
+    dpi: float | None,
+) -> tuple[dict[int, dict], dict[int, int]]:
+    """Build ``measure -> {page, image, bbox_px, bbox_pt}`` for the requested pages."""
+    cell_index, measure_to_page, _, _ = _page_layout_bundle(
+        pages_needed,
+        pages_dir=pages_dir,
+        musicxml_dir=musicxml_dir,
+        dets_dir=dets_dir,
+        dpi=dpi,
+    )
     return cell_index, measure_to_page
 
 
@@ -366,6 +391,12 @@ def build_triage_packets(
     printed_offset: int = 0,
     zoom: float = 2.5,
     dpi: float | None = None,
+    rescan: bool = False,
+    omr_python: str | None = None,
+    repo: str | Path | None = None,
+    detector: str = "28m",
+    device: str | None = None,
+    rescan_runner=None,
 ) -> dict:
     """Create zoomed visual+XML triage packets for flagged measures and write ``manifest.json``."""
     musicxml_path = Path(musicxml_path)
@@ -409,13 +440,42 @@ def build_triage_packets(
             pages_needed.add(int(p))
             item["page"] = int(p)
 
-    layout_index, _ = _page_layout_index(
+    layout_index, _, page_layouts, selected_images = _page_layout_bundle(
         pages_needed,
         pages_dir=Path(pages_dir) if pages_dir else None,
         musicxml_dir=Path(musicxml_dir) if musicxml_dir else None,
         dets_dir=Path(dets_dir) if dets_dir else None,
         dpi=dpi,
     )
+
+    rescan_by_measure: dict[int, dict] = {}
+    if rescan and flagged and page_layouts and selected_images:
+        from .rescan_probe import probe_measures, scale_detections_to_page
+
+        dets_by_page: dict[int, list[dict]] = {}
+        if dets_dir is not None:
+            dets_paths = discover_detection_paths(dets_dir)
+            det_sizes = discover_detection_image_sizes(dets_dir)
+            for p_idx, layout in page_layouts.items():
+                dp = dets_paths.get(p_idx)
+                if dp is not None and dp.is_file():
+                    dets_by_page[p_idx] = scale_detections_to_page(
+                        load_detections(dp),
+                        det_sizes.get(p_idx),
+                        int(layout["width_px"]),
+                        int(layout["height_px"]),
+                    )
+        rescan_by_measure = probe_measures(
+            flagged,
+            page_layouts=page_layouts,
+            page_images=selected_images,
+            dets_by_page=dets_by_page,
+            omr_python=omr_python,
+            repo=repo,
+            detector=detector,
+            device=device,
+            runner=rescan_runner,
+        )
 
     atlas_by_measure, atlas_notes = _render_atlas_index(render_dir)
 
@@ -501,6 +561,8 @@ def build_triage_packets(
             "events": events,
             "files": files,
         }
+        if rescan and m in rescan_by_measure:
+            context["rescan"] = rescan_by_measure[m]
         (pkt_dir / "context.json").write_text(
             json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -530,6 +592,15 @@ def build_triage_packets(
         "render_atlas": {"measures_indexed": len(atlas_by_measure), "notes": atlas_notes},
         "packets": packets_summary,
     }
+    if rescan:
+        manifest["rescan"] = {
+            "enabled": True,
+            "detector": detector,
+            "measures_probed": len(rescan_by_measure),
+            "disagreement_measures": sorted(
+                m for m, entry in rescan_by_measure.items() if entry.get("disagreements")
+            ),
+        }
     (outdir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )

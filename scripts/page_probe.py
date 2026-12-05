@@ -30,6 +30,7 @@ Subcommands:
   ottava-audit  Compare printed 8va/8vb bracket candidates with the score's octave shifts.
   tuplets-audit  Compare printed tuplet numerals with the tuplets the score holds.
   key-audit Compare printed key-signature glyphs with the key each measure is in.
+  rescan    Re-run OMR symbol detection on system-strip crops to surface missed/reclassified marks.
   mscx      Count requested element tags of an .mscz's .mscx, and show the context of tag matches.
 """
 
@@ -70,6 +71,7 @@ from scorepipe.cliargs import NoAbbrevArgumentParser, parse_args  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.delivery_context import load_delivery_context  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
+from scorepipe.core.env import default_env_file as _default_env_file, load_env as _load_env, pick as _pick_env  # noqa: E402
 from scorepipe.core.ink import PROBE_INK  # noqa: E402
 from scorepipe.core.mscz import MsczArchive  # noqa: E402
 from scorepipe.loader import load_pages  # noqa: E402
@@ -1557,8 +1559,94 @@ def _cmd_place(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_omr_env(args: argparse.Namespace) -> tuple[str, str]:
+    """Resolve ``(omr_python, copisteria_repo)`` via CLI > env > env.local.json."""
+    explicit_env = getattr(args, "env", None)
+    if explicit_env:
+        env_path = Path(explicit_env)
+        if not env_path.is_file():
+            raise FileNotFoundError(f"env file not found: {env_path}")
+    else:
+        env_path = _default_env_file(ROOT)
+    config = _load_env(env_path)
+    omr_python = (
+        _pick_env(getattr(args, "omr_python", None), "COPISTERIA_PYTHON", config, "omr_python")
+        or sys.executable
+    )
+    repo = _pick_env(getattr(args, "repo", None), "COPISTERIA_REPO", config, "copisteria_repo")
+    if not repo:
+        raise RuntimeError(
+            "copisteria repository not configured; pass --repo, set COPISTERIA_REPO, "
+            "or run scripts/preflight.py --save"
+        )
+    return str(omr_python), str(repo)
+
+
+def _cmd_rescan(args: argparse.Namespace) -> int:
+    """Re-run OMR symbol detection on system-strip crops (read-only)."""
+    from scorepipe.rescan_probe import (
+        DEFAULT_FAMILIES,
+        format_rescan_report,
+        probe_pages,
+        propose_rescan_patches,
+    )
+
+    omr_python, repo = _resolve_omr_env(args)
+    systems = (
+        [int(tok) for tok in re.split(r"[\s,]+", str(args.system).strip()) if tok]
+        if getattr(args, "system", None)
+        else None
+    )
+    families = (
+        tuple(tok.strip() for tok in str(args.families).split(",") if tok.strip())
+        if getattr(args, "families", None)
+        else DEFAULT_FAMILIES
+    )
+    report = probe_pages(
+        image=getattr(args, "image", None),
+        pages_dir=getattr(args, "pages_dir", None),
+        page=getattr(args, "page", None),
+        dets=getattr(args, "dets", None),
+        dets_dir=getattr(args, "dets_dir", None),
+        musicxml=getattr(args, "musicxml", None),
+        musicxml_dir=getattr(args, "musicxml_dir", None),
+        systems=systems,
+        families=families,
+        min_conf=(float(args.min_conf) if args.min_conf is not None else None),
+        multi_view=bool(getattr(args, "multi_view", False)),
+        printed_offset=int(args.printed_offset or 0),
+        dpi=args.dpi,
+        omr_python=omr_python,
+        repo=repo,
+        detector=args.detector,
+        device=getattr(args, "device", None),
+    )
+    text = (
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        if args.json
+        else format_rescan_report(report)
+    )
+    _write_text(args.output, text)
+    emit = getattr(args, "emit_patches", None)
+    if emit:
+        proposal = propose_rescan_patches(report)
+        target = _output_path(emit)
+        target.write_text(
+            json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"proposed {len(proposal['patches'])} ottava patch(es), "
+            f"skipped {len(proposal['skipped'])} line(s) -> {target}"
+        )
+    return 0
+
+
 def _cmd_triage(args: argparse.Namespace) -> int:
     explicit = parse_measure_list(args.measures) if args.measures else None
+    omr_python: str | None = None
+    repo: str | None = None
+    if args.rescan:
+        omr_python, repo = _resolve_omr_env(args)
     manifest = build_triage_packets(
         args.musicxml,
         args.outdir,
@@ -1574,6 +1662,11 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         printed_offset=int(args.printed_offset or 0),
         zoom=float(args.zoom),
         dpi=args.dpi,
+        rescan=bool(args.rescan),
+        omr_python=omr_python,
+        repo=repo,
+        detector=args.detector,
+        device=getattr(args, "device", None),
     )
     if args.json:
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -2095,8 +2188,59 @@ def main(argv: list[str] | None = None) -> int:
     p_triage.add_argument("--printed-offset", type=int, default=0)
     p_triage.add_argument("--zoom", type=float, default=2.5, help="zoom factor for source crops (default 2.5)")
     p_triage.add_argument("--dpi", type=float, default=None)
+    p_triage.add_argument(
+        "--rescan",
+        action="store_true",
+        help="run 3-view OMR perturbation re-detection on flagged measures and attach consensus to context.json",
+    )
+    p_triage.add_argument("--env", help="optional env.local.json path (for --rescan)")
+    p_triage.add_argument("--omr-python", help="OMR Python interpreter path (for --rescan)")
+    p_triage.add_argument("--repo", help="upstream copisteria repository path (for --rescan)")
+    p_triage.add_argument("--detector", default="28m", help="copisteria detector checkpoint (default 28m)")
+    p_triage.add_argument("--device", help="OMR device (e.g. cpu, cuda)")
     p_triage.add_argument("--json", action="store_true", help="print manifest.json to stdout")
     p_triage.set_defaults(func=_cmd_triage)
+
+    p_rescan = sub.add_parser(
+        "rescan",
+        help="re-run OMR symbol detection on system-strip crops to surface missed or reclassified marks",
+    )
+    _add_page_source_args(p_rescan, required=True)
+    p_rescan.add_argument("--dets", help="full-page detections JSON (with --image)")
+    p_rescan.add_argument("--dets-dir", help="directory of full-page *_pNN.dets*.json files")
+    p_rescan.add_argument("--musicxml", help="optional MusicXML to check whether ottava findings are already covered")
+    p_rescan.add_argument("--musicxml-dir", help="per-page OMR MusicXML directory (for global measure numbering)")
+    p_rescan.add_argument("--system", help="optional 1-based system number(s), comma-separated")
+    p_rescan.add_argument(
+        "--families",
+        default="ottava,dynamic,pedal",
+        help="comma-separated mark families to compare (default: ottava,dynamic,pedal)",
+    )
+    p_rescan.add_argument(
+        "--min-conf",
+        type=float,
+        default=None,
+        help="minimum strip-detection confidence to report (default: 0.08 for ottava, 0.25 for dynamic/pedal)",
+    )
+    p_rescan.add_argument(
+        "--multi-view",
+        action="store_true",
+        help="run both standard system strips and tight-margin wide-vertical strips for higher recall on dense/tall-ledger systems",
+    )
+    p_rescan.add_argument("--printed-offset", type=int, default=0)
+    p_rescan.add_argument("--env", help="optional env.local.json path")
+    p_rescan.add_argument("--omr-python", help="OMR Python interpreter path")
+    p_rescan.add_argument("--repo", help="upstream copisteria repository path")
+    p_rescan.add_argument("--detector", default="28m", help="copisteria detector checkpoint (default 28m)")
+    p_rescan.add_argument("--device", help="OMR device (e.g. cpu, cuda)")
+    p_rescan.add_argument(
+        "--emit-patches",
+        metavar="PATH",
+        help="write uncovered missed ottava findings as proposed draft patches JSON",
+    )
+    p_rescan.add_argument("--json", action="store_true", help="print report as JSON")
+    p_rescan.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_rescan.set_defaults(func=_cmd_rescan)
 
     argv = list(sys.argv[1:] if argv is None else argv)
     run_dir = _take_run_argument(argv)
