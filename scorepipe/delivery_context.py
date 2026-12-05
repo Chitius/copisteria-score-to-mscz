@@ -58,6 +58,8 @@ def load_delivery_context(root: str | Path) -> DeliveryContext:
     manifest = _read_manifest(base / "delivery.json")
     artifacts = manifest.get("artifacts")
     artifacts = artifacts if isinstance(artifacts, dict) else {}
+    page_sources = manifest.get("page_sources")
+    page_sources = page_sources if isinstance(page_sources, dict) else {}
 
     pdf = _existing(_as_path(manifest.get("pdf")) or _source_pdf_path(manifest.get("source_pdf")))
     musicxml = _existing(_as_path(artifacts.get("musicxml"))) or _existing(base / "score.musicxml")
@@ -67,7 +69,7 @@ def load_delivery_context(root: str | Path) -> DeliveryContext:
         or _existing(base / "review-report.json")
         or _existing(base / "report.json")
     )
-    page_xml_dir = _first_dir_with_musicxml(
+    page_xml_dir = _existing(_as_path(page_sources.get("page_xml_dir"))) or _first_dir_with_musicxml(
         [
             _as_path(manifest.get("page_dir")),
             _as_path(artifacts.get("pages")),
@@ -75,10 +77,15 @@ def load_delivery_context(root: str | Path) -> DeliveryContext:
             base / "work" / "copisteria",
         ]
     )
-    images_dir = _first_page_image_dir(
+    # A review delivery records where its rasters and detection caches are; without that, a
+    # directory of page PNGs and a directory of detections from another raster could be paired and
+    # the barline cells would be read from boxes that do not line up.
+    images_dir = _existing(_as_path(page_sources.get("images_dir"))) or _first_page_image_dir(
         [base / "work" / "pages", base / "pages", base / "images", base]
     )
-    dets_dir = _first_dets_dir([base / "work" / "pages", images_dir, base / "pages"])
+    dets_dir = _existing(_as_path(page_sources.get("dets_dir"))) or _first_dets_dir(
+        [base / "work" / "pages", images_dir, base / "pages"]
+    )
 
     found = any(
         value is not None

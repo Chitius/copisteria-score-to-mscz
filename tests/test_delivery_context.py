@@ -106,6 +106,69 @@ class DeliveryContextTest(unittest.TestCase):
             load_delivery_context(root)
         self.assertIn("not valid JSON", str(caught.exception))
 
+    def test_recorded_page_sources_win_over_what_the_directory_suggests(self):
+        """A review delivery says where its rasters and detections are; guessing pairs strangers."""
+        root = self._work()
+        self._page(root)  # a decoy pair: base/pages has images, and no detections beside it
+        recorded = root / "elsewhere"
+        (recorded / "images").mkdir(parents=True)
+        (recorded / "dets").mkdir(parents=True)
+        Image.new("RGB", (40, 30), "white").save(recorded / "images" / "page-1.png")
+        (recorded / "dets" / "s_p01.dets_v7_1.json").write_text("[]", encoding="utf-8")
+        (root / "delivery.json").write_text(
+            json.dumps(
+                {
+                    "page_sources": {
+                        "images_dir": str(recorded / "images"),
+                        "dets_dir": str(recorded / "dets"),
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        context = load_delivery_context(root)
+
+        self.assertEqual(context.images_dir, recorded / "images")
+        self.assertEqual(context.dets_dir, recorded / "dets")
+
+
+class PageSourcesTest(unittest.TestCase):
+    """The review run resolves its page sources once and records them."""
+
+    def _work(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def test_a_review_layout_resolves_its_three_sources(self):
+        from scorepipe.review.runner import resolve_page_sources
+
+        work = self._work()
+        page_xml = work / "copisteria"
+        page_xml.mkdir()
+        (page_xml / "s_p01.musicxml").write_text(PAGE_XML, encoding="utf-8")
+        pages = work / "pages"
+        pages.mkdir()
+        Image.new("RGB", (40, 30), "white").save(pages / "page-1.png")
+        (pages / "s_p01.dets_v7_1.json").write_text("[]", encoding="utf-8")
+
+        sources = resolve_page_sources(page_xml)
+
+        self.assertEqual(sources["page_xml_dir"], page_xml)
+        self.assertEqual(sources["images_dir"], pages)
+        self.assertEqual(sources["dets_dir"], pages)
+
+    def test_a_directory_that_is_not_a_page_xml_dir_resolves_to_none(self):
+        from scorepipe.review.runner import resolve_page_sources
+
+        work = self._work()
+        sources = resolve_page_sources(work / "missing")
+
+        self.assertIsNone(sources["page_xml_dir"])
+        self.assertIsNone(sources["images_dir"])
+        self.assertIsNone(sources["dets_dir"])
+
 
 if __name__ == "__main__":
     unittest.main()

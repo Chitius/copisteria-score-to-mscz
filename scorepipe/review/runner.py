@@ -97,6 +97,42 @@ def _paginate_delivery(
         report["blockers"].append(f"page breaks from the scan: rendered pages failed: {exc}")
 
 
+def resolve_page_sources(page_dir: Path, facts_dir: Path | None = None) -> dict:
+    """The page images, per-page MusicXML and detection cache this review run can see.
+
+    ``review.py`` is given the per-page OMR MusicXML directory; the rasters and the detection
+    caches sit beside it (``<work>/pages``) and every audit that reads pixels needs them.  The two
+    lookups were written twice, inline, and the answer was never recorded, so a later
+    ``page_probe.py --run <delivery>`` had to guess -- and without the detections its barline cells
+    fall back to ink and over-split a dense page.  Resolving them in one place lets the run both
+    use and record them.
+    """
+    from ..bbox_probe import discover_detection_paths, discover_page_images
+
+    page_xml_dir = page_dir if page_dir.is_dir() and any(page_dir.glob("*.musicxml")) else None
+    images_dir = next(
+        (
+            candidate
+            for candidate in (facts_dir, page_dir.parent / "pages", page_dir)
+            if candidate is not None and candidate.is_dir() and discover_page_images(candidate)
+        ),
+        None,
+    )
+    dets_dir = next(
+        (
+            candidate
+            for candidate in (page_dir.parent / "pages", page_dir)
+            if candidate.is_dir() and discover_detection_paths(candidate)
+        ),
+        None,
+    )
+    return {
+        "page_xml_dir": page_xml_dir,
+        "images_dir": images_dir,
+        "dets_dir": dets_dir,
+    }
+
+
 def run_review(
     args,
     *,
@@ -446,6 +482,11 @@ def run_review(
             "interim": report.get("interim"),
             "preset": report.get("preset"),
             "source_pdf": report.get("source_pdf"),
+            "page_sources": {
+                key: str(value)
+                for key, value in resolve_page_sources(page_dir, facts_dir).items()
+                if value is not None
+            },
             "artifacts_missing": report.get("artifacts_missing"),
             "pipeline_exit": report.get("pipeline_exit"),
             "reviewed_pipeline_exit": report.get("reviewed_pipeline_exit"),
@@ -584,7 +625,6 @@ def _build_auto_triage(
     sheets_dir = outdir / "review" / "sheets"
     report_path = outdir / "review-report.json"
     try:
-        from ..bbox_probe import discover_detection_paths, discover_page_images
         from ..triage import build_triage_packets, collect_flagged_measures
 
         flagged, _ = collect_flagged_measures(
@@ -595,29 +635,16 @@ def _build_auto_triage(
         if not flagged:
             return {"flagged_count": 0, "manifest": None}
 
-        pages_dir = next(
-            (
-                cand
-                for cand in (facts_dir, page_dir.parent / "pages", page_dir)
-                if cand is not None and cand.is_dir() and discover_page_images(cand)
-            ),
-            None,
-        )
-        dets_dir = next(
-            (
-                cand
-                for cand in (page_dir.parent / "pages", page_dir)
-                if cand.is_dir() and discover_detection_paths(cand)
-            ),
-            None,
-        )
+        sources = resolve_page_sources(page_dir, facts_dir)
+        pages_dir = sources["images_dir"]
+        dets_dir = sources["dets_dir"]
         render_dir = sheets_dir / "_render" / "_score"
         triage_dir = outdir / "review" / "triage"
         manifest = build_triage_packets(
             musicxml,
             triage_dir,
             pages_dir=pages_dir,
-            musicxml_dir=page_dir if page_dir.is_dir() else None,
+            musicxml_dir=sources["page_xml_dir"],
             dets_dir=dets_dir,
             sheets_dir=sheets_dir if sheets_dir.is_dir() else None,
             render_dir=render_dir if render_dir.is_dir() else None,
@@ -654,19 +681,10 @@ def _notehead_audit(report: dict, args) -> dict | None:
     if getattr(args, "no_notehead_audit", False) or not source or not musicxml:
         return None
     try:
-        from ..bbox_probe import discover_detection_paths
         from ..notehead_audit import audit_pdf_noteheads
 
-        # The detections sit beside the per-page MusicXML (``work/copisteria`` + ``work/pages``).
         page_dir = Path(getattr(args, "pages", ""))
-        dets_dir = next(
-            (
-                candidate
-                for candidate in (page_dir.parent / "pages", page_dir)
-                if candidate.is_dir() and discover_detection_paths(candidate)
-            ),
-            None,
-        )
+        dets_dir = resolve_page_sources(page_dir)["dets_dir"]
         audit = audit_pdf_noteheads(
             source,
             musicxml_path=musicxml,
