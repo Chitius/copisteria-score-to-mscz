@@ -372,5 +372,101 @@ class DraftFactsOutTest(unittest.TestCase):
         self.assertTrue(any("needs_confirmation" in problem for problem in problems))
 
 
+class BboxEvidenceGateTest(unittest.TestCase):
+    """The bbox check must describe the images it was given, and say when it did not run."""
+
+    def _run(self, *argv: str):
+        import subprocess
+        import sys
+
+        script = Path(__file__).resolve().parents[1] / "scripts" / "agent_facts.py"
+        return subprocess.run(
+            [sys.executable, str(script), *argv],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _facts(self, root: Path) -> Path:
+        facts = root / "agent-page01.json"
+        facts.write_text(
+            json.dumps(
+                {
+                    "producer": {"name": "agent-visual", "pages": [1]},
+                    "credits": [
+                        {
+                            "type": "title",
+                            "text": "Title",
+                            "page": 1,
+                            "bbox": [10.0, 10.0, 40.0, 30.0],
+                            "evidence": "title printed above the first system",
+                            "confidence": 0.9,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return facts
+
+    def test_prepare_records_the_resolution_of_the_images_it_was_given(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            images = root / "imgs"
+            images.mkdir()
+            # copisteria renders the OMR pages at 300 dpi; the packet has to say so, because
+            # ``bbox`` is measured in PDF points and every later check converts with this number.
+            for name in ("page-1.png", "page-2.png"):
+                Image.new("RGB", (620, 880), "white").save(images / name, dpi=(300, 300))
+
+            out = root / "packet"
+            result = self._run(
+                "prepare", "--pdf", str(root / "score.pdf"), "--images", str(images), "--outdir", str(out)
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["dpi"], 300.0)
+            self.assertEqual(manifest["page_count"], 2)
+
+    def test_validate_says_when_it_had_no_page_images_to_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            facts = self._facts(root)
+            empty = root / "no-page-images"
+            empty.mkdir()
+
+            result = self._run(
+                "validate", "--facts", str(facts), "--pages", "1", "--images-dir", str(empty)
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("bbox check did not run", result.stdout)
+
+            strict = self._run(
+                "validate",
+                "--facts",
+                str(facts),
+                "--pages",
+                "1",
+                "--images-dir",
+                str(empty),
+                "--strict-bbox",
+            )
+            self.assertEqual(strict.returncode, 1, strict.stdout)
+            self.assertIn("bbox check did not run", strict.stdout)
+
+    def test_validate_stays_quiet_when_the_images_are_there(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            facts = self._facts(root)
+            Image.new("RGB", (620, 880), "white").save(root / "page-1.png", dpi=(300, 300))
+
+            result = self._run("validate", "--facts", str(facts), "--pages", "1", "--strict-bbox")
+            self.assertNotIn("bbox check did not run", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

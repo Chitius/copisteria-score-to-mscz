@@ -29,6 +29,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_detection_image_sizes,
     discover_detections,
     discover_page_images,
+    image_dpi,
 )
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.copisteria import pdf_page_count  # noqa: E402
@@ -164,17 +165,24 @@ def prepare(args: argparse.Namespace) -> int:
     pdf = Path(args.pdf).resolve()
     outdir = Path(args.outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
+    render_dpi = 150 if args.dpi is None else int(args.dpi)
+    manifest_dpi = float(render_dpi)
     if args.images:
         source = Path(args.images).resolve()
         images = sorted(source.glob("*.png"))
         if not images:
             raise RuntimeError(f"no PNG images in {source}")
         page_count = len(images)
+        if args.dpi is None:
+            # ``manifest.json``'s ``dpi`` is what a ``pdf-points`` bbox is converted with later, so
+            # it has to describe the images in hand, not the resolution the CLI would have rendered
+            # at.  Recording the 150 default against 300-dpi copisteria pages shifted every check.
+            manifest_dpi = float(image_dpi(images[0]))
     else:
         if not pdf.is_file():
             raise RuntimeError(f"PDF not found: {pdf}")
         page_count = _pdf_pages(pdf) or 0
-        images = _render(pdf, outdir, args.dpi)
+        images = _render(pdf, outdir, render_dpi)
     if not images:
         raise RuntimeError("no page images were produced")
     from PIL import Image
@@ -194,7 +202,7 @@ def prepare(args: argparse.Namespace) -> int:
     payload = {
         "source": str(pdf),
         "pdf_sha256": pdf_sha256,
-        "dpi": args.dpi,
+        "dpi": manifest_dpi,
         "page_count": len(images),
         "images": image_entries,
     }
@@ -237,6 +245,21 @@ def prepare(args: argparse.Namespace) -> int:
     return 0 if page_count == 0 or len(images) == page_count else 1
 
 
+def _bbox_check_gap(images_dir: Path, dets_dir: str | None, page_images: dict, detections) -> str | None:
+    """Why the bbox check had nothing to look at, or ``None`` when it did run.
+
+    ``validate_agent_facts_bboxes`` returns ``[]`` both when every bbox is fine and when it had no
+    page image to compare against.  Reporting the second case as silence turns the evidence gate
+    into a no-op exactly where it matters, so the caller is told which one it got.
+    """
+    if page_images or detections:
+        return None
+    where = f"no page images under {images_dir}"
+    if dets_dir:
+        where += f" and no detections under {dets_dir}"
+    return f"bbox check did not run: {where} (unchecked, not clean)"
+
+
 def validate(args: argparse.Namespace) -> int:
     payload = load_agent_facts(args.facts)
     problems = validate_agent_facts(
@@ -253,6 +276,10 @@ def validate(args: argparse.Namespace) -> int:
         detection_image_sizes=det_sizes,
         dpi=args.dpi,
     )
+    gap = _bbox_check_gap(images_dir, args.dets_dir, page_images, detections)
+    if gap:
+        # ``--strict-bbox`` asked for the gate; an empty result would otherwise read as a pass.
+        (problems if args.strict_bbox else bbox_warnings).append(gap)
     for problem in problems:
         print(problem)
     for warning in bbox_warnings:
@@ -333,6 +360,9 @@ def merge(args: argparse.Namespace) -> int:
         detection_image_sizes=det_sizes,
         dpi=args.dpi,
     )
+    gap = _bbox_check_gap(images_dir, args.dets_dir, page_images, detections)
+    if gap:
+        bbox_warnings.append(gap)
     for warning in bbox_warnings:
         print(f"warning: {warning}")
     destination = Path(args.output)
@@ -623,7 +653,13 @@ def main(argv: list[str] | None = None) -> int:
     prep.add_argument("--pdf", required=True)
     prep.add_argument("--outdir", required=True)
     prep.add_argument("--images", help="use an existing PNG directory instead of rendering")
-    prep.add_argument("--dpi", type=int, default=150)
+    prep.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="page-image resolution: the PDF render resolution (default 150), or what --images were "
+        "rendered at when they carry no pHYs (default: measured from the images)",
+    )
     prep.add_argument(
         "--scaffold",
         action="store_true",
@@ -641,7 +677,13 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--measures", type=int)
     check.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
     check.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json for bbox detection check")
-    check.add_argument("--dpi", type=int, default=150)
+    check.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="page-image resolution a pdf-points bbox is converted with (default: read the PNG "
+        "pHYs, 150 when it carries none; copisteria page images are 300)",
+    )
     check.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     check.set_defaults(func=validate)
 
@@ -652,7 +694,13 @@ def main(argv: list[str] | None = None) -> int:
     combine.add_argument("--measures", type=int)
     combine.add_argument("--images-dir", help="directory of rendered page PNGs for bbox ink check")
     combine.add_argument("--dets-dir", help="directory of *_pNN.dets*.json for bbox detection check")
-    combine.add_argument("--dpi", type=int, default=150)
+    combine.add_argument(
+        "--dpi",
+        type=float,
+        default=None,
+        help="page-image resolution a pdf-points bbox is converted with (default: read the PNG "
+        "pHYs, 150 when it carries none; copisteria page images are 300)",
+    )
     combine.add_argument("--strict-bbox", action="store_true", help="treat bbox ink/detection warnings as errors")
     combine.add_argument("--allow-missing-pages", action="store_true")
     combine.set_defaults(func=merge)
