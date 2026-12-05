@@ -18,7 +18,15 @@ from .notation_patches.common import (
     _resolve_patch_part,
 )
 
-CORRECTION_KINDS = {"pitch", "octave", "duration", "delete", "add", "measure-replace"}
+CORRECTION_KINDS = {
+    "pitch",
+    "octave",
+    "duration",
+    "delete",
+    "add",
+    "measure-replace",
+    "span-replace",
+}
 _PITCH_RE = re.compile(r"^([A-Ga-g])(#{1,2}|b{1,2})?(-?\d+)$")
 _DURATION_RE = re.compile(r"^([A-Za-z0-9]+)(\.*)$")
 _TUPLET_RE = re.compile(r"^(\d+)\s*:\s*(\d+)$")
@@ -448,7 +456,7 @@ def _apply_measure_replace(
     correction: dict,
 ) -> None:
     """Replace all note/rest voices on one target staff of one measure, preserving sibling staves."""
-    from .core.measure_edit import duration_beats, insert_at_onset, onset_of
+    from .core.measure_edit import insert_at_onset, onset_of
 
     measure_idx = int(correction["measure"]) - 1
     measures = doc.part_measures(part)
@@ -505,23 +513,7 @@ def _apply_measure_replace(
         blocks.append((target_staff, vid, elems, end_ticks))
 
     for (p_staff, p_voice), items in preserved_notes.items():
-        seq: list[ElementTree.Element] = []
-        cursor = 0
-        for onset_beats, note_el in items:
-            target_tick = int(round(onset_beats * divisions))
-            is_chord = note_el.find("chord") is not None
-            is_grace = note_el.find("grace") is not None
-            if not is_chord and target_tick > cursor:
-                fwd = ElementTree.Element("forward")
-                ElementTree.SubElement(fwd, "duration").text = str(target_tick - cursor)
-                ElementTree.SubElement(fwd, "voice").text = p_voice
-                ElementTree.SubElement(fwd, "staff").text = p_staff
-                seq.append(fwd)
-                cursor = target_tick
-            seq.append(note_el)
-            if not is_chord and not is_grace:
-                cursor += int(round(duration_beats(note_el, float(divisions)) * divisions))
-        blocks.append((p_staff, p_voice, seq, cursor))
+        blocks.append(_timeline_block(p_staff, p_voice, items, divisions))
 
     def _sort_key(item: tuple[str, str, list, int]) -> tuple[int, int, str]:
         s_val = int(item[0]) if item[0].isdigit() else 999
@@ -539,12 +531,36 @@ def _apply_measure_replace(
         if host is not None:
             insert_at_onset(host[2], dir_el, onset, float(divisions))
 
+    _serialize_measure(
+        doc,
+        measure,
+        leading_meta=leading_meta,
+        trailing_barlines=trailing_barlines,
+        blocks=blocks,
+    )
+
+
+def _serialize_measure(
+    doc: Document,
+    measure: ElementTree.Element,
+    *,
+    leading_meta: list,
+    trailing_barlines: list,
+    blocks: list,
+) -> None:
+    """Rewrite one measure as sequential voice blocks with one ``<backup>`` between them.
+
+    MusicXML is a single cursor stream: every voice after the first is reached by backing up over
+    the previous voice's length.  A builder that changes a voice's contents therefore has to
+    re-emit the whole measure, which is what this does for both ``measure-replace`` and the
+    narrower ``span-replace``.
+    """
     for child in list(measure):
         measure.remove(child)
     for elem in leading_meta:
         measure.append(elem)
     prev_ticks = 0
-    for idx, (_st, _vo, elems, end_ticks) in enumerate(blocks):
+    for idx, (_staff, _voice, elems, end_ticks) in enumerate(blocks):
         if idx > 0 and prev_ticks > 0:
             backup = ElementTree.Element("backup")
             ElementTree.SubElement(backup, "duration").text = str(prev_ticks)
@@ -557,12 +573,276 @@ def _apply_measure_replace(
     doc.invalidate()
 
 
+def _timeline_block(
+    staff: str, voice: str, items: list[tuple[float, ElementTree.Element]], divisions: int
+) -> tuple[str, str, list[ElementTree.Element], int]:
+    """One voice of a measure as a block: its elements with a ``<forward>`` for every gap."""
+    from .core.measure_edit import duration_beats
+
+    seq: list[ElementTree.Element] = []
+    cursor = 0
+    for onset_beats, element in items:
+        target_tick = int(round(onset_beats * divisions))
+        is_chord = element.find("chord") is not None
+        is_grace = element.find("grace") is not None
+        if not is_chord and target_tick > cursor:
+            fwd = ElementTree.Element("forward")
+            ElementTree.SubElement(fwd, "duration").text = str(target_tick - cursor)
+            ElementTree.SubElement(fwd, "voice").text = voice
+            ElementTree.SubElement(fwd, "staff").text = staff
+            seq.append(fwd)
+            cursor = target_tick
+        seq.append(element)
+        if not is_chord and not is_grace:
+            cursor += int(round(duration_beats(element, float(divisions)) * divisions))
+    return staff, voice, seq, cursor
+
+
+def _span_bounds(correction: dict) -> tuple[Fraction, Fraction] | None:
+    """``(start_beat, end_beat)`` of a ``span-replace``, or ``None`` when unusable."""
+    try:
+        start = Fraction(str(correction.get("start_beat")))
+        end = Fraction(str(correction.get("end_beat")))
+    except (ValueError, TypeError, ZeroDivisionError):
+        return None
+    if start < 0 or end <= start:
+        return None
+    return start, end
+
+
+def _measure_meter(
+    doc: Document | None, part: ElementTree.Element | None, correction: dict
+) -> tuple[Fraction | None, int | None]:
+    """The measure length in quarters and its divisions, when the document is available."""
+    if doc is None or part is None:
+        return None, None
+    measures = doc.part_measures(part)
+    number = correction.get("measure")
+    if not _positive_integer(number) or not 1 <= int(number) <= len(measures):
+        return None, None
+    measure = measures[int(number) - 1]
+    beats, beat_type = doc.effective_time_signature(measure, part)
+    length = None
+    if beats > 0 and beat_type > 0:
+        length = Fraction(int(round(beats)) * 4, int(round(beat_type)))
+    divisions = max(1, int(round(doc.effective_divisions(measure, part))))
+    return length, divisions
+
+
+def _validate_span_replace_spec(
+    correction: dict,
+    prefix: str,
+    doc: Document | None,
+    part: ElementTree.Element | None,
+) -> list[str]:
+    """Validate one staff/voice beat span and enforce exact sounding-duration conservation.
+
+    The point of ``span-replace`` over ``measure-replace`` is that a printed fast run -- eleven
+    sixteenths in the space of eight, say -- can be rewritten without retyping the whole bar: the
+    events fill exactly the span they replace, so the measure's own cursor geometry is untouched.
+    """
+    problems: list[str] = []
+    if correction.get("voices") is not None or correction.get("from") is not None or correction.get("to") is not None:
+        problems.append(
+            f"{prefix}: span-replace uses events with start_beat/end_beat, not voices/from/to"
+        )
+    bounds = _span_bounds(correction)
+    if bounds is None:
+        problems.append(f"{prefix}: span-replace needs start_beat and end_beat, with end > start")
+        return problems
+    start, end = bounds
+    events = correction.get("events")
+    if not isinstance(events, list) or not events:
+        problems.append(f"{prefix}: span-replace requires a non-empty events array")
+        return problems
+
+    length, old_divisions = _measure_meter(doc, part, correction)
+    expected_quarters = length or Fraction(4)
+    if length is not None and end > length:
+        problems.append(
+            f"{prefix}: span ends at beat {float(end):g} but the measure holds {float(length):g}"
+        )
+
+    total = Fraction(0)
+    for e_idx, event in enumerate(events):
+        e_pref = f"{prefix}.events[{e_idx}]"
+        if not isinstance(event, dict):
+            problems.append(f"{e_pref}: must be an object")
+            continue
+        is_rest = bool(event.get("rest"))
+        has_pitch = event.get("pitch") is not None
+        has_pitches = event.get("pitches") is not None
+        if int(is_rest) + int(has_pitch) + int(has_pitches) != 1:
+            problems.append(f"{e_pref}: specify exactly one of rest=true, pitch, or pitches")
+        elif has_pitch and _parse_pitch(event.get("pitch")) is None:
+            problems.append(f"{e_pref}: invalid pitch {event.get('pitch')!r}")
+        elif has_pitches:
+            plist = event.get("pitches")
+            if not isinstance(plist, list) or not plist or any(_parse_pitch(p) is None for p in plist):
+                problems.append(f"{e_pref}: pitches must be a non-empty array of valid pitches")
+        if event.get("tuplet") is not None and _parse_tuplet(event.get("tuplet")) is None:
+            problems.append(f"{e_pref}: tuplet must be 'actual:normal' like '5:4'")
+        if event.get("accidental") is not None and event.get("accidental") not in _VALID_ACCIDENTALS:
+            problems.append(f"{e_pref}: unsupported accidental {event.get('accidental')!r}")
+        if event.get("tie") is not None and event.get("tie") not in _VALID_TIES:
+            problems.append(f"{e_pref}: tie must be start/stop/both")
+        raw_dur = event.get("duration")
+        if isinstance(raw_dur, str) and raw_dur.strip().lower() == "measure":
+            problems.append(f"{e_pref}: a span event cannot be a measure rest")
+            continue
+        quarters = _event_quarters(event, expected_quarters)
+        if quarters is None or quarters <= 0:
+            problems.append(f"{e_pref}: invalid duration {raw_dur!r}")
+            continue
+        total += quarters
+
+    span = end - start
+    if total != span:
+        problems.append(
+            f"{prefix}: events sound {float(total):g} beat(s) but the span is {float(span):g}; "
+            "a span-replace must fill it exactly"
+        )
+    if old_divisions is not None:
+        factor = _required_divisions_factor([{"voice": "1", "events": events}], old_divisions, expected_quarters)
+        divisions = old_divisions * factor
+        for e_idx, event in enumerate(events):
+            quarters = _event_quarters(event, expected_quarters)
+            if quarters is None:
+                continue
+            ticks = quarters * divisions
+            if ticks.denominator != 1:
+                problems.append(
+                    f"{prefix}.events[{e_idx}]: duration needs a divisions grid this score cannot reach"
+                )
+    return problems
+
+
+def _collect_measure_parts(
+    measure: ElementTree.Element, divisions: int
+) -> tuple[list, list, list, list, dict[tuple[str, str], list[tuple[float, ElementTree.Element]]]]:
+    """Split a measure into meta, mid-bar attributes, directions and voice timelines.
+
+    ``measure-replace`` rebuilds the whole measure, ``span-replace`` rewrites one voice's slice of
+    it; both need the same view of what stands where, so it lives here once.
+    """
+    from .core.measure_edit import onset_of
+
+    onsets = onset_of(measure, float(divisions))
+    leading_meta: list = []
+    trailing_barlines: list = []
+    mid_attributes: list = []
+    directions: list = []
+    timelines: dict[tuple[str, str], list[tuple[float, ElementTree.Element]]] = {}
+    for child in list(measure):
+        onset = onsets.get(id(child), 0.0)
+        if child.tag in ("print", "sound"):
+            leading_meta.append(child)
+        elif child.tag == "barline":
+            if child.get("location") == "left":
+                leading_meta.append(child)
+            else:
+                trailing_barlines.append(child)
+        elif child.tag == "attributes":
+            if onset <= 1e-6:
+                leading_meta.append(child)
+            else:
+                mid_attributes.append((onset, child))
+        elif child.tag == "direction":
+            directions.append((onset, (child.findtext("staff") or "1").strip(), child))
+        elif child.tag == "note":
+            staff = (child.findtext("staff") or "1").strip()
+            voice = (child.findtext("voice") or "1").strip()
+            timelines.setdefault((staff, voice), []).append((onset, child))
+    return leading_meta, trailing_barlines, mid_attributes, directions, timelines
+
+
+def _apply_span_replace(
+    doc: Document,
+    part: ElementTree.Element,
+    correction: dict,
+) -> None:
+    """Replace one staff/voice beat span of one measure, leaving every other voice in place."""
+    from .core.measure_edit import duration_beats, insert_at_onset
+
+    measure_idx = int(correction["measure"]) - 1
+    measure = doc.part_measures(part)[measure_idx]
+    target_staff = str(correction["staff"])
+    target_voice = str(correction.get("voice") or "1").strip()
+    bounds = _span_bounds(correction)
+    assert bounds is not None
+    start, end = bounds
+    events = list(correction["events"])
+
+    length, old_divisions = _measure_meter(doc, part, correction)
+    expected_quarters = length or Fraction(4)
+    assert old_divisions is not None
+    factor = _required_divisions_factor(
+        [{"voice": target_voice, "events": events}], old_divisions, expected_quarters
+    )
+    divisions = _scale_measure_divisions(doc, part, measure_idx, old_divisions, factor)
+
+    leading_meta, trailing_barlines, mid_attributes, directions, timelines = _collect_measure_parts(
+        measure, divisions
+    )
+    old_items = timelines.get((target_staff, target_voice), [])
+    kept = [
+        (onset, element)
+        for onset, element in old_items
+        if not (float(start) - 1e-9 <= onset < float(end) - 1e-9)
+    ]
+
+    built, _ticks = _build_voice_notes(
+        {"voice": target_voice, "events": events},
+        staff=target_staff,
+        divisions=divisions,
+        expected_quarters=expected_quarters,
+    )
+    new_items: list[tuple[float, ElementTree.Element]] = []
+    cursor = float(start)
+    for element in built:
+        is_chord = element.find("chord") is not None
+        new_items.append((cursor, element))
+        if not is_chord and element.find("grace") is None:
+            cursor += duration_beats(element, float(divisions))
+
+    merged: list[tuple[float, ElementTree.Element]] = []
+    inserted = False
+    for onset, element in kept:
+        if not inserted and onset >= float(start) - 1e-9:
+            merged.extend(new_items)
+            inserted = True
+        merged.append((onset, element))
+    if not inserted:
+        merged.extend(new_items)
+    timelines[(target_staff, target_voice)] = merged
+
+    blocks = [_timeline_block(staff, voice, items, divisions) for (staff, voice), items in timelines.items()]
+    blocks.sort(key=lambda blk: (int(blk[0]) if blk[0].isdigit() else 999, int(blk[1]) if blk[1].isdigit() else 999, blk[1]))
+    for onset, attr_el in mid_attributes:
+        if blocks:
+            insert_at_onset(blocks[0][2], attr_el, onset, float(divisions))
+    for onset, dir_staff, dir_el in directions:
+        host = next((blk for blk in blocks if blk[0] == dir_staff), blocks[0] if blocks else None)
+        if host is not None:
+            insert_at_onset(host[2], dir_el, onset, float(divisions))
+
+    _serialize_measure(
+        doc,
+        measure,
+        leading_meta=leading_meta,
+        trailing_barlines=trailing_barlines,
+        blocks=blocks,
+    )
+
+
 def _resolve_kind(correction: dict) -> str | None:
     kind = correction.get("kind")
     if kind is not None:
         return kind if kind in CORRECTION_KINDS else None
     if correction.get("voices") is not None:
         return "measure-replace"
+    if correction.get("events") is not None and correction.get("start_beat") is not None:
+        return "span-replace"
     if _parse_pitch(correction.get("from")) and _parse_pitch(correction.get("to")):
         return "pitch"
     if _parse_duration(correction.get("from")) and _parse_duration(correction.get("to")):
@@ -849,6 +1129,10 @@ def validate_corrections(
             problems.append(f"{prefix}: measure {measure} exceeds {len(doc.part_measures(part))}")
 
         beat = correction.get("beat")
+        if beat is None and _resolve_kind(correction) == "span-replace":
+            # A span's anchor is ``start_beat``; repeating it as ``beat`` would be one more field to
+            # get wrong, so the span carries it under the name it uses and the validator reads it.
+            beat = correction.get("start_beat")
         if (
             isinstance(beat, bool)
             or not isinstance(beat, (int, float))
@@ -872,7 +1156,9 @@ def validate_corrections(
 
         raw_kind = correction.get("kind")
         if raw_kind is not None and raw_kind not in CORRECTION_KINDS:
-            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add/measure-replace")
+            problems.append(
+                f"{prefix}: kind must be one of {sorted(CORRECTION_KINDS)}"
+            )
         kind = _resolve_kind(correction)
         if kind is None:
             problems.append(
@@ -881,6 +1167,8 @@ def validate_corrections(
         else:
             if kind == "measure-replace":
                 problems.extend(_validate_measure_replace_spec(correction, prefix, doc, part))
+            elif kind == "span-replace":
+                problems.extend(_validate_span_replace_spec(correction, prefix, doc, part))
             elif kind == "add":
                 if _parse_pitch(correction.get("pitch")) is None:
                     problems.append(f"{prefix}: add correction needs pitch, e.g. D3")
@@ -920,7 +1208,7 @@ def validate_corrections(
             problems.append(f"{prefix}: evidence is required")
 
         if doc is not None and len(problems) == first_problem:
-            if kind == "measure-replace":
+            if kind in ("measure-replace", "span-replace"):
                 continue
             if kind == "add":
                 _matches, _part, _divisions, add_problems = _add_anchor(correction, doc)
@@ -947,7 +1235,11 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
         return 0
     # ``add`` entries are checked one at a time below: a chord member may join a note that an
     # earlier entry of this list writes, which the tree does not hold yet.
-    others = [item for item in accepted if _resolve_kind(item) not in ("add", "measure-replace")]
+    others = [
+        item
+        for item in accepted
+        if _resolve_kind(item) not in ("add", "measure-replace", "span-replace")
+    ]
     problems = validate_corrections(others, doc, require_acceptance=True)
     if problems:
         raise ValueError("; ".join(problems))
@@ -963,6 +1255,15 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
             _part_id, part, _part_problems = _resolve_patch_part(correction, doc, "correction")
             assert part is not None
             _apply_measure_replace(doc, part, correction)
+            changed += 1
+            continue
+        if kind == "span-replace":
+            problems = validate_corrections([correction], doc, require_acceptance=True)
+            if problems:
+                raise ValueError("; ".join(problems))
+            _part_id, part, _part_problems = _resolve_patch_part(correction, doc, "correction")
+            assert part is not None
+            _apply_span_replace(doc, part, correction)
             changed += 1
             continue
         if kind == "add":
@@ -1031,7 +1332,7 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
         if kind is None:
             problems.append(f"{prefix}: unsupported correction kind")
             continue
-        if kind == "measure-replace":
+        if kind in ("measure-replace", "span-replace"):
             _part_id, part, part_problems = _resolve_patch_part(correction, doc, prefix)
             if part_problems or part is None:
                 problems.extend(part_problems)
@@ -1044,24 +1345,41 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
             measure = measures[m_num - 1]
             divisions = doc.effective_divisions(measure, part)
             target_staff = str(correction["staff"])
+            start, end = _span_bounds(correction) if kind == "span-replace" else (None, None)
+            target_voice = str(correction.get("voice") or "1").strip()
             actual_pitches = {
                 _pitch_name(ev.element)
                 for ev in doc.events(measure, divisions)
-                if not ev.rest and ev.staff == target_staff
+                if not ev.rest
+                and ev.staff == target_staff
+                and (
+                    start is None
+                    or (
+                        str(ev.voice) == target_voice
+                        and float(start) - 1e-6 <= ev.onset < float(end) - 1e-6
+                    )
+                )
             }
             expected_pitches: set[str] = set()
-            for v_spec in correction.get("voices") or []:
-                for ev in v_spec.get("events") or []:
-                    if ev.get("rest"):
-                        continue
-                    for p in (ev.get("pitches") or [ev.get("pitch")]):
-                        parsed = _parse_pitch(p)
-                        if parsed is not None:
-                            expected_pitches.add(_format_pitch(*parsed))
+            if kind == "measure-replace":
+                event_specs = [
+                    ev
+                    for v_spec in correction.get("voices") or []
+                    for ev in v_spec.get("events") or []
+                ]
+            else:
+                event_specs = list(correction.get("events") or [])
+            for ev in event_specs:
+                if ev.get("rest"):
+                    continue
+                for p in (ev.get("pitches") or [ev.get("pitch")]):
+                    parsed = _parse_pitch(p)
+                    if parsed is not None:
+                        expected_pitches.add(_format_pitch(*parsed))
             missing = sorted(expected_pitches - actual_pitches)
             if missing:
                 problems.append(
-                    f"{prefix}: measure-replace pitches {missing} missing at m{m_num} staff {target_staff}"
+                    f"{prefix}: {kind} pitches {missing} missing at m{m_num} staff {target_staff}"
                 )
             continue
         if kind == "delete":

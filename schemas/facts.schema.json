@@ -227,15 +227,19 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["measure", "beat", "staff", "page", "evidence"],
+        "required": ["measure", "staff", "page", "evidence"],
         "anyOf": [
           {"required": ["from"]},
           {"required": ["kind", "pitch"]},
-          {"required": ["kind", "voices"]}
+          {"required": ["kind", "voices"]},
+          {"required": ["kind", "events", "start_beat", "end_beat"]}
         ],
-        "allOf": [{"anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}]}],
+        "allOf": [
+          {"anyOf": [{"required": ["bbox"]}, {"required": ["crop"]}]},
+          {"anyOf": [{"required": ["beat"]}, {"required": ["start_beat", "end_beat"]}]}
+        ],
         "if": {
-          "properties": {"kind": {"enum": ["delete", "add", "measure-replace"]}},
+          "properties": {"kind": {"enum": ["delete", "add", "measure-replace", "span-replace"]}},
           "required": ["kind"]
         },
         "then": {"not": {"required": ["to"]}},
@@ -245,6 +249,27 @@
           "part": {"type": "string", "minLength": 1},
           "measure": {"type": "integer", "minimum": 1},
           "beat": {"type": "number", "minimum": 0},
+          "start_beat": {"type": "number", "minimum": 0},
+          "end_beat": {"type": "number", "minimum": 0},
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "rest": {"type": "boolean"},
+                "pitch": {"type": "string", "minLength": 1},
+                "pitches": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+                "duration": {"type": "string", "minLength": 1},
+                "tuplet": {"type": "string", "minLength": 1},
+                "tuplet_start": {"type": "boolean"},
+                "tuplet_stop": {"type": "boolean"},
+                "tie": {"type": "string", "enum": ["start", "stop", "both"]},
+                "accidental": {"type": "string", "enum": ["sharp", "flat", "natural", "double-sharp", "flat-flat"]},
+                "grace": {"type": "boolean"}
+              }
+            }
+          },
           "staff": {"type": "integer", "minimum": 1},
           "voice": {
             "oneOf": [
@@ -254,7 +279,7 @@
           },
           "from": {"type": "string", "minLength": 1},
           "to": {"type": "string", "minLength": 1},
-          "kind": {"type": "string", "enum": ["pitch", "octave", "duration", "delete", "add", "measure-replace"]},
+          "kind": {"type": "string", "enum": ["pitch", "octave", "duration", "delete", "add", "measure-replace", "span-replace"]},
           "pitch": {"type": "string", "minLength": 1},
           "duration": {"type": "string", "minLength": 1},
           "chord": {"type": "boolean"},

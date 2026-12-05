@@ -195,6 +195,8 @@ def validate_agent_facts(
             problems.append(f"{prefix}: staff must be a positive integer")
         if "literal_text" in mark and not isinstance(mark["literal_text"], bool):
             problems.append(f"{prefix}: literal_text must be true or false")
+        if "needs_confirmation" in mark and not isinstance(mark["needs_confirmation"], bool):
+            problems.append(f"{prefix}: needs_confirmation must be true or false")
         raw_text = mark.get("text")
         if isinstance(raw_text, str) and raw_text.strip() and not mark.get("literal_text"):
             stripped = raw_text.strip()
@@ -268,12 +270,27 @@ def validate_agent_facts(
         old = correction.get("from")
         new = correction.get("to")
         kind = correction.get("kind")
-        if kind not in (None, "pitch", "octave", "duration", "delete", "add", "measure-replace"):
-            problems.append(f"{prefix}: kind must be pitch/octave/duration/delete/add/measure-replace")
+        if kind not in (
+            None,
+            "pitch",
+            "octave",
+            "duration",
+            "delete",
+            "add",
+            "measure-replace",
+            "span-replace",
+        ):
+            problems.append(
+                f"{prefix}: kind must be pitch/octave/duration/delete/add/measure-replace/span-replace"
+            )
         if kind == "measure-replace":
             from .corrections import _validate_measure_replace_spec
 
             problems.extend(_validate_measure_replace_spec(correction, prefix, None, None))
+        elif kind == "span-replace":
+            from .corrections import _validate_span_replace_spec
+
+            problems.extend(_validate_span_replace_spec(correction, prefix, None, None))
         elif kind == "add":
             if not isinstance(correction.get("pitch"), str) or not correction["pitch"].strip():
                 problems.append(f"{prefix}: add correction needs pitch")
@@ -293,6 +310,9 @@ def validate_agent_facts(
         # ``scorepipe.corrections.validate_corrections`` refuses an anchor without both fields, so
         # a proposal that omits them can never be accepted: report it here, not at apply time.
         beat = correction.get("beat")
+        if beat is None and kind == "span-replace":
+            # A span's anchor is its start beat; the validator reads the same field.
+            beat = correction.get("start_beat")
         if (
             isinstance(beat, bool)
             or not isinstance(beat, (int, float))
@@ -441,6 +461,9 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         for mark in _section(part, "marks"):
             if not isinstance(mark, dict):
                 continue
+            # ``needs_confirmation`` is draft review state, not a claim: a merged facts file must
+            # not carry it (the inject pass would ignore it, but the file is also documentation).
+            mark = {key: value for key, value in mark.items() if key != "needs_confirmation"}
             key = _claim_key(mark, MARK_IDENTITY_FIELDS)
             if key in seen_marks:
                 continue
