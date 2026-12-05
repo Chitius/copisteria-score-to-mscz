@@ -542,6 +542,38 @@ def with_printed_offset(layout: dict, offset: int) -> dict:
     return layout
 
 
+#: How far outside a system a printed mark may sit and still belong to it: a tuplet numeral, an
+#: octave bracket or an expression word is engraved just off the staff, while page furniture (a
+#: footer page number, a credit line) is further out than any mark.
+SYSTEM_MARK_MARGIN_PT = 24.0
+
+
+def system_bands(layout, margin: float = SYSTEM_MARK_MARGIN_PT) -> list[tuple[float, float]]:
+    """The vertical acceptance band of every system of a layout, widened by ``margin``.
+
+    A mark belongs to the system it decorates, so a word above or below every band is page
+    furniture rather than music.  A layout without usable system boxes yields no bands; callers
+    then keep everything instead of hiding evidence they cannot judge.
+    """
+    bands: list[tuple[float, float]] = []
+    for system in (layout or {}).get("systems") or []:
+        bbox = system.get("bbox_pt")
+        if not bbox or len(bbox) < 4:
+            continue
+        try:
+            bands.append((float(bbox[1]) - margin, float(bbox[3]) + margin))
+        except (TypeError, ValueError):
+            continue
+    return bands
+
+
+def inside_music_area(y: float, bands: list[tuple[float, float]]) -> bool:
+    """True when ``y`` falls in one of ``bands``; no bands means "unknown, keep the mark"."""
+    if not bands:
+        return True
+    return any(y0 <= y <= y1 for y0, y1 in bands)
+
+
 def resolve_dets_path(dets_dir, page: int):
     """The detections file of one page in a directory, or ``None``."""
     if not dets_dir:
