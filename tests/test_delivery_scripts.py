@@ -253,6 +253,95 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
         self.assertTrue(json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))["ready"])
 
 
+class ConvertCreditMergeTest(_TempWorkMixin, unittest.TestCase):
+    """A credit the facts file declares is not repeated from the command line.
+
+    Both channels wrote into the same title frame, so ``--title`` beside a facts title printed
+    two overlapping titles, and a bare composer name landed under the printed credit line.
+    """
+
+    def _convert(self, work: Path, argv: list[str]) -> int:
+        pages = work / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+
+        def fake_run(command, cwd, tolerate=False):
+            write_at(command, "-o", "musicxml")
+            write_at(command, "--report", "{}")
+            return 0, ""
+
+        with (
+            patch.object(convert_script, "_run", side_effect=fake_run),
+            patch.object(convert_script, "_pdf_pages", return_value=None),
+            patch.object(convert_script, "_find_musescore", return_value=None),
+        ):
+            return convert_script.main([str(source), "--pages", str(pages), *argv])
+
+    def _credits(self, work: Path) -> list[dict]:
+        return json.loads((work / "out" / "facts.json").read_text(encoding="utf-8"))["credits"]
+
+    def test_a_declared_credit_is_kept_and_the_flag_is_ignored(self):
+        work = self._work("credits_declared")
+        facts = work / "facts.json"
+        facts.write_text(
+            json.dumps(
+                {
+                    "credits": [
+                        {"type": "title", "text": "Printed Title"},
+                        {"type": "composer", "text": "Composed by Someone"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        code = self._convert(
+            work,
+            [
+                "--outdir",
+                str(work / "out"),
+                "--facts",
+                str(facts),
+                "--no-mscz",
+                "--title",
+                "Flag Title",
+                "--composer",
+                "Someone",
+            ],
+        )
+        self.assertEqual(code, 0)
+        credits = self._credits(work)
+        titles = [credit for credit in credits if credit["type"] == "title"]
+        composers = [credit for credit in credits if credit["type"] == "composer"]
+        self.assertEqual([credit["text"] for credit in titles], ["Printed Title"])
+        self.assertEqual([credit["text"] for credit in composers], ["Composed by Someone"])
+
+    def test_a_flag_still_fills_a_credit_the_facts_do_not_declare(self):
+        work = self._work("credits_absent")
+        facts = work / "facts.json"
+        facts.write_text(json.dumps({"marks": []}), encoding="utf-8")
+        code = self._convert(
+            work,
+            [
+                "--outdir",
+                str(work / "out"),
+                "--facts",
+                str(facts),
+                "--no-mscz",
+                "--title",
+                "Flag Title",
+                "--arranger",
+                "Arranged by Someone",
+            ],
+        )
+        self.assertEqual(code, 0)
+        credits = self._credits(work)
+        self.assertEqual(
+            [(credit["type"], credit["text"]) for credit in credits],
+            [("title", "Flag Title"), ("arranger", "Arranged by Someone")],
+        )
+
+
 class ReviewFailureTest(_TempWorkMixin, unittest.TestCase):
     def test_display_failure_still_renders_and_writes_review_report(self):
         work = self._work("review")

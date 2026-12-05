@@ -339,14 +339,34 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # Passing --title/--composer on the command line *and* --arranger through a facts file used to
     # interleave the two channels (arranger first), which moved the MuseScore title frame after
     # measure 1.  One file also makes delivery.json's audit trail show all four credits.
+    #
+    # A credit the facts file already declares wins: appending the flag's wording as well printed
+    # the title twice and put a bare composer name under the printed credit line, and only a
+    # render showed it.  The facts file is the evidence-backed channel, the flags are shorthand.
     credits = facts_payload.setdefault("credits", [])
+    declared: dict[str, str] = {}
+    for credit in credits:
+        if not isinstance(credit, dict):
+            continue
+        text = (credit.get("text") or "").strip()
+        if text:
+            declared.setdefault((credit.get("type") or "title").strip(), text)
     for credit_type, text in (
         ("title", args.title),
         ("composer", args.composer),
         ("arranger", args.arranger),
     ):
-        if text:
-            credits.append({"type": credit_type, "text": text})
+        if not text:
+            continue
+        if credit_type in declared:
+            print(
+                f"note: --{credit_type} ignored: the facts file already declares "
+                f"{declared[credit_type]!r}",
+                file=sys.stderr,
+            )
+            continue
+        credits.append({"type": credit_type, "text": text})
+        declared[credit_type] = text
     if credits:
         order = {"title": 0, "subtitle": 1, "composer": 2, "arranger": 3, "transcriber": 3, "lyricist": 4, "translator": 4, "copyright": 5}
         credits.sort(key=lambda credit: order.get((credit.get("type") or "title").strip(), 5))
