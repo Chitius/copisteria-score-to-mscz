@@ -9,7 +9,10 @@ forced copy is what ships when it had to trim an overfull voice: the root `score
 become the truncated editable copy, `rendered/` is rasterised from it, and the untruncated reviewed
 tree is kept in `semantic/`.  Root `score.musicxml` stays the untruncated semantic master.  The
 measure-level proof sheets run last, on the delivered tree, and are also bound into
-`review-sheets.pdf`.
+`review-sheets.pdf`.  When the reviewed run verifies clean there is no overfull voice to trim, so
+the forced copy is recorded as `status: "not-needed"` and not built;
+`--always-forced-truncation` restores the unconditional build.  `--dev` is the fast iteration
+preset (see `_apply_presets`), and its report is labelled `preset: "dev"`.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ SCRIPTS = Path(__file__).resolve().parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.console import harden_stdout, tee_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
 from scorepipe.core.env import pick as _pick  # noqa: E402
@@ -115,6 +118,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--no-mscz", action="store_true")
     parser.add_argument("--no-pdf", action="store_true")
+    parser.add_argument(
+        "--page-breaks-from-scan",
+        action="store_true",
+        help=(
+            "bake the scan's page lengths into the delivered .mscz so score.pdf turns pages like "
+            "the printed edition; score.pdf and rendered/ are redrawn, the proof sheets keep their "
+            "own pagination"
+        ),
+    )
     parser.add_argument("--export-midi", action="store_true", help="also export score.mid from the delivered score")
     parser.add_argument("--export-parts", action="store_true", help="split delivered multi-part MusicXML into parts/")
     parser.add_argument("--concert-score", action="store_true", help="also export a concert-pitch C-score MusicXML copy")
@@ -147,6 +159,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="reuse an existing mechanical baseline when input page hashes and flags match; rebuilds automatically if stale",
     )
     parser.add_argument("--no-forced-truncation", action="store_true", help="skip the forced editable copy")
+    parser.add_argument(
+        "--always-forced-truncation",
+        action="store_true",
+        help="build the forced editable copy even when the reviewed run has no measure-length "
+        "finding (the default records it as status=not-needed and keeps ready true)",
+    )
     parser.add_argument("--forced-dir", help="forced editable directory (default: <outdir>/forced-truncation)")
     parser.add_argument(
         "--allow-combined-pages",
@@ -171,6 +189,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "and proof sheets (implies --allow-incomplete-delivery; not a final delivery)",
     )
     parser.add_argument(
+        "--dev",
+        action="store_true",
+        help="fast iteration: reuse the baseline, skip forced tree and proof sheets; never a final delivery",
+    )
+    parser.add_argument(
         "--log-file",
         help="also write everything this run prints to this UTF-8 file (the console may replace "
         "characters its code page cannot show)",
@@ -183,38 +206,41 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-class _Tee:
-    """``print`` to the console and to a UTF-8 log file at once."""
+def _apply_presets(args) -> None:
+    """Expand ``--dev`` / ``--fast`` into the per-stage flags they imply.
 
-    def __init__(self, console, log):
-        self.console = console
-        self.log = log
-
-    def write(self, text):
-        self.console.write(text)
-        self.log.write(text)
-
-    def flush(self):
-        self.console.flush()
-        self.log.flush()
-
-    def isatty(self):
-        return getattr(self.console, "isatty", lambda: False)()
-
-    @property
-    def encoding(self):
-        return "utf-8"
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = _build_parser()
-    args = parser.parse_args(argv)
+    A preset is never a final delivery, so the expanded flags stay on the namespace and the
+    report records ``preset`` (``--dev`` is labelled in ``review-report.json``/``delivery.json``).
+    ``--dev`` also skips the confidence heat map, the flagged-measure triage packets and the
+    printed-notehead audit: painting or cropping every page is not cheap and none of them change
+    during one patch/render iteration.
+    """
+    if args.dev:
+        args.reuse_mechanical = True
+        args.no_forced_truncation = True
+        args.no_sheets = True
+        args.no_confidence = True
+        args.no_triage = True
+        args.no_notehead_audit = True
+        args.brief = True
+        args.allow_incomplete_delivery = True
     if args.fast:
         args.no_mechanical = True
         args.no_forced_truncation = True
         args.no_confidence = True
         args.no_sheets = True
+        args.no_triage = True
+        args.no_notehead_audit = True
         args.allow_incomplete_delivery = True
+    # ``--fast`` omits more than ``--dev``; if both are passed the stronger omission set labels
+    # the run, so a report never claims the baseline was reused when it was skipped.
+    args.preset = "dev" if args.dev and not args.fast else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    _apply_presets(args)
     try:
         collect_accepted_verifiers(args.accept_verifier, args.accept_verifier_file)
     except ValueError as exc:
@@ -234,7 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         confidence_map=_confidence_map,
     )
     log_path = getattr(args, "log_file", None)
-    if not log_path:
+
+    def run() -> int:
         return run_review(
             args,
             python=python,
@@ -243,22 +270,11 @@ def main(argv: list[str] | None = None) -> int:
             scripts_dir=SCRIPTS,
             hooks=hooks,
         )
-    log_target = Path(log_path)
-    log_target.parent.mkdir(parents=True, exist_ok=True)
-    with log_target.open("w", encoding="utf-8") as log:
-        original = sys.stdout
-        sys.stdout = _Tee(original, log)
-        try:
-            return run_review(
-                args,
-                python=python,
-                musescore=musescore,
-                root=ROOT,
-                scripts_dir=SCRIPTS,
-                hooks=hooks,
-            )
-        finally:
-            sys.stdout = original
+
+    if not log_path:
+        return run()
+    with tee_stdout(log_path):
+        return run()
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ from unittest.mock import patch
 from scripts import convert as convert_script
 from scripts import notation_patches as patch_script
 from scripts import preflight as preflight_script
+from scripts import review as review_script
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tiny.musicxml"
 ENV_VARIABLES = ("SCOREPIPE_PYTHON", "COPISTERIA_PYTHON", "COPISTERIA_REPO", "MUSESCORE_EXE")
@@ -128,6 +129,23 @@ class ConvertConfigPriorityTest(_TempCase):
         omr_call = next(command for command in calls if command[0] == "env-omr")
         self.assertEqual(omr_call[omr_call.index("--repo") + 1], "env-repo")
         probe.assert_called_once_with("env-mscore")
+
+    def test_log_file_mirrors_the_run_output(self):
+        """A conversion log is where the per-page OMR counters survive the terminal."""
+        work = self._tmp()
+        log = work / "logs" / "convert.log"
+        repo = work / "repo"
+        repo.mkdir()
+        code, _calls, _probe = self._run_convert(
+            work,
+            argv=["--converter", "legacy.py", "--log-file", str(log)],
+            env_payload={"python": "pipeline", "omr_python": "omr", "copisteria_repo": str(repo)},
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(log.is_file(), "the log's parent directory must be created")
+        text = log.read_text(encoding="utf-8")
+        self.assertIn("musicxml:", text, "the run's artifact lines reach the log")
+        self.assertIn("manifest:", text)
 
     def test_cli_flags_beat_environment_variables_and_the_env_file(self):
         work = self._tmp()
@@ -501,6 +519,82 @@ class PatchesAcceptProofTest(_TempCase):
         self.assertEqual(code, 0, text)
         written = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(written["patches"][0]["status"], "accepted")
+
+
+class ReviewPresetTest(_TempCase):
+    """``--dev`` expands to the fast iteration flags and labels the run; a final run stays plain."""
+
+    def _main(self, work: Path, *extra: str):
+        pages = work / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        (pages / "page1.musicxml").write_text("<score-partwise/>", encoding="utf-8")
+        source = work / "source.pdf"
+        source.write_bytes(b"draft")
+        seen: dict = {}
+
+        def fake_run_review(args, **kwargs):
+            seen["args"] = args
+            return 0
+
+        with (
+            isolated_environment(),
+            patch.object(review_script, "_default_env_file", return_value=None),
+            patch.object(review_script, "run_review", side_effect=fake_run_review),
+            patch.object(review_script, "find_musescore", return_value=None),
+        ):
+            code = review_script.main(
+                [
+                    str(source),
+                    "--pages",
+                    str(pages),
+                    "--outdir",
+                    str(work / "out"),
+                    *extra,
+                ]
+            )
+        return code, seen["args"]
+
+    def test_dev_preset_expands_to_the_fast_iteration_flags(self):
+        code, args = self._main(self._tmp(), "--dev")
+
+        self.assertEqual(code, 0)
+        self.assertTrue(args.reuse_mechanical)
+        self.assertTrue(args.no_forced_truncation)
+        self.assertTrue(args.no_sheets)
+        self.assertTrue(args.no_confidence)
+        self.assertTrue(args.no_triage)
+        self.assertTrue(args.no_notehead_audit)
+        self.assertTrue(args.brief)
+        self.assertTrue(args.allow_incomplete_delivery)
+        self.assertFalse(args.no_mechanical)  # the baseline is reused, not skipped
+        self.assertEqual(args.preset, "dev")
+
+    def test_a_final_run_carries_no_preset_and_no_dev_flags(self):
+        code, args = self._main(self._tmp())
+
+        self.assertEqual(code, 0)
+        self.assertIsNone(args.preset)
+        self.assertFalse(args.reuse_mechanical)
+        self.assertFalse(args.no_forced_truncation)
+        self.assertFalse(args.no_sheets)
+        self.assertFalse(args.allow_incomplete_delivery)
+
+    def test_always_forced_truncation_is_parsed_and_off_by_default(self):
+        args = review_script._build_parser().parse_args(
+            [
+                "score.pdf",
+                "--pages",
+                "pages",
+                "--outdir",
+                "out",
+                "--always-forced-truncation",
+            ]
+        )
+        self.assertTrue(args.always_forced_truncation)
+        default = review_script._build_parser().parse_args(
+            ["score.pdf", "--pages", "pages", "--outdir", "out"]
+        )
+        self.assertFalse(default.always_forced_truncation)
 
 
 if __name__ == "__main__":

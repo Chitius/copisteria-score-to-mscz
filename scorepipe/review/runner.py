@@ -8,6 +8,7 @@ from ..loader import load_pages, load_part_map
 from ..notation_patches import score_map
 from ..notation_probe import count_mscz_elements
 from ..review_excerpt import check_source_hashes, sha256_file
+from .known_defects import write_known_defects
 from .helpers import (
     ReviewHooks,
     _timing_report,
@@ -24,6 +25,75 @@ from .stages import (
     run_proof_sheets,
     run_reviewed_pipeline,
 )
+
+
+def _paginate_delivery(
+    *,
+    report: dict,
+    args,
+    outdir: Path,
+    page_dir: Path,
+    musescore: str | None,
+    hooks: ReviewHooks,
+    root: Path,
+) -> None:
+    """Replace the delivered ``.mscz`` with one whose page breaks match the scan's pages.
+
+    Opt-in: MuseScore's own pagination is usually a page or two longer than the printed edition,
+    and forcing the print's page lengths changes the layout the reader sees.  The breaks are written
+    by :func:`scorepipe.page_breaks.apply_scan_page_breaks` (the proof sheets' own implementation),
+    then the delivered PDF and its raster pages are redrawn because both describe the old layout.
+    """
+    mscz = report["artifacts"].get("mscz")
+    if not mscz or not Path(mscz).is_file():
+        report["findings"].append("page breaks from the scan were requested but there is no delivered .mscz")
+        return
+    from ..page_breaks import apply_scan_page_breaks
+
+    target = Path(mscz).with_name("score.paginated.mscz")
+    try:
+        info = apply_scan_page_breaks(mscz, page_dir, target)
+    except (ValueError, RuntimeError) as exc:
+        report["ready"] = False
+        report["blockers"].append(f"page breaks from the scan: {exc}")
+        return
+    target.replace(mscz)
+    report["page_breaks"] = {"source": "scan", "path": str(mscz), **info}
+    if getattr(args, "no_pdf", False):
+        return
+    if not musescore:
+        report["findings"].append(
+            "page breaks from the scan were applied, but no MuseScore is available to redraw score.pdf"
+        )
+        return
+    pdf_out = Path(mscz).with_name("score.pdf")
+    exit_code = hooks.run([musescore, "-f", "-o", str(pdf_out), str(mscz)], root)
+    if exit_code != 0 or not pdf_out.is_file() or pdf_out.stat().st_size == 0:
+        report["ready"] = False
+        report["blockers"].append(
+            f"page breaks from the scan: renderer exited {exit_code} without a non-empty score.pdf"
+        )
+        return
+    report["render_exit"] = 0
+    report["artifacts"]["pdf"] = str(pdf_out)
+    rendered_pages = hooks.pdf_pages(pdf_out)
+    report["page_breaks"]["rendered_pages"] = rendered_pages
+    if rendered_pages is not None and rendered_pages != info["pages"]:
+        # The page lengths only reproduce the print when the score's own staff size and spacing
+        # fit the same amount of music per page.  A 21-measure page of this layout may need two
+        # PDF pages, and the delivery must say so instead of claiming the print's pagination.
+        report["findings"].append(
+            f"page breaks from the scan asked for {info['pages']} page(s) but MuseScore laid out "
+            f"{rendered_pages}: the scan's page lengths overflow this score's staff size, so "
+            "score.pdf still turns pages differently from the print (drop --page-breaks-from-scan "
+            "or adjust the page style)"
+        )
+    try:
+        report["rendered_after"] = hooks.render_pages(pdf_out, outdir / "rendered")
+        report["artifacts"]["rendered"] = str(outdir / "rendered")
+    except RuntimeError as exc:
+        report["ready"] = False
+        report["blockers"].append(f"page breaks from the scan: rendered pages failed: {exc}")
 
 
 def run_review(
@@ -142,6 +212,17 @@ def run_review(
             "pages": str(outdir / "pages"),
         },
     }
+    preset = getattr(args, "preset", None)
+    if preset:
+        # A fast iteration run must never be mistaken for a final delivery: name the preset next to
+        # ``ready``/``interim`` (``--dev`` also leaves the forced tree in ``artifacts_missing``).
+        report["preset"] = preset
+        if preset == "dev":
+            report["findings"].append(
+                "dev preset: iteration run only (mechanical baseline reused when possible; "
+                "forced-truncation tree, proof sheets and confidence map skipped)"
+            )
+
     if blockers:
         timing = _timing_report((mechanical or {}).get("timing"), None)
         report["timing"] = timing
@@ -193,6 +274,16 @@ def run_review(
     )
 
     accepted_findings = list(report.pop("reviewed_accepted_findings", None) or [])
+    if getattr(args, "page_breaks_from_scan", False):
+        _paginate_delivery(
+            report=report,
+            args=args,
+            outdir=outdir,
+            page_dir=page_dir,
+            musescore=musescore,
+            hooks=hooks,
+            root=root,
+        )
     if forced and forced.get("accepted_findings"):
         accepted_findings.extend(forced["accepted_findings"])
     report["accepted_findings"] = accepted_findings
@@ -340,12 +431,17 @@ def run_review(
     if triage_info is not None or extra_exports:
         _write(outdir / "review-report.json", report)
 
+    known_defects = write_known_defects(report, outdir / "known-defects.md")
+    report["artifacts"]["known_defects"] = str(known_defects)
+    _write(outdir / "review-report.json", report)
+
     _write(
         outdir / "delivery.json",
         {
             "reviewed": True,
             "ready": report["ready"],
             "interim": report.get("interim"),
+            "preset": report.get("preset"),
             "source_pdf": report.get("source_pdf"),
             "artifacts_missing": report.get("artifacts_missing"),
             "pipeline_exit": report.get("pipeline_exit"),
@@ -373,7 +469,8 @@ def run_review(
     if getattr(args, "brief", False):
         _print_brief_summary(report, outdir)
     else:
-        print(f"review ready: {report['ready']}")
+        _print_ready_state(report)
+        _print_findings(report)
         loss = report.get("content_loss") or {}
         if loss.get("count"):
             print(
@@ -391,8 +488,15 @@ def run_review(
         if note:
             print(f"exit note: {note}")
         inferred_ties = report.get("inferred_ties") or {}
-        for operation in inferred_ties.get("operations") or []:
-            print(f"inferred tie: {operation}")
+        operations = inferred_ties.get("operations") or []
+        if operations:
+            # One line, not one per operation: on a dense score this list is 19 entries and the
+            # full anchors are in review-report.json where a reviewer can act on them.
+            measures = ", ".join(f"m{measure}" for measure in inferred_ties.get("measures") or [])
+            print(
+                f"inferred ties: {len(operations)} chord-member tie(s) guessed from another pitched "
+                f"tie ({measures}); verify the stop notes -- details in review-report.json"
+            )
         for retraction in inferred_ties.get("retractions") or []:
             print(f"inferred tie retraction: {retraction}")
         if report["ready"]:
@@ -404,6 +508,7 @@ def run_review(
                 ("sheet pdf", "sheets_pdf"),
                 ("viewer html", "viewer_html"),
                 ("triage", "triage_manifest"),
+                ("known defects", "known_defects"),
             ):
                 value = report["artifacts"].get(key)
                 if value:
@@ -538,7 +643,7 @@ def _notehead_audit(report: dict, args) -> dict | None:
 
     Read-only and advisory: it answers "does the transcription have the right number of notes",
     which no verifier can see, and it is cheap.  A scan, or a font whose noteheads are drawn as
-    curves rather than codepoints (a Sibelius export does this), reports ``available: false`` with
+    curves rather than codepoints, reports ``available: false`` with
     the reason instead of a false alarm.
     """
     source = (report.get("source_pdf") or {}).get("path")
@@ -675,6 +780,38 @@ def _format_elements(elements: dict | None) -> str:
     return ", ".join(listed)
 
 
+def _print_ready_state(report: dict) -> None:
+    """Print the readiness line plus the interim override that qualifies it.
+
+    ``interim`` is what tells a reader that an override (an unresolved claim, an accepted
+    correction) was needed; ``review ready: True`` alone reads as a complete edition.
+    """
+    print(f"review ready: {report['ready']}")
+    overrides = report.get("overrides") or []
+    if report.get("interim") or overrides:
+        suffix = ""
+        if overrides:
+            suffix = "  overrides: " + "; ".join(str(item) for item in overrides)
+        print(f"state: interim={bool(report.get('interim'))}{suffix}")
+
+
+def _print_findings(report: dict, *, limit: int = 6) -> None:
+    """Print the report's ``findings``, because they only in the JSON file are easy to miss.
+
+    ``findings`` carries the prompts a reviewer must act on (a pagination mismatch, a printed
+    notehead count gap, a truncated source); the console used to print every other summary line
+    and leave these in ``review-report.json``.
+    """
+    findings = [str(item) for item in (report.get("findings") or [])]
+    if not findings:
+        return
+    print(f"findings ({len(findings)}):")
+    for item in findings[:limit]:
+        print(f"  - {item}")
+    if len(findings) > limit:
+        print(f"  ... {len(findings) - limit} more in review-report.json")
+
+
 def _print_brief_summary(report: dict, outdir: Path) -> None:
     """Print a compact ~20-line delivery review summary."""
     covered = len(report.get("covered_pages") or [])
@@ -716,6 +853,12 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
         f"review ready: {report.get('ready')}  interim={report.get('interim')}  "
         f"pipeline_exit={report.get('pipeline_exit')} (reviewed={report.get('reviewed_pipeline_exit')})"
     )
+    preset = report.get("preset")
+    if preset:
+        print(
+            f"preset: {preset}"
+            + (" (iteration run, not a final delivery)" if preset == "dev" else "")
+        )
     print(f"pages: covered={covered}/{page_count} rendered={rendered}{sheets_str}")
     print(
         f"facts: credits={facts.get('credits', 0)} marks={facts.get('marks', 0)} "
@@ -729,6 +872,14 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
         )
     print(f"verifier: reviewed_codes=[{reviewed_codes}] accepted={len(accepted)} ({accepted_str})")
     print(f"forced: {forced_str}")
+    page_breaks = report.get("page_breaks")
+    if isinstance(page_breaks, dict):
+        rendered = page_breaks.get("rendered_pages")
+        print(
+            f"page_breaks: {page_breaks.get('pages')} page(s) from the scan "
+            f"({page_breaks.get('measures')} measure(s))"
+            + (f", rendered {rendered}" if rendered is not None else "")
+        )
     print(f"content_loss: {loss_str}")
     print(f"delivered: {_format_elements(report.get('delivered_elements'))}")
     print(
@@ -738,6 +889,7 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
     note = _exit_note(report)
     if note:
         print(f"exit note: {note}")
+    _print_findings(report, limit=3)
     if blockers:
         print("blockers: " + "; ".join(str(b) for b in blockers))
     else:
@@ -757,6 +909,7 @@ def _print_brief_summary(report: dict, outdir: Path) -> None:
             ("sheet pdf", "sheets_pdf"),
             ("viewer html", "viewer_html"),
             ("triage", "triage_manifest"),
+            ("known defects", "known_defects"),
         ):
             value = artifacts.get(key)
             if value:

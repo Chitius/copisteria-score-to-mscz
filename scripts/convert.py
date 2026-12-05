@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe.loader import page_coverage_errors  # noqa: E402
-from scorepipe.console import harden_stdout  # noqa: E402
+from scorepipe.console import harden_stdout, tee_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
 from scorepipe.core.env import pick as _pick  # noqa: E402
@@ -132,7 +132,7 @@ def _default_env_file() -> Path | None:
     return _default_env_file_for_root(ROOT)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PDF -> OMR -> scorepipe -> MuseScore delivery")
     parser.add_argument("pdf", help="input score PDF")
     parser.add_argument("--outdir", help="delivery directory (default: <pdf>_deliver)")
@@ -191,7 +191,23 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--force", action="store_true", help="replace existing delivery artifacts")
+    parser.add_argument(
+        "--log-file",
+        help="also write everything this run prints (stdout and stderr) to this UTF-8 file",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.log_file:
+        with tee_stdout(args.log_file):
+            return _execute(args, parser)
+    return _execute(args, parser)
+
+
+def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.max_rounds < 1:
         parser.error("--max-rounds must be at least 1")
 
