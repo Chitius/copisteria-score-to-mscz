@@ -360,5 +360,46 @@ class UnreadableInputTest(unittest.TestCase):
         self.assertNotIn("Traceback", message)
 
 
+class CompoundMeterTest(unittest.TestCase):
+    """``<beats>3+2</beats>`` is legal MusicXML; it must not decide the fate of the whole run.
+
+    The per-part timeline asks for the metre of every measure, so a single ``float("3+2")``
+    ``ValueError`` used to end the process before any verifier could report anything.
+    """
+
+    XML = """<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>t</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <time><beats>3 + 2</beats><beat-type>8</beat-type></time>
+      </attributes>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration>
+        <voice>1</voice><type>quarter</type></note>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>6</duration>
+        <voice>1</voice><type>quarter</type><dot/></note>
+    </measure>
+  </part>
+</score-partwise>"""
+
+    def test_an_additive_metre_is_read_as_its_sum(self):
+        from scorepipe.core.invariants import measure_lengths
+
+        doc = Document(ElementTree.fromstring(self.XML))
+        measure = doc.measures()[0]
+        self.assertEqual(doc.time_signature(measure), (5.0, 8.0))
+        self.assertEqual(doc.effective_time_signature(measure), (5.0, 8.0))
+        # 5/8 is 2.5 quarters: a verifier must agree the bar is neither overfull nor short.
+        self.assertEqual(measure_lengths(doc, Context()), [])
+
+    def test_a_metre_the_parser_cannot_read_falls_back_instead_of_raising(self):
+        broken = self.XML.replace("<beats>3 + 2</beats>", "<beats>allegro</beats>")
+        doc = Document(ElementTree.fromstring(broken))
+        measure = doc.measures()[0]
+        self.assertIsNone(doc.time_signature(measure))
+        self.assertEqual(doc.effective_time_signature(measure), (4.0, 4.0))
+
+
 if __name__ == "__main__":
     unittest.main()

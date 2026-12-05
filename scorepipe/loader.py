@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
-from .core.document import Document
+from .core.document import Document, parse_time_signature
 from .core.page_order import page_number
 from .core.page_order import page_sort_key as page_order_key
 
@@ -126,16 +126,11 @@ def _extract_measure_meters(measures: list[ElementTree.Element], default_meter: 
     out: list[tuple[int, int]] = []
     cur = default_meter
     for m in measures:
-        t = m.find("attributes/time")
-        if t is not None:
-            b_txt = t.findtext("beats")
-            bt_txt = t.findtext("beat-type")
-            try:
-                b_val, bt_val = int(str(b_txt).strip()), int(str(bt_txt).strip())
-                if b_val > 0 and bt_val > 0:
-                    cur = (b_val, bt_val)
-            except ValueError:
-                pass
+        # ``parse_time_signature`` is also what ``Document.time_signature`` uses, so an additive
+        # ``3+2`` metre reads the same in the rebuilt attributes and in the timeline.
+        declared = parse_time_signature(m.find("attributes/time"))
+        if declared is not None:
+            cur = (int(round(declared[0])), int(round(declared[1])))
         out.append(cur)
     return out
 

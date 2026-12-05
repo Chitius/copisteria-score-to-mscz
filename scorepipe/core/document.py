@@ -85,6 +85,33 @@ def _positive_float(text: str | None) -> float | None:
     return value if value > 0 else None
 
 
+def parse_time_signature(time: ElementTree.Element | None) -> tuple[float, float] | None:
+    """``<time>`` -> ``(beats, beat-type)``, or ``None`` when it declares no usable metre.
+
+    MusicXML writes an additive metre as ``<beats>3+2</beats>`` (and some exporters as
+    ``3 + 2``).  ``float()`` on that string raised ``ValueError``, and the per-part timeline asks
+    for the metre of *every* measure, so a single additive bar took the whole run down instead of
+    reporting anything.  Beats per measure is the sum, which is what every caller computes with
+    (``beats * 4 / beat-type`` quarters); the score still prints its own additive grouping.
+
+    One parser, used by :meth:`Document.time_signature` and by ``loader`` when it has to rebuild a
+    measure's attributes.
+    """
+    if time is None:
+        return None
+    beats_text = time.findtext("beats")
+    beat_type = _positive_float(time.findtext("beat-type"))
+    if beats_text is None or beat_type is None:
+        return None
+    total = 0.0
+    for chunk in beats_text.replace(" ", "").split("+"):
+        value = _positive_float(chunk)
+        if value is None:
+            return None
+        total += value
+    return (total, beat_type) if total > 0 else None
+
+
 def _staff_count(part: ElementTree.Element) -> int:
     """How many staves one part spans, from ``<attributes><staves>`` and every ``<staff>``.
 
@@ -352,10 +379,7 @@ class Document:
         return events
 
     def time_signature(self, measure: ElementTree.Element) -> tuple[float, float] | None:
-        time = measure.find("attributes/time")
-        if time is None or not time.findtext("beats") or not time.findtext("beat-type"):
-            return None
-        return float(time.findtext("beats")), float(time.findtext("beat-type"))
+        return parse_time_signature(measure.find("attributes/time"))
 
     def effective_time_signature(
         self,
