@@ -385,6 +385,11 @@ class PageOrderTest(unittest.TestCase):
             "-10.svg": (10, "-10.svg"),
             "cover.png": (0, "cover.png"),
             "rendered_10.png": (10, "rendered_10.png"),
+            # A rotation suffix is not the page number: 90/180/270 are angles, and the old rule
+            # read them as the page whenever the name had no ``_pN`` marker.
+            "rendered_10_r90.png": (10, "rendered_10_r90.png"),
+            "page-3_r180.png": (3, "page-3_r180.png"),
+            "score_p02_r90.svg": (2, "score_p02_r90.svg"),
         }
         for name, key in expected.items():
             self.assertEqual(page_sort_key(Path(name)), key)
