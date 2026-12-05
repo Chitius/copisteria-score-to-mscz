@@ -31,6 +31,8 @@ review/score/
   review/confidence/      per-page symbol heat map
   report.json             phases + trace + verifier
   review-report.json      page coverage + blockers + artifact paths
+  known-defects.md        the same defects as one table (unresolved, undetected noteheads,
+                          inferred ties, trimmed durations, findings) for the hand-off note
   timing-report.json      baseline vs delivered length findings (LENGTH_CODES)
   delivery.json           final review manifest
   semantic/               only when truncated: untruncated reviewed tree
@@ -97,7 +99,6 @@ Before saying "done":
 - [ ] at least one dense page and one page seam have been inspected;
 - [ ] the output has been compared with a ground truth when one exists;
 - [ ] known OMR defects are listed explicitly (with measure numbers), not implied away.
-
 ## Interpreting the report
 
 ```json

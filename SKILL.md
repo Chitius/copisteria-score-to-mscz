@@ -79,6 +79,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 | `review-viewer.html` | 离线交互式核对页（双页并排 / 整页与单小节光学擦除叠合 / 导出待修清单） |
 | `review/triage/` | 存在高危/标红小节时自动生成的精读切片包（高清原图 + 五色谱线引导 + XML 上下文） |
 | `report.json` / `review-report.json` | 修复轨迹、verifier、页覆盖、findings 和阻断项 |
+| `known-defects.md` | 由报告自动生成的“已知缺陷表”（unresolved、未识别符头、推测延音线、截断、findings），交付说明直接引用，不必手抄小节号 |
 | `review/confidence/` | 符号级 OMR 可疑度热图 |
 | `mechanical/` | 不含 agent facts/patches 的机械基线，必须保留 |
 | `forced-truncation/` | overfull voice 的可编辑收尾副本，不是语义权威 |
@@ -149,7 +150,7 @@ python scripts/agent_facts.py merge --parts review/facts/agent-page*.json --page
 ```
 
 标准视觉校谱方法论（**宏观→微观：先 `excerpt` + `grid`，再 `crop` / `ink-bbox` / `columns`**）与 `page_probe.py` 子命令速查表见 [`references/agent-review.md`](references/agent-review.md)：不要手写一次性脚本翻整份 `score.musicxml` 或眼估 `bbox`，保留原谱 credit 印刷前缀并按左右侧标注 `justify`；若使用像素坐标必须显式写 `"bbox_space": "image-px"`。`merge --pages N` 检查页覆盖并写出 `facts-corrections.json` 与 `facts-report.json`（含 `bbox_warnings`）。
-音高/八度/时值/删除/补音/单小节替换 `corrections` 不会自动应用。`kind: "delete"` 删除已核实不存在的 OMR 幽灵音符（不写 `to`）；`kind: "add"` 用 `pitch` 补回原谱印了而 OMR 没写的音：把同一声部里时值相同的休止符变成该音符（需写 `duration`），或用 `"chord": true` 给同一位置的已有和弦加一个成员；`kind: "measure-replace"` 仅用于局部结构严重损坏的小节（如连音拆散跨声部），按单小节单谱表的结构化 `voices`/`events` 替换，提交前强制通过精确拍值守恒与整除栅格校验（并保留同小节其他谱表）。人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
+音高/八度/时值/删除/补音/单小节替换/片段替换 `corrections` 不会自动应用。`kind: "delete"` 删除已核实不存在的 OMR 幽灵音符（不写 `to`）；`kind: "add"` 用 `pitch` 补回原谱印了而 OMR 没写的音：把同一声部里时值相同的休止符变成该音符（需写 `duration`），或用 `"chord": true` 给同一位置的已有和弦加一个成员；`kind: "measure-replace"` 仅用于局部结构严重损坏的小节（如连音拆散跨声部），按单小节单谱表的结构化 `voices`/`events` 替换；`kind: "span-replace"` 是它的窄版本，只替换**一个谱表、一个声部、一段 beat**（`start_beat`/`end_beat` + `events`，事件可带 `tuplet`），用于 OMR 把快速跑动合并成普通音符的连音段——不必重打整小节。两者提交前都强制通过精确拍值守恒与整除栅格校验（`span-replace` 还校验片段恰好处在小节内，并保留同小节其他声部）。人类审阅后可通过 `scripts/notation_patches.py accept --corrections ...` 升级为 `accepted`，再传给 `review.py --corrections ...`（或用 `scripts/notation_patches.py apply --corrections ...` 单独应用）在唯一音符锚点上受控应用并重新渲染（完整协议见 [`references/facts.md`](references/facts.md)）。
 此外流水线会在 `report.json` 的 `analysis` 及 `review-report.json` 的 `advisories` 中自动报告 `extreme-chord-span`（和弦跨度 > 2 个八度）与 `extreme-ledger-lines`（单音 > 6 条加线）只读提示；矢量 PDF 还可用 `page_probe.py notehead-audit --pdf ... --musicxml ... --pages-dir ... --dets-dir ...` 逐个符头核对印刷谱与 OMR 检测，列出漏识别的符头及其小节，用 `page_probe.py glyphs` 列出页面印刷的全部音乐字形。
 
 `ottava`（8va/8vb/15ma/15mb，含单和弦同拍）、受限 `tuplet`（含可选逐音时值表 `notes`，可修复混合时值或漏附点三连音，不改音高）、`chord-normalize`（把一个和弦各成员写成同一 `type`/附点，绝不改时值）、`clef`、`pedal`、`wedge`（hairpin）、`dynamic`、`repeat`、`volta`、`fermata`、`navigation`（`segno`/`coda`）、`ornament`（含单音 `tremolo`）、`glissando`、`arpeggio`（含跨谱表）、`parentheses`（括号音符/变音记号）、`tie`、`slur`（均为精确双端 add/replace/remove）、`lyric`（歌词音节与连字符）和 `harmony`（和弦标记）使用音符锚点 patch，不用像素范围直接改谱：

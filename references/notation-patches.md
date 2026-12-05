@@ -39,6 +39,13 @@ text), set `"shift_pitch": true` so the compiler transposes `<pitch><octave>` (`
 for `8vb`, `+2` for `15ma`, `-2` for `15mb`) alongside inserting `<octave-shift>` — keeping the
 printed staff position unchanged while sounding shifted.
 
+`page_probe.py ottava-audit --emit-patches patches.json` writes exactly this shape for every printed
+bracket the score does not cover: the dashed segments of one stroke are merged first, the subtype
+comes from the side of the staff (the printed numeral is not decodable in many exports), a stroke
+that opens a printed `cresc.`/`rit.` word is skipped as a text line, and the start snaps to the
+barline when it begins a system. It is a proposal list: confirm each entry with a crop and accept it
+with `notation_patches.py accept` like any hand-written patch.
+
 MusicXML 4.0 specifies `<octave-shift type="down">` for `8va` (notated pitches shifted down so they
 sound an octave higher, `placement="above"`) and `<octave-shift type="up">` for `8vb` (notated
 pitches shifted up so they sound an octave lower, `placement="below"`). Verified against MuseScore
@@ -52,8 +59,7 @@ the written staff pitches accurately without double-shifting them.
 `22ma` / `22mb` are **refused** with a reason: MuseScore 4.6 logs "unknown octave-shift size" and
 drops the whole spanner on import (4.7 adds size 22), so the delivered score would print the notes
 two octaves off with no bracket. Leave such a bracket unresolved, or notate it as `8va`/`8vb`. A
-size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) is
-reported by the verifier as `octave-shift-size-unsupported`.
+size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) isreported by the verifier as `octave-shift-size-unsupported`.
 
 ## Modes
 
@@ -231,6 +237,27 @@ note — a `note_type`/`dots` combination whose `<duration>` would differ from w
 is refused with both numbers, so a mistyped anchor or the wrong note value cannot move a note. A
 member that carries `<time-modification>` is checked against the tuplet's ratio, which is how a
 triplet's 16th (8 ticks at 48 divisions) is confirmed as a 16th and not a 32nd.
+
+`pitches` is an alternative, voice-independent anchor for chords whose voice number is rewritten by
+the structural passes between patch validation (on the page document) and application (after the
+fixpoint):
+
+```json
+{
+  "op": "chord-normalize",
+  "measure": 58,
+  "beat": 0,
+  "staff": 2,
+  "pitches": ["F#3", "C#3"],
+  "note_type": "half",
+  "dots": 0
+}
+```
+
+Every listed pitch must start at that onset; the patch rewrites exactly those members. Spell the pitch
+the way the score writes it (`F#3`, not `Gb3`). Use this anchor whenever the verifier reports
+`chord-member-mismatch` on a voice that `normalize_voice_numbers` renumbers between the two stages —
+a `voice` anchor cannot match both documents, a pitch set can.
 
 ## Tie and slur note-pair patches
 

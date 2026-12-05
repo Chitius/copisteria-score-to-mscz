@@ -254,12 +254,32 @@ A visible pitch/rhythm anomaly belongs in a separate `corrections` array, never 
 automatically, and `status` must remain `proposed` until a human accepts or rejects it (via `scripts/notation_patches.py accept --corrections ...`).
 To delete a visually confirmed OMR ghost note (e.g. a spurious ledger-line chord member), set `"kind": "delete"` and omit `"to"`: deleting a chord member removes it directly, deleting a chord head promotes the next member, and deleting a standalone note turns it into an equal-duration rest.
 
-To restore a notehead the page prints but the OMR never wrote (`page_probe.py notehead-audit --dets-dir ...` lists them with their measure), set `"kind": "add"` with `pitch` instead of `from`/`to`. It never moves the bar, so it takes one of two shapes, both pinned to what the score already holds in that staff and `voice`:
+To restore a notehead the page prints but the OMR never wrote (`page_probe.py notehead-audit --dets-dir ...` lists them with their measure, and `--emit-corrections PATH` proposes the chord-member ones directly), set `"kind": "add"` with `pitch` instead of `from`/`to`. It never moves the bar, so it takes one of two shapes, both pinned to what the score already holds in that staff and `voice`:
 
 - the OMR wrote a **rest** where the print has a note: name the rest's written `duration` (`"pitch": "D3", "duration": "quarter"`) and the rest of exactly that length becomes the note; a rest of another length is refused, not split;
 - the print shows one **more member of a chord** the score already has (`"pitch": "D3", "chord": true`): the member copies the chord's duration and joins it; a pitch already in the chord is refused.
 
 A note that stands where the print has nothing else needs a `delete` first; several entries in one file apply in order, so a chord can be built from a rest with one rest-replacing `add` followed by `chord: true` members. As with every correction the entry stays `proposed` until a reviewer accepts it.
+
+### Rewriting one beat span (`span-replace`)
+
+A printed fast run that the OMR merged into plain notes — eleven sixteenths in the space of eight, a quintuplet inside one beat — cannot be expressed by `add` (it cannot split a duration) or by `tuplet` (it does not change the note count), and `measure-replace` would demand retyping every voice of the bar. `span-replace` rewrites **one staff, one voice, one beat range**:
+
+```json
+{
+  "kind": "span-replace",
+  "measure": 64, "staff": 1, "voice": "1",
+  "start_beat": 2, "end_beat": 4,
+  "events": [
+    {"pitch": "G4", "duration": "16th", "tuplet": "11:8"},
+    {"pitch": "A4", "duration": "16th", "tuplet": "11:8"}
+  ],
+  "status": "proposed", "page": 6, "bbox": [200, 690, 420, 730],
+  "evidence": "eleven printed sixteenths in the space of eight; the OMR wrote six plain notes"
+}
+```
+
+The events must sound **exactly** the span length (`end_beat - start_beat`); a mismatch, a span past the barline, or a duration that no reachable `<divisions>` grid can express is refused with the reason. The other voices of the measure are preserved, and the bar keeps its length, so the trailing measures stay aligned. The collisions a reviewer must check first are ties and slurs that ran into the replaced notes: name a `"tie": "start"` / `"stop"` on the events when the printed line continues. `verify_corrections` then re-checks that the span's pitches are present in that measure, staff and beat range after the pipeline.
 
 Re-render after injection. A fact is not finished until the credit/mark appears in the expected
 place. Keep unresolved claims in the report; do not turn them into guessed facts.

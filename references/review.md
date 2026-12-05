@@ -69,6 +69,59 @@ overridden; do not present it as a fully reviewed delivery.
 
 To explicitly accept a specific human-verified verifier finding (such as a source-inherent incomplete bar) without hiding it, pass `--accept-verifier <measure:code>[,...]` together with `--accept-reason "<rationale>"`, or pass `--accept-verifier-file <path>` (a JSON or text file of explicit `measure:code` entries and per-entry reasons; wildcards are rejected). Accepted findings are recorded in `review-report.json` under `accepted_findings`. Note that chord-member written-type/dot/ratio disagreements are reported under `chord-member-mismatch` rather than `tuplet-structure`. Pass `--reuse-mechanical` to reuse an existing mechanical baseline when input page hashes and flags match (rebuilding automatically if stale). If the final measure ends early across all voices, pass `--pad-last-measure` when padding the final bar is appropriate.
 
+### Pagination from the scan
+
+`--page-breaks-from-scan` copies the printed edition's page lengths (measures per scan page) into
+the delivered `.mscz` as explicit `LayoutBreak` elements, so `score.pdf` turns pages like the book.
+It is opt-in: the default keeps MuseScore's own pagination, which is usually a page or two longer
+and may suit the reader better. The step runs after the delivered copy is chosen, then redraws
+`score.pdf` and `rendered/` because both describe the old layout; the proof sheets keep their own
+pagination and are unaffected. `review-report.json` records `page_breaks` (`page_counts`, `pages`,
+`measures`, `rendered_pages`, `path`). A page count that does not add up to the score's measures, or
+a render that produces no PDF, is a blocker — never a silently stale `score.pdf`.
+
+The scan's page lengths only fit when the score's staff size and spacing need no more room per page
+than the print. When MuseScore still lays the forced pages out over more sheets (measured: 6 scanned
+pages → 12 PDF pages on a large-staff setting), the run stays ready but records a finding naming
+both counts: drop the flag, or change the page style, rather than shipping a PDF whose page turns
+look arbitrary.
+
+## Fast iteration
+
+`--dev` is the patch/render iteration preset:
+
+```bash
+python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/facts \
+  --patches review/patches.json --outdir review/score --dev
+```
+
+It expands to `--reuse-mechanical --no-forced-truncation --no-sheets --no-confidence --brief
+--allow-incomplete-delivery`: the cached mechanical baseline is reused, and the forced tree, the
+measure-level proof sheets and the confidence heat map are skipped. (The confidence map is included
+in the preset because painting every page is not cheap and adds nothing to one patch/render
+iteration; pass the individual flags instead if a debugging run needs only some of them.)
+
+A dev report cannot be mistaken for a final one: `review-report.json` (and `delivery.json`) record
+`preset: "dev"`, the report is `interim: true`, and the skipped forced tree is listed in
+`artifacts_missing`. Run the same command without `--dev` for the delivery; a final delivery never
+depends on the preset. `--fast` is the older, more aggressive preset (it also skips the mechanical
+baseline). `--always-forced-truncation` overrides only the "not-needed" skip below; it does not
+override `--dev` / `--no-forced-truncation`.
+
+`--dev` skips the proof sheets, which is exactly what a patch that changes a bracket or a beat needs
+to look at. For an iteration that must still be checked against the page, keep the sheets and skip
+only the expensive extras:
+
+```bash
+python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/facts \
+  --patches review/patches.json --outdir review/iter \
+  --reuse-mechanical --no-confidence --no-triage --no-notehead-audit --brief
+```
+
+That re-renders the score and the `review/sheets` comparison from the cached baseline in a fraction
+of a full run's time. It is still not a delivery: the forced tree is skipped only if you also pass
+`--no-forced-truncation`, and `--brief` says which artifacts are missing.
+
 ## Report
 
 ```text
@@ -108,11 +161,14 @@ review/score/
 ```
 
 `mechanical/` is the pipeline output without agent facts or patches. It is the comparison/baseline
-artifact, not an alternative final delivery. `review-report.json` records page coverage, missing
+artifact, not an alternative final delivery. `forced-truncation/` is absent when the reviewed run
+verifies clean (see below): the report then says `status: "not-needed"` and no
+`truncation-report.json` is written. `review-report.json` records page coverage, missing
 pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha256`, the mechanical baseline exits and artifact
 paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
-`pipeline_exit` follows the root artifacts once the forced copy ships.
+`pipeline_exit` follows the root artifacts once the forced copy ships; `preset` names a fast
+iteration run (`"dev"`) and is absent for a normal final run.
 `reviewed_pipeline_failures` records the reviewed run's `verify_patches` / `verify_corrections`
 notes (they live in `analysis`, not `verifier`, so they cannot be accepted away), while the
 `forced_truncation` object (when that tree ran) carries `pipeline_failures` and
@@ -143,10 +199,22 @@ authoritative (`semantic_authority: false`); `truncation-report.json` lists ever
 shortened rest/note and the review report includes the same operations. Shortened elements may use
 an explicit `<duration>`; `irregular_durations` lists those operations, and `spanner_risks` lists
 removed/shortened chords that carried a Tie/Slur/Spanner. Both must be inspected in the rendered
-PDF. The default is to create this forced copy; use `--no-forced-truncation` only for a diagnostic
-run that intentionally omits the editable repair tree (the review then records that artifact as
-missing). If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
+PDF. If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
 blocked.
+
+The forced copy exists for exactly one job: trimming an overfull voice. When the reviewed run
+exits 0 and its `reviewed_verifier_codes` contain no length code (`LENGTH_CODES`), there is nothing
+to trim, so the tree is **not built**. `review-report.json` records
+`forced_truncation.status: "not-needed"` with
+`reason: "the reviewed run has no measure-length finding; there is no overfull voice to trim"`,
+empty `operations`/`unresolved`/`irregular_durations`/`spanner_risks`, `verifier_count: 0`,
+`source_verifier_count: 0`, `ready: true`, and `dir` pointing at the directory that was deliberately
+not created. `ready` stays true, no `artifacts_missing` entry is added, and no
+`truncation-report.json` is written. This is the normal outcome for a clean score: a second pipeline
+run plus MuseScore render would only normalise explicit durations and compact padding rests, changing
+neither the delivered music nor the root artifacts. `--always-forced-truncation` builds the tree
+anyway (diagnostic use, or to reproduce the old unconditional behaviour); `--no-forced-truncation`
+still omits it entirely for an interim run and records it in `artifacts_missing`.
 
 A clean verifier on the trimmed copy does not mean the music is complete: the trim itself is what
 closed the overfull bars. `review-report.json` therefore carries `content_loss` at the top level
