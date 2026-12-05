@@ -108,8 +108,43 @@ def audit_layout(
     systems = layout.get("systems") or []
     trusted = layout.get("count_ok") is not False
     findings: list[dict] = []
-    glyphs = 0
     detections, merged = _merge_duplicates(detections)
+    candidates = [
+        item
+        for item in detections
+        if (item.get("cls") or "").strip().startswith(KEY_SIGNATURE_PREFIX)
+        and (item.get("xyxy") or None)
+        and len(item.get("xyxy") or []) == 4
+    ]
+    if not systems:
+        # Without a page layout no glyph can be placed, and one "outside every system" finding per
+        # glyph buries the one thing the reader needs to know.  Say it once.
+        return {
+            "page": page,
+            "systems": 0,
+            "key_signature_glyphs": len(candidates),
+            "duplicate_boxes_merged": merged,
+            "measure_numbers_trusted": False,
+            "findings": [
+                {
+                    "page": page,
+                    "system": None,
+                    "measure": None,
+                    "measure_trusted": False,
+                    "kind": "no-page-layout",
+                    "cls": "",
+                    "implied_fifths": None,
+                    "conf": None,
+                    "bbox_px": [],
+                    "detail": (
+                        "no staff system was detected on this page, so its "
+                        f"{len(candidates)} key-signature glyph(s) cannot be placed; "
+                        "check the page layout with `page_probe.py measures`"
+                    ),
+                }
+            ],
+        }
+    glyphs = 0
     for item in detections:
         cls = (item.get("cls") or "").strip()
         if not cls.startswith(KEY_SIGNATURE_PREFIX):
@@ -321,9 +356,13 @@ def format_report(report: dict) -> str:
         lines.append("warning: the page's measure cells disagree with its MusicXML count; treat the "
                      "measure numbers below as estimates")
     for finding in report["findings"]:
-        where = f"m{finding['measure']}" if finding["measure"] else "outside the measure cells"
-        lines.append(
-            f"  {where} system {finding['system']} {finding['cls']} "
-            f"(conf {finding['conf']}) {finding['kind']}: {finding['detail']}"
-        )
+        if finding.get("measure"):
+            where = f"m{finding['measure']}"
+        elif finding.get("system"):
+            where = f"system {finding['system']} (no measure cell)"
+        else:
+            where = "unplaced"
+        label = f" {finding['cls']}" if finding.get("cls") else ""
+        confidence = f" (conf {finding['conf']})" if finding.get("conf") is not None else ""
+        lines.append(f"  {where}{label}{confidence} {finding['kind']}: {finding['detail']}")
     return "\n".join(lines)
