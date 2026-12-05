@@ -42,11 +42,11 @@ It runs:
    (`pdfimages` for single embedded scans, otherwise `pdftoppm` at 300 dpi, applying PDF `/Rotate`)
    and runs upstream `copisteria.pipeline.main` into `work/copisteria/` via
    `scorepipe/omr_hooks/runner.py` (installing non-invasive in-process hooks for inside-staff
-   assignment/position guards, 3+ bar rapid beamed runs, beamed triplets, two-note tremolos, and the
-   silent staves of a system — a staff whose bar prints no symbol still belongs to the page, and
-   dropping it removes one part and moves every staff below it up a place — without modifying the
-   upstream checkout; pass `--no-omr-hooks` or set `SCOREPIPE_NO_OMR_HOOKS=1`
-   to invoke `python -m copisteria.pipeline` directly);
+   assignment/position guards, 3+ bar rapid beamed runs, beamed triplets, two-note tremolos, bar
+   clefs copied from a change printed inside the bar, and the silent staves of a system — a staff
+   whose bar prints no symbol still belongs to the page, and dropping it removes one part and moves
+   every staff below it up a place — without modifying the upstream checkout; pass `--no-omr-hooks`
+   or set `SCOREPIPE_NO_OMR_HOOKS=1` to invoke `python -m copisteria.pipeline` directly);
 2. `scorepipe` on `work/copisteria`;
 3. MuseScore conversion and PDF render, if available.
 
