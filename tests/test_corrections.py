@@ -123,6 +123,26 @@ class CorrectionsCoreTest(unittest.TestCase):
         self.assertEqual(notes[2].findtext("type"), "eighth")
         self.assertEqual(len(notes[2].findall("dot")), 1)
 
+    def test_pitch_correction_does_not_reprint_a_key_signature_accidental(self):
+        doc = _doc(
+            '<measure number="1"><attributes><divisions>4</divisions>'
+            "<time><beats>4</beats><beat-type>4</beat-type></time>"
+            "<key><fifths>3</fifths></key></attributes>"
+            + _note("F", 4, alter=0, duration=4, note_type="quarter")
+            + _note("C", 4, alter=0, duration=4, note_type="quarter")
+            + "</measure>"
+        )
+        items = [
+            _correction(beat=0, **{"from": "F4", "to": "F#4", "kind": "pitch"}),
+            _correction(beat=1, **{"from": "C4", "to": "C#4", "kind": "pitch"}),
+        ]
+        self.assertEqual(apply_corrections(doc, items), 2)
+        notes = doc.measures()[0].findall("note")
+        self.assertEqual(notes[0].findtext("pitch/alter"), "1")
+        self.assertIsNone(notes[0].find("accidental"))
+        self.assertEqual(notes[1].findtext("pitch/alter"), "1")
+        self.assertIsNone(notes[1].find("accidental"))
+
     def test_octave_kind_rejects_step_change_and_proposed_status(self):
         doc = _doc(
             '<measure number="1"><attributes><divisions>4</divisions></attributes>'

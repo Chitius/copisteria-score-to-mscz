@@ -1417,7 +1417,7 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
             )
         note = matches[0]
         if kind in ("pitch", "octave"):
-            _apply_pitch(note, correction["to"])
+            _apply_pitch(note, correction["to"], _key_fifths(doc, part, correction["measure"]))
         elif kind == "duration":
             _apply_duration(note, correction["to"], divisions)
         else:
@@ -1600,7 +1600,33 @@ def _apply_delete(
     note.insert(0, ElementTree.Element("rest"))
 
 
-def _apply_pitch(note: ElementTree.Element, target: str) -> None:
+_SHARP_ORDER = ("F", "C", "G", "D", "A", "E", "B")
+_FLAT_ORDER = ("B", "E", "A", "D", "G", "C", "F")
+
+
+def _key_fifths(doc: Document, part: ElementTree.Element, measure_number: int) -> int:
+    """The key signature in force at ``measure_number`` (0 when none is written)."""
+    fifths = 0
+    for measure in doc.part_measures(part)[:measure_number]:
+        for key in measure.findall("attributes/key"):
+            text = key.findtext("fifths")
+            try:
+                fifths = int((text or "").strip())
+            except (TypeError, ValueError):
+                continue
+    return fifths
+
+
+def _key_alter(step: str, fifths: int) -> int:
+    """The accidental the key signature already gives ``step`` (sharp/flat)."""
+    if fifths > 0 and step in _SHARP_ORDER[:fifths]:
+        return 1
+    if fifths < 0 and step in _FLAT_ORDER[:-fifths]:
+        return -1
+    return 0
+
+
+def _apply_pitch(note: ElementTree.Element, target: str, key_fifths: int = 0) -> None:
     parsed = _parse_pitch(target)
     if parsed is None:
         raise ValueError(f"invalid pitch {target!r} in a pitch correction")
@@ -1629,7 +1655,13 @@ def _apply_pitch(note: ElementTree.Element, target: str) -> None:
         octave_el = ElementTree.SubElement(pitch_el, "octave")
     octave_el.text = str(octave)
 
-    accidental_name = _ACCIDENTAL_TEXT.get(alter)
+    key_alter = _key_alter(step, key_fifths)
+    if alter == key_alter:
+        accidental_name = None
+    elif alter == 0:
+        accidental_name = "natural"
+    else:
+        accidental_name = _ACCIDENTAL_TEXT.get(alter)
     _set_accidental(note, accidental_name)
 
 
