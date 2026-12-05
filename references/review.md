@@ -165,15 +165,29 @@ artifact, not an alternative final delivery. `forced-truncation/` is absent when
 verifies clean (see below): the report then says `status: "not-needed"` and no
 `truncation-report.json` is written. `review-report.json` records page coverage, missing
 pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha256`, the mechanical baseline exits and artifact
-paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). It also
+paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). Recorded-but-not-judged events — a patch bound to a different baseline hash, a run report without truncation counters — are collected under `notices` instead, so they cannot be mistaken for a defect of the delivered score. It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
 `pipeline_exit` follows the root artifacts once the forced copy ships; `preset` names a fast
 iteration run (`"dev"`) and is absent for a normal final run.
 `reviewed_pipeline_failures` records the reviewed run's `verify_patches` / `verify_corrections`
 notes (they live in `analysis`, not `verifier`, so they cannot be accepted away), while the
 `forced_truncation` object (when that tree ran) carries `pipeline_failures` and
-`source_verifier_count` for the forced tree. A page rasterisation failure is a `blockers` entry
+`source_verifier_count` for the forced tree. `forced_truncation.counters` repeats the truncation
+pass's own totals — `truncated_voices`, `deferred_voices`, `unresolved_voices` — because those, not
+the wording of `operations`, decide `status` and whether the trimmed copy becomes the delivery; a
+report written before the counters existed has an empty `counters` and falls back to reading
+`operations`. A page rasterisation failure is a `blockers` entry
 (`rendered pages failed: …`), not a finding, so it forces `ready: false`.
+
+`sheets` reports the proof-sheet stage: `dir`, `exit`, and `pdf`/`html` when the delivery-root
+copies exist, plus `render_mode` (which left column the sheets compared — the delivered `.mscz` or a
+fallback) and `status` when `review/sheets/review_sheet_summary.json` was written. A non-zero `exit`
+adds a finding that names the outcome: a partial alignment, "no MuseScore renderer was available",
+or "no sheet was produced".
+
+When the gates stop the run early (facts that cannot be merged, incomplete page coverage, a
+`--skip-facts` conflict), `review-report.json` is written with `ready: false`, `blockers` and
+`errors` and none of the artifact sections, so a reader can tell a refused run from a complete one.
 
 `inferred_ties` is a non-blocking audit of chord-member ties guessed by `restore_page_ties` from a
 different pitch's explicit tie pair. It contains `count`, affected `measures`, the exact
@@ -200,7 +214,11 @@ shortened rest/note and the review report includes the same operations. Shortene
 an explicit `<duration>`; `irregular_durations` lists those operations, and `spanner_risks` lists
 removed/shortened chords that carried a Tie/Slur/Spanner. Both must be inspected in the rendered
 PDF. If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
-blocked.
+blocked. `forced_truncation.status` is one of `not-needed` (nothing to trim, see below), `skipped`
+(`--no-forced-truncation`), `applied` (a voice was really trimmed), `noop` (the tree ran but only
+deferred/refused work, so the reviewed tree stays at the root), `unresolved` (some voice could not
+be trimmed) or `failed` (the forced run did not verify clean). Only `applied` promotes the trimmed
+copy to the delivery root.
 
 The forced copy exists for exactly one job: trimming an overfull voice. When the reviewed run
 exits 0 and its `reviewed_verifier_codes` contain no length code (`LENGTH_CODES`), there is nothing
