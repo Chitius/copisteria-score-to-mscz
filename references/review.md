@@ -94,6 +94,15 @@ pages → 12 PDF pages on a large-staff setting), the run stays ready but record
 both counts: drop the flag, or change the page style, rather than shipping a PDF whose page turns
 look arbitrary.
 
+`--fit-pages` (implies `--page-breaks-from-scan`) makes that choice for you: it shrinks the style's
+`<spatium>` until a render reaches the scan's page count, then bisects back up to the largest size
+that still fits, so the delivery is as legible as the target allows instead of as small as the first
+estimate. Each attempt is a render, so the loop is bounded (three shrinks, two refinements, and a
+floor of 1.1 mm). What it settled on is recorded under `page_breaks.fit` in `review-report.json`
+(attempts with their page counts, final `<spatium>`) and as a finding, because a fitted delivery is
+denser than the printed edition even when it turns pages the same way. A fit that cannot reach the
+target says how many pages the smallest tried style still needed.
+
 ## Fast iteration
 
 `--dev` is the patch/render iteration preset:
