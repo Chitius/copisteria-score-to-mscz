@@ -289,14 +289,18 @@ A printed fast run that the OMR merged into plain notes — eleven sixteenths in
 
 The events must sound **exactly** the span length (`end_beat - start_beat`); a mismatch, a span past the barline, or a duration that no reachable `<divisions>` grid can express is refused with the reason. The other voices of the measure are preserved, and the bar keeps its length, so the trailing measures stay aligned. The collisions a reviewer must check first are ties and slurs that ran into the replaced notes: name a `"tie": "start"` / `"stop"` on the events when the printed line continues. `verify_corrections` then re-checks that the span's pitches are present in that measure, staff and beat range after the pipeline.
 
-A printed fast run has to be typed from the crops: the text layer cannot be read head by head.
-`pdftotext -bbox` batches a beamed group into word boxes that cover several heads at once, so the
-per-note x/y a `span-replace` needs is not there — on a real page a five-note group under a printed
-`5` exposed three boxes, one of them carrying two heads. `tuplets-audit --emit-patches` therefore
-reports such a numeral in `skipped` with the number of notes the bar's own beat holds, and proposes
-the `tuplet` op (which needs no new pitches) only when the bar already holds the group. Reading a
-run automatically would have to start from the SVG's per-glyph baselines
-(`glyph_inventory.attach_baselines`), not from the word boxes.
+A printed fast run has to be typed from the crops, and the reason is measured rather than
+assumed. Reading the *heads* is solvable: `pdftotext -bbox` batches a beamed group into word boxes
+(two boxes carried five heads on a real page) and a chord shares one box, while the SVG draws each
+head as its own `<use>` with its own baseline — `notehead_audit.printed_noteheads` recovers them
+(633 of 848 glyph instances on that page are heads).
+
+What is *not* solvable from geometry alone is where the group **starts and ends**. On that page the
+printed five-note group is spaced 8.7 pt apart and the plain sixteenths around it 9.0 pt apart, a 3%
+difference, and the numeral sits between two plausible five-column windows; the run is bounded by a
+barline on one side only. The evidence that settles it is the bracket or slur the engraver printed
+over the group, which nothing in the pipeline reads yet. So `tuplets-audit --emit-patches` reports
+the numeral in `skipped` with the counts, and a human types the `span-replace` from the crops.
 
 Re-render after injection. A fact is not finished until the credit/mark appears in the expected
 place. Keep unresolved claims in the report; do not turn them into guessed facts.
