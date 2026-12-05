@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from ..core.ink import SYSTEM_INK
 from .alignment import (
     common_prefix_measures,
     fit_cells_to_count,
@@ -90,7 +91,7 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
             warnings.append(f"could not read the detection cache: {error}")
     rows, systems, _ = detect_rows(scan_crop, detections)
     numpy = _numpy()
-    ink = numpy.asarray(scan_crop.convert("L")) < 190
+    ink = numpy.asarray(scan_crop.convert("L")) < SYSTEM_INK
     right_edges = []
     for top, bottom in systems:
         band = ink[max(0, top) : bottom + 1]

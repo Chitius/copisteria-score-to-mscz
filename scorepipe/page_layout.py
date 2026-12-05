@@ -27,6 +27,7 @@ from .bbox_probe import (
     load_detections,
     px_per_pt,
 )
+from .core.ink import SYSTEM_INK
 from .core.page_order import page_sort_key
 from .proof_sheet.alignment import reconcile_scan_rows
 from .proof_sheet.geometry import (
@@ -150,7 +151,7 @@ def page_cells(
         # The same repair the proof sheets apply: the reader's own change records say which
         # system lost a barline, so one missed detection does not shift every later number.
         numpy = _numpy()
-        crop_ink = numpy.asarray(crop.convert("L")) < 190
+        crop_ink = numpy.asarray(crop.convert("L")) < SYSTEM_INK
         right_edges = []
         for top, bottom in systems:
             band = crop_ink[max(0, top) : bottom + 1]

@@ -66,6 +66,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
 )
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
+from scorepipe.core.ink import PROBE_INK  # noqa: E402
 from scorepipe.core.mscz import MsczArchive  # noqa: E402
 from scorepipe.loader import load_pages  # noqa: E402
 from scorepipe.notation_probe import (  # noqa: E402
@@ -1494,7 +1495,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cols = sub.add_parser("columns", help="scan horizontal ink runs inside a band")
     _add_page_source_args(p_cols)
     p_cols.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
-    p_cols.add_argument("--threshold", type=int, default=128)
+    p_cols.add_argument("--threshold", type=int, default=PROBE_INK)
     p_cols.add_argument("--min-gap", type=float, default=8.0)
     p_cols.add_argument("--json", action="store_true")
     p_cols.set_defaults(func=_cmd_columns)
@@ -1502,7 +1503,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ink = sub.add_parser("ink-bbox", help="report tight ink bbox inside a window")
     _add_page_source_args(p_ink)
     p_ink.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
-    p_ink.add_argument("--threshold", type=int, default=128)
+    p_ink.add_argument("--threshold", type=int, default=PROBE_INK)
     p_ink.add_argument("--json", action="store_true")
     p_ink.set_defaults(func=_cmd_ink_bbox)
 

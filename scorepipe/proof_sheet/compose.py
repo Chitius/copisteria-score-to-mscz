@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from ..core import text_face
+from ..core.ink import LABEL_INK
 from .models import (
     BACKGROUND,
     CAPTION_BAND,
@@ -131,7 +132,7 @@ def annotate(
     from PIL import Image, ImageDraw
 
     rgba = image.convert("RGBA")
-    ink = numpy.asarray(image.convert("L")) < 190
+    ink = numpy.asarray(image.convert("L")) < LABEL_INK
     overlay = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     font = _font(max(13, round(22 * image.height / 1700)))

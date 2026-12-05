@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from .core.ink import AUDIT_INK, GLYPH_INK, PROBE_INK, SYSTEM_INK
+
 DEFAULT_DPI = 150
 PDF_POINTS_PER_INCH = 72.0
 
@@ -118,7 +120,7 @@ def detect_crop_staff_lines(image) -> list[list[float]]:
     gray = np.asarray(image.convert("L"))
     if gray.size == 0:
         return []
-    ink = gray < 175
+    ink = gray < GLYPH_INK
     return staff_line_positions(ink, int(gray.shape[1]))
 
 
@@ -298,7 +300,7 @@ def scan_ink_columns(
     *,
     bbox_space: str = "pdf-points",
     dpi: float | None = None,
-    threshold: int = 128,
+    threshold: int = PROBE_INK,
     min_gap: float = 8.0,
 ) -> list[dict]:
     import numpy as np
@@ -354,7 +356,7 @@ def ink_bbox(
     *,
     bbox_space: str = "pdf-points",
     dpi: float | None = None,
-    threshold: int = 128,
+    threshold: int = PROBE_INK,
 ) -> dict | None:
     import numpy as np
     from PIL import Image
@@ -604,7 +606,7 @@ def check_bbox_alignment(
     detections: dict[int, list[dict]] | None = None,
     detection_image_sizes: dict[int, tuple[int, int]] | None = None,
     dpi: float | None = None,
-    threshold: int = 160,
+    threshold: int = AUDIT_INK,
     max_det_distance_pt: float = 80.0,
 ) -> list[str]:
     """Warn when a fact/patch bbox falls on blank space, overflows page bounds, or misses detections.
@@ -818,7 +820,7 @@ def detect_page_systems(image_path: str | Path, *, dpi: float | None = None) -> 
     scale = px_per_pt(dpi_val)
     rows, systems, _ = detect_rows(im)
     gray = np.asarray(im.convert("L"), dtype=np.uint8)
-    ink = gray < 190
+    ink = gray < SYSTEM_INK
     entries: list[dict] = []
     for idx, (top, bottom) in enumerate(systems):
         band = ink[max(0, top) : min(im.height, bottom + 1), :]

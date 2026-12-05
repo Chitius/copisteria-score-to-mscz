@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable, Sequence
 
+from ..core.ink import PAGE_INK, ROW_INK
 from .models import (
     BLANK_BAND_FRACTION,
     COVER_FRAC,
@@ -24,7 +25,7 @@ def ink_mask(image, max_width: int = DETECT_WIDTH):
     if image.width > max_width:
         scale = max_width / image.width
         image = image.resize((max_width, max(1, round(image.height * scale))), Image.LANCZOS)
-    return numpy.asarray(image.convert("L")) < 160, 1.0 / scale
+    return numpy.asarray(image.convert("L")) < PAGE_INK, 1.0 / scale
 
 
 def _group_consecutive_rows(rows) -> list[list[int]]:
@@ -434,7 +435,7 @@ def collapse_blank_bands(
     from PIL import Image
 
     gray = numpy.asarray(image.convert("L"))
-    ink_rows = (gray < 200).any(axis=1)
+    ink_rows = (gray < ROW_INK).any(axis=1)
     height = len(ink_rows)
     if height == 0 or not ink_rows.any():
         return image, []
