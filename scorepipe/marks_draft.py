@@ -87,9 +87,6 @@ _GRADUAL_TYPES = {
     "sost": "sostenuto",
 }
 
-#: Kinds whose printed form is a lone word and whose suggestion is therefore a ``marks`` fact.
-_TEXT_KINDS = ("rehearsal", "metronome", "tempo-word", "gradual", "line-word", "tempo-reset", "expression")
-
 #: Printed performance instructions that are plain staff text.  The OMR usually drops them (they are
 #: not dynamics and carry no spanner), and nothing else in the pipeline notices: a hand indication, a
 #: ``sempre`` or a ``loco`` simply disappears from the delivery.  Only words with one meaning are
