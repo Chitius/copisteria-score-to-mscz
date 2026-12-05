@@ -132,6 +132,7 @@ class _ReviewHarness(unittest.TestCase):
         pdf_page_count: int = 1,
         write_facts: bool = True,
         write_render: bool = True,
+        forced_musicxml: str | None = None,
     ):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -159,7 +160,7 @@ class _ReviewHarness(unittest.TestCase):
             calls.append(command)
             if "scorepipe.cli" in command:
                 if "--truncate-overfull" in command:
-                    _write_run(command, forced_payload)
+                    _write_run(command, forced_payload, forced_musicxml or "musicxml")
                     return forced_exit
                 _write_run(command, reviewed_payload)
                 return reviewed_exit
@@ -205,10 +206,10 @@ class _ReviewHarness(unittest.TestCase):
         return code, report, delivery, outdir, calls
 
 
-def _write_run(command: list[str], payload: dict) -> None:
+def _write_run(command: list[str], payload: dict, musicxml: str = "musicxml") -> None:
     out = Path(command[command.index("-o") + 1])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("musicxml", encoding="utf-8")
+    out.write_text(musicxml, encoding="utf-8")
     Path(command[command.index("--report") + 1]).write_text(
         json.dumps(payload), encoding="utf-8"
     )
@@ -566,6 +567,22 @@ REVIEWED_LENGTH = [_finding("measure-length", 12, "voice 4.25 beats")]
 FORCED_SOURCE_LENGTH = {"verifier": [], "source_verifier": REVIEWED_LENGTH, "trace": TRUNCATION_TRACE}
 
 
+class SheetFailureReasonTest(unittest.TestCase):
+    """A failed proof-sheet stage says which failure it was."""
+
+    def test_the_reason_names_the_missing_renderer_not_a_geometry_bug(self):
+        from scorepipe.review.stages import sheet_failure_reason
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "review-sheets.pdf"
+            self.assertIn(
+                "no MuseScore renderer", sheet_failure_reason(missing, None)
+            )
+            self.assertIn("no sheet was produced", sheet_failure_reason(missing, "musescore"))
+            missing.write_bytes(b"%PDF-1.4")
+            self.assertIn("could not be aligned", sheet_failure_reason(missing, "musescore"))
+
+
 class ForcedTruncationGateTest(_ReviewHarness):
     def test_the_pass_counters_decide_promotion_not_the_note_wording(self):
         """The notes are a message; a reworded one must not change which tree ships.
@@ -633,6 +650,44 @@ class ForcedTruncationGateTest(_ReviewHarness):
         self.assertTrue(report["semantic_authority"])
         self.assertFalse((outdir / "semantic").exists(), "nothing was trimmed, so nothing is promoted")
         self.assertFalse(report["content_loss"]["delivered_mscz_is_truncated"])
+
+    def test_a_forced_run_that_changes_the_semantic_master_blocks_the_delivery(self):
+        """The delivery note promises root ``score.musicxml`` is the untruncated master of *the
+        same music*.  If the forced run rewrote it, that promise needs a human, and the pair that
+        ships has to stay consistent (root mscz and root musicxml from one run)."""
+        forced = {
+            "verifier": [],
+            "source_verifier": REVIEWED_LENGTH,
+            "trace": [
+                {
+                    "pass": "truncate_overfull_mscx",
+                    "notes": ["m12 staff 1: 4.25->4 beats; remove 0.25"],
+                    "counters": {"truncated_voices": 1, "deferred_voices": 0, "unresolved_voices": 0},
+                }
+            ],
+        }
+        code, report, delivery, outdir, _calls = self._run_review(
+            reviewed_payload={"verifier": REVIEWED_LENGTH},
+            reviewed_exit=1,
+            forced_payload=forced,
+            forced_exit=0,
+            forced_musicxml="<different-master/>",
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(report["ready"])
+        self.assertTrue(
+            any("different score.musicxml" in blocker for blocker in report["blockers"]),
+            report["blockers"],
+        )
+        # The shipped pair still comes from one run, so what the reader opens matches what is shown.
+        self.assertFalse(report["semantic_authority"])
+        self.assertEqual(
+            (outdir / "score.musicxml").read_text(encoding="utf-8"), "<different-master/>"
+        )
+        self.assertEqual(
+            (outdir / "semantic" / "score.musicxml").read_text(encoding="utf-8"), "musicxml"
+        )
 
     def test_length_only_source_findings_let_the_forced_copy_promote(self):
         code, report, delivery, outdir, _calls = self._run_review(

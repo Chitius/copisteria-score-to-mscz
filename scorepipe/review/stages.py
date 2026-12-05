@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -615,6 +616,17 @@ def _copy_rendered_pages(source: Path, target: Path) -> int:
     return len(list(target.glob("source-*.png")))
 
 
+def _file_hash(path: Path) -> str | None:
+    """``sha256`` of a file, or ``None`` when it is absent (a hash is evidence, never a guess)."""
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def run_forced_truncation(
     args,
     *,
@@ -856,6 +868,20 @@ def run_forced_truncation(
             current = outdir / name
             if current.is_file():
                 shutil.move(str(current), str(semantic_dir / name))
+        # Truncation is a display-layer repair, so the forced run must hand back the same semantic
+        # master.  When it does not, the two trees disagree about the music and the delivery note
+        # below ("root score.musicxml is the untruncated semantic master") states something the
+        # report cannot support.  Ship the forced pair together -- the score you see is then the
+        # score you open -- and block until a human looks at why they differ.
+        reviewed_master = _file_hash(semantic_dir / "score.musicxml")
+        forced_master = _file_hash(forced_dir / "score.musicxml")
+        if reviewed_master and forced_master and reviewed_master != forced_master:
+            report["ready"] = False
+            report["blockers"].append(
+                "the forced run produced a different score.musicxml than the reviewed run "
+                f"({reviewed_master[:12]} vs {forced_master[:12]}); truncation may not change the "
+                "semantic master"
+            )
         for name in ("score.musicxml", "score.mscz", "score.pdf", "report.json"):
             produced = forced_dir / name
             if produced.is_file():
@@ -906,6 +932,17 @@ def run_forced_truncation(
         print("delivery: forced-editable copy is the root artifact (semantic_authority=false)")
         print(f"semantic: untruncated reviewed tree kept in {semantic_dir}")
     return forced
+
+
+def _read_json_object(path: Path) -> dict:
+    """A JSON object from ``path``, or ``{}`` when it is missing/unreadable/not an object."""
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def run_proof_sheets(
@@ -967,14 +1004,21 @@ def run_proof_sheets(
         print(f"sheets:        {delivery_pdf}")
     sheets_html = sheets_dir / "review-viewer.html"
     summary_json = sheets_dir / "review_sheet_summary.json"
+    summary_data = _read_json_object(summary_json)
+    if summary_data:
+        # The sheets summary is the only place that knows whether the left column was rendered
+        # from the delivered .mscz or fell back to the per-page OMR XML; the reviewer should not
+        # have to open a second file to find out which comparison they are looking at.
+        report["sheets"]["render_mode"] = summary_data.get("render_mode")
+        if summary_data.get("status"):
+            report["sheets"]["status"] = summary_data["status"]
     if sheets_html.is_file():
         delivery_html = outdir / "review-viewer.html"
         wrote_root = False
-        if summary_json.is_file():
+        if summary_data:
             try:
                 from ..proof_sheet.html_viewer import write_html_viewer
 
-                summary_data = json.loads(summary_json.read_text(encoding="utf-8"))
                 page_reports = [
                     json.loads(Path(entry["json"]).read_text(encoding="utf-8"))
                     for entry in (summary_data.get("outputs") or {}).get("pages") or []
@@ -1002,5 +1046,19 @@ def run_proof_sheets(
         print(f"viewer:        {delivery_html}")
     if sheet_exit != 0:
         report["findings"].append(
-            "page proof sheets reported an incomplete alignment; see review/sheets"
+            f"page proof sheets failed (exit {sheet_exit}): "
+            f"{sheet_failure_reason(sheets_pdf, musescore)}"
         )
+
+
+def sheet_failure_reason(sheets_pdf: Path, musescore) -> str:
+    """Why the proof-sheet stage failed, in terms the reader can act on.
+
+    "Incomplete alignment" used to be the message for every failure, including "there was no
+    renderer at all", which sends the reader looking for a geometry bug that is not there.
+    """
+    if sheets_pdf.is_file():
+        return "some pages could not be aligned; see review/sheets"
+    if musescore is None:
+        return "no MuseScore renderer was available to compare the delivery against"
+    return "no sheet was produced; see review/sheets for the tool output"
