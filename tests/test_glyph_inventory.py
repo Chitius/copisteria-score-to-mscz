@@ -8,7 +8,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scorepipe.glyph_inventory import attach_baselines, glyph_report, inventory, parse_words
+from scorepipe.glyph_inventory import (
+    attach_baselines,
+    glyph_report,
+    inventory,
+    is_text_word,
+    parse_words,
+)
 
 BBOX = (
     "<html><body><page width=\"595\" height=\"842\">"
@@ -36,6 +42,31 @@ SVG = (
 def _fake_tool(command, **_kwargs):
     stdout = SVG if "-svg" in command else BBOX
     return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+
+class TextWordPredicateTest(unittest.TestCase):
+    """``words --text-only`` keeps language and drops the glyphs a music font leaks."""
+
+    def test_language_is_kept(self):
+        for token in ("leggiero", "sub.", "cresc.", "Allegro", "r.h.", "q\u00bb", "68", "poco a poco"):
+            self.assertTrue(is_text_word(token), token)
+
+    def test_dynamics_are_kept_even_though_they_are_letter_runs(self):
+        for token in ("p", "f", "pp", "ff", "fff", "mf", "sfz"):
+            self.assertTrue(is_text_word(token), token)
+
+    def test_leaked_glyphs_are_dropped(self):
+        for token in ("\u0153", "\u0153\u0153", "j", "ggg", "www", "nn", "\u203b", "----", " "):
+            self.assertFalse(is_text_word(token), token)
+
+    def test_a_single_letter_is_left_to_the_position_aware_audits(self):
+        """A lone ``A`` is a rehearsal mark or a stem; only its position can decide, so it is not text."""
+        for token in ("A", "J", "G"):
+            self.assertFalse(is_text_word(token), token)
+
+    def test_private_use_glyphs_are_never_text(self):
+        self.assertFalse(is_text_word("\ue0a4"))
+        self.assertFalse(is_text_word("Allegro\ue0a4"))
 
 
 class GlyphInventoryTest(unittest.TestCase):

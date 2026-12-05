@@ -102,6 +102,42 @@ def is_music_glyph(text: str) -> bool:
     return any(PUA_MIN <= ord(ch) <= PUA_MAX for ch in text or "")
 
 
+#: Tokens a music font leaks into the text layer: a run of non-alphanumeric characters (``œ``,
+#: ``Œ``, ``‰``, the legacy Chaconne letters) or a single lowercase letter (a stem or a flag).
+#: ``p``/``f`` are real single-letter dynamics, so the caller decides about those.
+MUSIC_FONT_JUNK = re.compile(r"^[^A-Za-z0-9=]+$|^[a-z]$")
+
+#: One character repeated: ``ggg`` beaming bars, ``www``, ``nn``.  ``pp``/``ff``/``fff`` are
+#: dynamics, so a run of a dynamic letter is text, not a leaked glyph.
+REPEATED_CHAR = re.compile(r"^(?P<char>.)(?P=char)+$")
+
+#: Letters a printed dynamic is built from (``p``, ``f``, ``mf``, ``sfz``, ``rf``...).
+DYNAMIC_LETTERS = frozenset("pmfrsz")
+
+#: Single characters that are music (dynamics) rather than leaked glyphs.
+UNIT_TEXT_WORDS = frozenset({"p", "f", "P", "F"})
+
+
+def is_text_word(text: str) -> bool:
+    """True for a text-layer word that reads as language, not as a leaked music glyph.
+
+    A single letter is deliberately *not* text: in a music-font text layer it is overwhelmingly a
+    notehead or a stem, while a rehearsal letter is decided by its position and comes from
+    ``agent_facts draft``.  Two or more characters (``leggiero``, ``sub.``, ``q»``, ``68``) are kept.
+    """
+    token = (text or "").strip()
+    if not token or is_music_glyph(token):
+        return False
+    if token in UNIT_TEXT_WORDS:
+        return True
+    if MUSIC_FONT_JUNK.match(token):
+        return False
+    repeated = REPEATED_CHAR.match(token)
+    if repeated and repeated.group("char").lower() not in DYNAMIC_LETTERS:
+        return False
+    return len(token) >= 2
+
+
 STEPS = "CDEFGAB"
 #: The pitch of a staff's bottom line for each clef sign (``C`` is read as alto clef).
 BOTTOM_LINE = {"G": ("E", 4), "F": ("G", 2), "C": ("C", 4)}

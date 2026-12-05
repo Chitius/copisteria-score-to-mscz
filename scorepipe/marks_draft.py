@@ -23,6 +23,7 @@ from collections import Counter
 
 from .core.line_words import has_line_word
 from .core.tempo_words import leading_tempo_word
+from .glyph_inventory import MUSIC_FONT_JUNK as _GLYPH_JUNK
 from .notation_patches.common import _pitch_name
 from .page_layout import build_layout, locate
 from .vector_spans import page_svg
@@ -31,7 +32,38 @@ from .vector_spans import page_svg
 _DYNAMIC = re.compile(
     r"^(?:pppp|ppp|pp|p|mp|mf|f|ff|fff|ffff|fp|sf|sfz|sfzp|sffz|sffzp|sfp|rf|rfz|fz)$"
 )
-_METRONOME = re.compile(r"[\U0001D15D\u2669q]\s*=\s*(\d{2,3})", re.IGNORECASE)
+#: The beat-unit glyphs a metronome mark prints: the ASCII shorthand ``q`` (MuseScore exports leave
+#: the letter in the text layer), the Unicode musical symbols and the SMuFL note glyphs.
+_BEAT_UNIT_SYMBOLS = "\u2669\u266a\U0001D15C\U0001D15D\U0001D15E\U0001D15F\ue1d5\ue1d7\ue1d9\ue1db"
+#: Characters a text layer leaves between the beat unit and its number when the glyph is mangled
+#: (``q» 68``, ``q? 68``) or the ``=`` never made it into the layer.
+_UNIT_NOISE = r"[^A-Za-z0-9=]{0,6}?"
+#: ``q» 68`` / ``q? 68`` / ``q68``: no ``=`` at all, so this must not require one.
+_METRONOME = re.compile(
+    rf"(?<![A-Za-z])(?P<unit>[qQ]|[{_BEAT_UNIT_SYMBOLS}])"
+    rf"(?P<dot>\.?){_UNIT_NOISE}(?:=\s*)?(?P<bpm>\d{{2,3}})(?!\d)"
+)
+#: ``e = 120`` / ``h. = 60``: a non-quarter beat unit is only trusted with the explicit ``=``.
+_METRONOME_LETTER = re.compile(
+    r"(?<![A-Za-z])(?P<unit>[qehwQEHW])(?P<dot>\.?)\s*=\s*(?P<bpm>\d{2,3})(?!\d)"
+)
+#: ``= 68``: the glyph is missing from the text layer entirely, only its number survives.
+_METRONOME_EQUALS = re.compile(r"(?<![A-Za-z0-9])=\s*(?P<bpm>\d{2,3})(?!\d)")
+#: The beat unit of a printed metronome number -> the fact's ``beat_unit``.
+_BEAT_UNITS = {"q": "quarter", "e": "eighth", "h": "half", "w": "whole"}
+#: One word of the text layer that is a (possibly mangled) beat-unit glyph: ``q``, ``q»``, ``♩``,
+#: a replacement character or a SMuFL glyph.
+_METRONOME_UNIT_TOKEN = re.compile(
+    rf"^(?:[qQ][^A-Za-z0-9]*|[{_BEAT_UNIT_SYMBOLS}\ufffd\u25a1][^A-Za-z0-9]*)$"
+)
+#: A lone metronome number: two or three digits, never a bar number with a dot ("12.").
+_DIGITS_TOKEN = re.compile(r"^\d{2,3}$")
+#: How far the number may sit from its glyph and still be that glyph's number.  The two boxes of a
+#: MuseScore metronome mark touch, and sometimes overlap by a hundredth of a point.
+_METRONOME_MAX_GAP_PT = 15.0
+#: A phrase that starts with one capital letter and then the metronome mark is a boxed rehearsal
+#: letter + tempo: let ``_split_letter_prefix`` separate them instead of reading the letter as text.
+_REHEARSAL_ONLY_PREFIX = re.compile(r"^[A-Z][^A-Za-z0-9]*$")
 _REHEARSAL = re.compile(r"^(?:[A-Z]|INTRO\.?|CODA\.?)$")
 _TEMPO_RESET = re.compile(r"^(?:a tempo|tempo i|tempo primo|in tempo|l'istesso tempo)$", re.IGNORECASE)
 #: A gradual word may be qualified ("poco rit.", "molto rall."); the fact keeps the printed text.
@@ -41,8 +73,7 @@ _GRADUAL_PREFIX = re.compile(
 )
 #: Tokens the music font leaks into the text layer (noteheads, rests, clefs): never part of a word.
 #: ``p`` and ``f`` are dynamics, so they are kept; a glyph that lands on a staff is dropped later
-#: by position.
-_GLYPH_JUNK = re.compile(r"^[^A-Za-z0-9=]+$|^[a-z]$")
+#: by position.  The predicate is shared with ``page_probe.py words --text-only``.
 _GRADUAL_TYPES = {
     "rit": "ritardando",
     "rall": "rallentando",
@@ -207,6 +238,77 @@ def _keeps_phrase(token: str, tokens: list[str], position: int) -> bool:
     return window[:1] == ["="] and any(item.isdigit() for item in window)
 
 
+def _same_text_line(first: dict, second: dict) -> bool:
+    """Whether two text-layer boxes sit on one printed line (their baselines are close)."""
+    first_height = float(first["y1"]) - float(first["y0"])
+    second_height = float(second["y1"]) - float(second["y0"])
+    first_centre = (float(first["y0"]) + float(first["y1"])) / 2
+    second_centre = (float(second["y0"]) + float(second["y1"])) / 2
+    return abs(first_centre - second_centre) <= max(2.0, 0.4 * min(first_height, second_height))
+
+
+def _merge_metronome_tokens(words: list[dict]) -> list[dict]:
+    """Merge a (mangled) beat-unit glyph with the digits that follow it into one token.
+
+    A metronome mark reaches the text layer as two words: the note glyph, which a MuseScore export
+    maps onto ``q»`` (or junk such as a replacement character), and the number (``68``).  Joining
+    phrases drops the glyph before it can pair with its number, and two boxes that overlap by a
+    hundredth of a point never joined at all, so ``129`` stayed a bare number.  Merging them here,
+    before the glyph filter, keeps one proposal per printed mark and one box over glyph + digits.
+    """
+    merged: list[dict] = []
+    position = 0
+    while position < len(words):
+        word = words[position]
+        token = str(word.get("text", "")).strip()
+        if _METRONOME_UNIT_TOKEN.match(token):
+            group = [word]
+            look = position + 1
+            if (
+                look < len(words)
+                and str(words[look].get("text", "")).strip() == "="
+                and _same_text_line(group[-1], words[look])
+            ):
+                group.append(words[look])
+                look += 1
+            skipped = 0
+            while (
+                skipped < 3
+                and look < len(words)
+                and _is_glyph(str(words[look].get("text", "")).strip())
+                and _same_text_line(group[-1], words[look])
+            ):
+                # A notehead glyph (a Sibelius export puts one between ``=`` and the number) is
+                # jumped over, never added to the box: its staff box is tens of points tall.
+                look += 1
+                skipped += 1
+            if look < len(words):
+                number = str(words[look].get("text", "")).strip()
+                gap = float(words[look]["x0"]) - float(group[-1]["x1"])
+                if (
+                    _DIGITS_TOKEN.match(number)
+                    and _same_text_line(group[-1], words[look])
+                    and -0.6 <= gap <= _METRONOME_MAX_GAP_PT
+                ):
+                    group.append(words[look])
+                    dot = "." if "." in token else ""
+                    merged.append(
+                        {
+                            **word,
+                            "text": f"q{dot} = {int(number)}",
+                            "x0": min(float(item["x0"]) for item in group),
+                            "y0": min(float(item["y0"]) for item in group),
+                            "x1": max(float(item["x1"]) for item in group),
+                            "y1": max(float(item["y1"]) for item in group),
+                        }
+                    )
+                    position = look + 1
+                    continue
+        merged.append(word)
+        position += 1
+    return merged
+
+
 def _reading_order(tokens: list[dict]) -> list[dict]:
     """Sort kept tokens line by line, then left to right inside each line.
 
@@ -240,7 +342,12 @@ def join_phrases(words, *, gap_pt: float = 4.0) -> list[dict]:
     ``pdftotext`` splits on spaces, so ``poco rit.`` arrives as two words.  Tokens that share a
     baseline and are separated by no more than a space are joined; a music glyph (a notehead or
     rest that the font maps onto a letter) is dropped and never joins anything.
+
+    Each phrase keeps the boxes of the tokens it was built from (``_tokens``): the text of a
+    phrase can be split again (a boxed rehearsal letter in front of a tempo mark), and then each
+    piece needs its own box rather than the union.
     """
+    words = _merge_metronome_tokens(list(words))
     tokens = [str(word.get("text", "")).strip() for word in words]
     kept = []
     for position, word in enumerate(words):
@@ -251,6 +358,16 @@ def join_phrases(words, *, gap_pt: float = 4.0) -> list[dict]:
             continue
         kept.append(word)
     kept = _reading_order(kept)
+
+    def box(word: dict) -> dict:
+        return {
+            "text": str(word["text"]).strip(),
+            "x0": float(word["x0"]),
+            "y0": float(word["y0"]),
+            "x1": float(word["x1"]),
+            "y1": float(word["y1"]),
+        }
+
     phrases: list[dict] = []
     for word in kept:
         height = float(word["y1"]) - float(word["y0"])
@@ -266,17 +383,49 @@ def join_phrases(words, *, gap_pt: float = 4.0) -> list[dict]:
                 previous["x1"] = float(word["x1"])
                 previous["y0"] = min(previous["y0"], float(word["y0"]))
                 previous["y1"] = max(previous["y1"], float(word["y1"]))
+                previous["_tokens"].append(box(word))
                 continue
-        phrases.append(
-            {
-                "text": str(word["text"]).strip(),
-                "x0": float(word["x0"]),
-                "y0": float(word["y0"]),
-                "x1": float(word["x1"]),
-                "y1": float(word["y1"]),
-            }
-        )
+        phrases.append({**box(word), "_tokens": [box(word)]})
     return phrases
+
+
+def _metronome_match(text: str):
+    """The printed metronome number of a phrase, however the text layer mangled its glyph.
+
+    Returns ``(match, unit, dot, bpm, beat_unit)`` or ``None``.  The layer drops the ``=``, maps
+    the note glyph onto junk (``q» 68``) or leaves the glyph out entirely (``= 68``); the printed
+    number is still unambiguous.  Only the quarter unit is trusted without an ``=``, so an
+    isolated letter next to a number cannot claim a metronome mark.
+    """
+    match = _METRONOME.search(text)
+    if match is not None:
+        return match, "q", match.group("dot") or "", int(match.group("bpm")), "quarter"
+    match = _METRONOME_LETTER.search(text)
+    if match is not None:
+        unit = match.group("unit").lower()
+        return match, unit, match.group("dot") or "", int(match.group("bpm")), _BEAT_UNITS[unit]
+    match = _METRONOME_EQUALS.search(text)
+    if match is not None:
+        return match, "q", "", int(match.group("bpm")), "quarter"
+    return None
+
+
+def _metronome_text(text: str, match, unit: str, dot: str, bpm: int) -> str:
+    """The ASCII shorthand a fact carries (``q = 68``); the writer expands the unit to a glyph."""
+    prefix = text[: match.start()].strip()
+    shorthand = f"{unit}{dot} = {bpm}"
+    return f"{prefix} {shorthand}" if prefix else shorthand
+
+
+def _metronome_number(text: str) -> int | None:
+    """The number of a metronome text/suggestion (``q = 68`` -> 68), for matching the score."""
+    found = _metronome_match(text)
+    return found[3] if found else None
+
+
+def _has_rehearsal_prefix(text: str, end: int) -> bool:
+    """Whether the metronome mark at ``end`` is preceded only by a boxed rehearsal letter."""
+    return bool(_REHEARSAL_ONLY_PREFIX.match(text[:end]))
 
 
 def classify(text: str) -> dict | None:
@@ -289,10 +438,15 @@ def classify(text: str) -> dict | None:
         return None
     if _DYNAMIC.match(stripped):
         return {"kind": "dynamic", "patch": "dynamic"}
-    metronome = _METRONOME.search(stripped)
+    metronome = _metronome_match(stripped)
     tempo_word = leading_tempo_word(stripped)
-    if metronome:
-        fact = {"text": stripped, "tempo": int(metronome.group(1))}
+    if metronome is not None and not _has_rehearsal_prefix(stripped, metronome[0].start()):
+        match, unit, dot, bpm, beat_unit = metronome
+        fact = {
+            "text": _metronome_text(stripped, match, unit, dot, bpm),
+            "tempo": bpm,
+            "beat_unit": beat_unit,
+        }
         if tempo_word:
             fact["tempo_word"] = tempo_word
         return {"kind": "metronome", "fact": fact}
@@ -339,33 +493,54 @@ def omr_index(doc) -> dict[int, list[dict]]:
                     text = (element.text or "").strip()
                     if element.tag == "dynamics" and not text:
                         text = next((child.tag for child in element), "")
-                    index.setdefault(int(number), []).append(
-                        {
-                            "kind": element.tag,
-                            "text": text or None,
-                            "staff": staff,
-                            "placement": direction.get("placement"),
-                            "onset": onset,
-                        }
-                    )
+                    row = {
+                        "kind": element.tag,
+                        "text": text or None,
+                        "staff": staff,
+                        "placement": direction.get("placement"),
+                        "onset": onset,
+                    }
+                    if element.tag == "metronome":
+                        # The number lives in a child, so ``text`` is empty; keep it for the
+                        # "is the printed tempo already in the score" comparison.
+                        row["per_minute"] = element.findtext("per-minute")
+                        row["beat_unit"] = element.findtext("beat-unit")
+                    index.setdefault(int(number), []).append(row)
     return index
+
+
+def _same_bpm(value, number: int) -> bool:
+    """Whether a ``<per-minute>`` value is the printed number (tolerating ``"68.0"``)."""
+    try:
+        return abs(float(str(value).strip()) - float(number)) < 1e-6
+    except (TypeError, ValueError):
+        return False
 
 
 def _omr_match(kind: str, text: str, rows: list[dict]) -> dict:
     """What the OMR wrote for one printed mark in one bar."""
     wanted = _norm(text)
+    number = _metronome_number(text) if kind == "metronome" else None
     for row in rows:
         row_text = _norm(row.get("text"))
+        if kind == "metronome" and row["kind"] == "metronome":
+            # A metronome element carries its number in ``<per-minute>``, not in the text: a mark
+            # at this anchor with the same BPM is the printed one, a different BPM is not.
+            per_minute = row.get("per_minute")
+            if per_minute is None or number is None or _same_bpm(per_minute, number):
+                return {"present": True, "form": "metronome", "staff": row["staff"], "onset": row["onset"]}
+        if kind == "metronome" and row["kind"] == "words" and row_text:
+            # MuseScore writes ``♩ = 68`` back on export, so compare the number, not the glyph.
+            if number is not None and re.search(rf"(?<!\d){number}(?!\d)", row_text):
+                return {"present": True, "form": "words", "staff": row["staff"], "onset": row["onset"]}
+            if wanted and wanted in row_text:
+                return {"present": True, "form": "words", "staff": row["staff"], "onset": row["onset"]}
         if not row_text:
             continue
         if kind == "dynamic" and row["kind"] == "dynamics" and row_text == wanted:
             return {"present": True, "form": "dynamics", "staff": row["staff"], "onset": row["onset"]}
         if kind == "rehearsal" and row["kind"] == "rehearsal" and row_text == wanted.rstrip("."):
             return {"present": True, "form": "rehearsal", "staff": row["staff"], "onset": row["onset"]}
-        if kind == "metronome" and row["kind"] == "words" and _norm(text) in row_text:
-            return {"present": True, "form": "words", "staff": row["staff"], "onset": row["onset"]}
-        if kind in ("words", "metronome") and row["kind"] == "metronome":
-            return {"present": True, "form": "metronome", "staff": row["staff"], "onset": row["onset"]}
         if row["kind"] == "words" and row_text and (
             row_text == wanted or wanted.startswith(row_text) or row_text.startswith(wanted)
         ):
@@ -401,7 +576,8 @@ def _split_letter_prefix(phrase: dict) -> list[dict]:
     Sibelius sets the rehearsal letter a few points before the bar's tempo text, so the two arrive
     as one phrase; the combined text classifies as nothing and the letter was lost.  The split
     only happens when the phrase as a whole is not a mark and the remainder is one, so a genuine
-    capital ``A tempo`` stays a single tempo reset.
+    capital ``A tempo`` stays a single tempo reset.  The letter keeps its own token box: a shared
+    union would be tall enough to fail the boxed-letter height test.
     """
     text = phrase["text"]
     match = _LETTER_THEN_WORDS.match(text)
@@ -410,7 +586,22 @@ def _split_letter_prefix(phrase: dict) -> list[dict]:
     tail = match.group(2)
     if classify(tail) is None:
         return [phrase]
-    return [{**phrase, "text": match.group(1)}, {**phrase, "text": tail}]
+    letter = {**phrase, "text": match.group(1)}
+    rest = {**phrase, "text": tail}
+    tokens = phrase.get("_tokens") or []
+    if len(tokens) > 1 and str(tokens[0].get("text", "")).strip() == match.group(1):
+        letter.update(
+            x0=float(tokens[0]["x0"]), y0=float(tokens[0]["y0"]),
+            x1=float(tokens[0]["x1"]), y1=float(tokens[0]["y1"]),
+        )
+        remaining = tokens[1:]
+        rest.update(
+            x0=min(float(item["x0"]) for item in remaining),
+            y0=min(float(item["y0"]) for item in remaining),
+            x1=max(float(item["x1"]) for item in remaining),
+            y1=max(float(item["y1"]) for item in remaining),
+        )
+    return [letter, rest]
 
 
 #: A rehearsal letter is set in a box roughly one and a half staff spaces tall; a clef, fermata or
@@ -463,6 +654,12 @@ def draft_page(
         kind = classify(phrase["text"])
         if kind is None:
             continue
+        fact = kind.get("fact") or {}
+        if kind["kind"] == "metronome" and fact.get("text"):
+            # The printed glyph can be mangled (``q» 68``); the entry and the OMR comparison use
+            # the ASCII shorthand, while the box stays the text-layer box of glyph + digits.
+            phrase = {**phrase, "text": fact["text"]}
+        match_text = fact.get("text") or phrase["text"]
         x = (phrase["x0"] + phrase["x1"]) / 2
         y = (phrase["y0"] + phrase["y1"]) / 2
         # Above the first system there is no lower neighbour to confuse the mark with.
@@ -501,11 +698,11 @@ def draft_page(
         if kind["kind"] == "rehearsal":
             uncertain = True
         rows = index.get(int(measure), []) if measure is not None else []
-        omr = _omr_match(kind["kind"], phrase["text"], rows)
+        omr = _omr_match(kind["kind"], match_text, rows)
         if not omr["present"] and measure is not None:
             # A word printed at a system's left edge is sometimes read into the bar before it.
             for neighbour in (measure - 1, measure + 1):
-                nearby = _omr_match(kind["kind"], phrase["text"], index.get(neighbour, []))
+                nearby = _omr_match(kind["kind"], match_text, index.get(neighbour, []))
                 if nearby["present"]:
                     omr = {**nearby, "present": False, "form": "nearby", "measure": neighbour}
                     break

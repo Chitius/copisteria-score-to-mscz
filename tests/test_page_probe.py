@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -403,6 +404,155 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
                 payload = json.loads(buf.getvalue())
                 self.assertEqual(payload["count"], 1)
                 self.assertEqual(payload["words"][0]["text"], "Allegro")
+
+
+class EventsAndMscxSourceTest(unittest.TestCase):
+    """The two read-only sources page_probe can point at: merged page files and an .mscz's .mscx."""
+
+    def _run(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(PAGE_PROBE), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _write_pages(self, work: Path) -> Path:
+        """A one-page OMR directory: divisions 4, measure 1 holds C4, measure 2 holds E4."""
+        pages = work / "pages"
+        pages.mkdir()
+        measures = (
+            '<measure number="1"><attributes><divisions>4</divisions></attributes>'
+            "<note><pitch><step>C</step><octave>4</octave></pitch>"
+            "<duration>16</duration><voice>1</voice></note></measure>"
+            '<measure number="2">'
+            "<note><pitch><step>E</step><octave>4</octave></pitch>"
+            "<duration>16</duration><voice>1</voice></note></measure>"
+        )
+        (pages / "score_p01.musicxml").write_text(
+            '<score-partwise version="4.0"><part-list>'
+            '<score-part id="P1"><part-name>P</part-name></score-part>'
+            f'</part-list><part id="P1">{measures}</part></score-partwise>',
+            encoding="utf-8",
+        )
+        return pages
+
+    def _write_mscz(self, work: Path) -> Path:
+        """A tiny archive: two <Tempo> and one <RehearsalMark> inside a plausible .mscx."""
+        mscx = (
+            '<museScore version="4.60"><Score>'
+            '<Staff id="1"><Measure><voice>'
+            "<Tempo><tempo>2</tempo><text>Allegro</text></Tempo>"
+            "</voice></Measure></Staff>"
+            '<Staff id="2"><Measure><voice>'
+            "<RehearsalMark><text>A</text></RehearsalMark>"
+            "</voice></Measure></Staff>"
+            '<Staff id="3"><Measure><voice>'
+            "<Tempo><tempo>1.5</tempo><text>Andante</text></Tempo>"
+            "</voice></Measure></Staff>"
+            "</Score></museScore>"
+        )
+        mscz = work / "score.mscz"
+        with zipfile.ZipFile(mscz, "w") as archive:
+            archive.writestr("score.mscx", mscx)
+        return mscz
+
+    def test_events_pages_prints_the_merged_pre_pipeline_measure_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pages = self._write_pages(Path(tmp))
+            second = self._run("events", "--pages", str(pages), "--measure", "2")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertIn("  0.00  note voice 1 staff 1 beats 4 E4", second.stdout)
+            self.assertNotIn("C4", second.stdout)
+
+            first = self._run("events", "--pages", str(pages), "--measure", "1")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertIn("  0.00  note voice 1 staff 1 beats 4 C4", first.stdout)
+
+            # ``events`` has no measure header (its --musicxml output stays byte-compatible), so
+            # the measure number is proved by the bar it selects and by the error that names a miss.
+            missing = self._run("events", "--pages", str(pages), "--measure", "9")
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("measure 9 is not in this score", missing.stderr)
+
+    def test_mscx_counts_tags_and_shows_the_context_of_find_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mscz = self._write_mscz(Path(tmp))
+            res = self._run("mscx", "--mscz", str(mscz), "--count", "Tempo,RehearsalMark,MissingTag")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(f"{'Tempo':<16} 2", res.stdout)
+            self.assertIn(f"{'RehearsalMark':<16} 1", res.stdout)
+            self.assertIn(f"{'MissingTag':<16} 0", res.stdout)
+
+            # --find by a mark's printed text reports the element a patch would anchor on.
+            found = self._run("mscx", "--mscz", str(mscz), "--count", "Tempo", "--find", "Allegro")
+            self.assertEqual(found.returncode, 0, found.stderr)
+            find_lines = [line for line in found.stdout.splitlines() if line.startswith("Tempo  <")]
+            self.assertEqual(len(find_lines), 1)
+            self.assertIn("Allegro", find_lines[0])
+            self.assertLessEqual(len(find_lines[0].split("  ", 1)[1]), 120)
+
+            # --limit caps the matches; the tag itself is a match too.
+            limited = self._run(
+                "mscx", "--mscz", str(mscz), "--count", "Tempo", "--find", "Tempo", "--limit", "1"
+            )
+            self.assertEqual(limited.returncode, 0, limited.stderr)
+            self.assertEqual(len([line for line in limited.stdout.splitlines() if line.startswith("Tempo  <")]), 1)
+
+    def test_mscx_rejects_a_non_zip_an_archive_without_a_score_and_an_empty_tag_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            broken = work / "broken.mscz"
+            broken.write_text("not a zip", encoding="utf-8")
+            not_zip = self._run("mscx", "--mscz", str(broken), "--count", "Tempo")
+            self.assertNotEqual(not_zip.returncode, 0)
+            self.assertIn("not a zip file", not_zip.stderr)
+            self.assertEqual(len(not_zip.stderr.strip().splitlines()), 1)
+
+            no_score_path = work / "no-score.mscz"
+            with zipfile.ZipFile(no_score_path, "w") as archive:
+                archive.writestr("style.mss", "<museScore/>")
+            no_score = self._run("mscx", "--mscz", str(no_score_path), "--count", "Tempo")
+            self.assertNotEqual(no_score.returncode, 0)
+            self.assertIn("no .mscx score", no_score.stderr)
+            self.assertEqual(len(no_score.stderr.strip().splitlines()), 1)
+
+            empty_tags = self._run("mscx", "--mscz", str(self._write_mscz(work)), "--count", " , ")
+            self.assertNotEqual(empty_tags.returncode, 0)
+            self.assertIn("parsed no element tag", empty_tags.stderr)
+            self.assertEqual(len(empty_tags.stderr.strip().splitlines()), 1)
+
+
+class WordsTextOnlyTest(unittest.TestCase):
+    """``words --text-only`` is the cheap listing of printed text: glyphs out, language in."""
+
+    ROWS = [
+        {"page": 1, "text": "Allegro", "x0": 10.0, "y0": 20.0, "x1": 40.0, "y1": 30.0},
+        {"page": 1, "text": "\u0153\u0153", "x0": 50.0, "y0": 20.0, "x1": 56.0, "y1": 30.0},
+        {"page": 1, "text": "ggg", "x0": 60.0, "y0": 20.0, "x1": 66.0, "y1": 30.0},
+        {"page": 1, "text": "p", "x0": 70.0, "y0": 20.0, "x1": 74.0, "y1": 30.0},
+    ]
+
+    def _run(self, argv):
+        from scripts import page_probe as probe
+
+        sink = io.StringIO()
+        with unittest.mock.patch.object(probe, "extract_words", return_value=self.ROWS):
+            with contextlib.redirect_stdout(sink):
+                probe.main(["words", "--pdf", "any.pdf", *argv])
+        return sink.getvalue()
+
+    def test_glyph_runs_are_dropped_and_words_kept(self):
+        text = self._run(["--text-only"])
+        self.assertIn("Allegro", text)
+        self.assertIn("p", text)
+        self.assertNotIn("\u0153\u0153", text)
+        self.assertNotIn("ggg", text)
+
+    def test_without_the_flag_every_word_is_listed(self):
+        text = self._run([])
+        self.assertIn("\u0153\u0153", text)
+        self.assertIn("ggg", text)
 
 
 class PlaceCellTrustTest(unittest.TestCase):

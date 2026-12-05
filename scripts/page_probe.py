@@ -23,9 +23,13 @@ Subcommands:
   place     Locate page coordinate(s): system, staff, measure, estimated beat.
   survey    Compact whole-score summary (parts, meters, keys, directions, octave-shifts, tuplets).
   directions    List every <direction> of a MusicXML score with the tick it plays at.
-  events    Print one measure's element stream: cursor position, notes, directions, backups.
+  events    Print one measure's element stream: cursor position, notes, directions, backups
+            (--musicxml: a post-pipeline score; --pages: the merged pre-pipeline page document).
   spanners  List the spanners of an .mscz with the measures and beats they cover.
   tuplets   Count the tuplet ratios an .mscz contains, overall and per measure.
+  ottava-audit  Compare printed 8va/8vb bracket candidates with the score's octave shifts.
+  tuplets-audit  Compare printed tuplet numerals with the tuplets the score holds.
+  mscx      Count requested element tags of an .mscz's .mscx, and show the context of tag matches.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
@@ -62,10 +67,13 @@ from scorepipe.bbox_probe import (  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.core.mscz import MsczArchive  # noqa: E402
+from scorepipe.loader import load_pages  # noqa: E402
 from scorepipe.notation_probe import (  # noqa: E402
+    find_mscx_elements,
     list_directions,
     list_spanners,
     measure_events,
+    mscx_root,
     parse_measure_spec,
     score_survey,
     tuplet_ratios,
@@ -647,7 +655,12 @@ def _cmd_directions(args: argparse.Namespace) -> int:
 
 
 def _cmd_events(args: argparse.Namespace) -> int:
-    doc = Document.load(args.musicxml)
+    if getattr(args, "pages", None):
+        # Patch anchors need the document the pipeline started from: the merged page files, with
+        # the OMR's own element order, before any structural pass rewrote it.
+        doc = load_pages(args.pages).document
+    else:
+        doc = Document.load(args.musicxml)
     try:
         events = measure_events(doc, args.measure)
     except ValueError as error:
@@ -722,6 +735,23 @@ def _cmd_tuplets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mscx(args: argparse.Namespace) -> int:
+    """Element-tag counts of the delivered ``.mscx``, plus the context of the matches ``--find`` names."""
+    tags = [token for token in re.split(r"[,\s]+", args.count or "") if token]
+    if not tags:
+        raise ValueError("--count parsed no element tag; pass e.g. --count Tempo,RehearsalMark")
+    if args.limit < 1:
+        raise ValueError(f"--limit must be at least 1, got {args.limit}")
+    root = mscx_root(args.mscz)
+    counts = Counter(element.tag for element in root.iter())
+    for tag in tags:
+        print(f"{tag:<16} {counts.get(tag, 0)}")
+    if args.find:
+        for row in find_mscx_elements(args.mscz, args.find, limit=args.limit):
+            print(f"{row['tag']}  {row['context']}")
+    return 0
+
+
 def _cmd_notehead_audit(args: argparse.Namespace) -> int:
     report = audit_pdf_noteheads(
         args.pdf,
@@ -765,6 +795,23 @@ def _cmd_notehead_audit(args: argparse.Namespace) -> int:
         print(f"wrote {out}")
     else:
         print(text, end="")
+    emit = getattr(args, "emit_corrections", None)
+    if emit:
+        from scorepipe.notehead_audit import propose_notehead_corrections
+
+        if not args.musicxml:
+            print("error: --emit-corrections needs --musicxml (the chord a notehead joins)")
+            return 1
+        proposal = propose_notehead_corrections(report, args.musicxml)
+        target = Path(emit)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"proposed {len(proposal['corrections'])} correction(s), "
+            f"{len(proposal['needs_crop'])} need a crop -> {target}"
+        )
     return 0
 
 
@@ -997,6 +1044,10 @@ def _cmd_words(args: argparse.Namespace) -> int:
             if bx0 <= cx <= bx1 and by0 <= cy <= by1:
                 filtered.append(row)
         rows = filtered
+    if getattr(args, "text_only", False):
+        from scorepipe.glyph_inventory import is_text_word
+
+        rows = [row for row in rows if is_text_word(row.get("text", ""))]
     if args.json:
         payload = {
             "source": str(args.pdf),
@@ -1146,6 +1197,111 @@ def _place_points(args: argparse.Namespace) -> list[tuple[float, float]]:
     if args.x is None or args.y is None:
         raise ValueError("place needs --bbox, --x with --y, or --points")
     return [(float(args.x), float(args.y))]
+
+
+def _cmd_ottava_audit(args: argparse.Namespace) -> int:
+    """Printed octave brackets versus the score's ``<octave-shift>`` spans."""
+    from scorepipe.ottava_audit import audit_octave_shifts
+
+    report = audit_octave_shifts(
+        args.pdf,
+        args.pages_dir,
+        args.musicxml,
+        dets_dir=args.dets_dir,
+        musicxml_dir=args.musicxml_dir,
+        printed_offset=args.printed_offset,
+    )
+    if args.json:
+        text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [
+            f"octave brackets: {len(report['candidates'])} printed candidate(s), "
+            f"{report['uncovered_count']} uncovered; score has {len(report['score_spans'])} octave shift(s)"
+        ]
+        for row in report["candidates"]:
+            where = f"m{row['start_measure']}" if row.get("start_measure") is not None else "m?"
+            if row.get("end_measure") not in (None, row.get("start_measure")):
+                where += f"-m{row['end_measure']}"
+            state = "covered" if row["covered"] else "UNCOVERED"
+            spans = "".join(
+                f"  {span['subtype']} m{span['start_measure']}-m{span['end_measure']}"
+                for span in row["score_spans"]
+            )
+            lines.append(
+                f"  p{row['page']:02d} {row['side'] or '?':>5}  {where:14s} "
+                f"x {row['x0']:6.1f}..{row['x1']:6.1f}  {state}{spans}"
+            )
+        for page in report["pages"]:
+            if page["layout_ok"] is False:
+                lines.append(f"  p{page['page']:02d}: measure numbers withheld (layout count mismatch)")
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    emit = getattr(args, "emit_patches", None)
+    if emit:
+        from scorepipe.ottava_audit import propose_ottava_patches
+
+        proposal = propose_ottava_patches(report)
+        target = Path(emit)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(
+            f"proposed {len(proposal['patches'])} ottava patch(es), "
+            f"skipped {len(proposal['skipped'])} line(s) -> {target}"
+        )
+    return 0
+
+
+def _cmd_tuplets_audit(args: argparse.Namespace) -> int:
+    """Printed tuplet numerals versus the score's own tuplets."""
+    from scorepipe.tuplet_audit import audit_printed_tuplets
+
+    report = audit_printed_tuplets(
+        args.pdf,
+        args.pages_dir,
+        args.musicxml,
+        dets_dir=args.dets_dir,
+        musicxml_dir=args.musicxml_dir,
+        printed_offset=args.printed_offset,
+    )
+    if args.json:
+        text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    else:
+        lines = [
+            f"tuplet numerals: {len(report['candidates'])} printed, "
+            f"{report['missing_count']} in a measure with no tuplet; "
+            f"score has tuplets in {len(report['tuplet_measures'])} measure(s)"
+        ]
+        if report.get("ignored_count"):
+            lines.append(
+                f"  ignored {report['ignored_count']} numeral(s) outside every system "
+                "(page numbers and other page furniture)"
+            )
+        for row in report["candidates"]:
+            where = f"m{row['measure']}" if row["measure"] is not None else "m?"
+            lines.append(
+                f"  p{row['page']:02d} '{row['text']}' {where:6s} {row['state']:8s} "
+                f"score tuplet notes={row['score_tuplet_notes']}"
+            )
+        for page in report["pages"]:
+            if page["layout_ok"] is False:
+                lines.append(f"  p{page['page']:02d}: measure numbers withheld (layout count mismatch)")
+        text = "\n".join(lines) + "\n"
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"wrote {out}")
+    else:
+        print(text, end="")
+    return 0
 
 
 def _cmd_place(args: argparse.Namespace) -> int:
@@ -1431,6 +1587,42 @@ def main(argv: list[str] | None = None) -> int:
     p_vec.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_vec.set_defaults(func=_cmd_vector_spans)
 
+    p_ott = sub.add_parser(
+        "ottava-audit",
+        help="compare printed 8va/8vb brackets (vector PDF) with the score's own octave shifts",
+    )
+    p_ott.add_argument("--pdf", required=True, help="source PDF (vector export with a text layer)")
+    p_ott.add_argument("--pages-dir", required=True, help="page images directory (agent_facts prepare)")
+    p_ott.add_argument("--musicxml", required=True, help="repaired score.musicxml")
+    p_ott.add_argument("--musicxml-dir", help="per-page OMR MusicXML (measure numbers from the score)")
+    p_ott.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json barline detections")
+    p_ott.add_argument("--printed-offset", type=int, default=0, help="delivered measure minus printed measure")
+    p_ott.add_argument("--json", action="store_true", help="print the report as JSON")
+    p_ott.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_ott.add_argument(
+        "--emit-patches",
+        metavar="PATH",
+        help=(
+            "also write the uncovered brackets as ready 'ottava' patches (a proposal: confirm the "
+            "numeral with a crop before accepting them)"
+        ),
+    )
+    p_ott.set_defaults(func=_cmd_ottava_audit)
+
+    p_tua = sub.add_parser(
+        "tuplets-audit",
+        help="compare printed tuplet numerals (3/5/6/7/9/11/13) with the score's own tuplets",
+    )
+    p_tua.add_argument("--pdf", required=True, help="source PDF (vector export with a text layer)")
+    p_tua.add_argument("--pages-dir", required=True, help="page images directory (agent_facts prepare)")
+    p_tua.add_argument("--musicxml", required=True, help="repaired score.musicxml")
+    p_tua.add_argument("--musicxml-dir", help="per-page OMR MusicXML (measure numbers from the score)")
+    p_tua.add_argument("--dets-dir", help="directory of *_pNN.dets_*.json barline detections")
+    p_tua.add_argument("--printed-offset", type=int, default=0, help="delivered measure minus printed measure")
+    p_tua.add_argument("--json", action="store_true", help="print the report as JSON")
+    p_tua.add_argument("-o", "--output", help="write output to file instead of stdout")
+    p_tua.set_defaults(func=_cmd_tuplets_audit)
+
     p_dir = sub.add_parser("directions", help="list every <direction> of a MusicXML score with the tick it plays at")
     p_dir.add_argument("--musicxml", required=True, help="MusicXML score (merged or a page file)")
     p_dir.add_argument("--measure", help="keep one measure or a range, e.g. 9 or 9-12")
@@ -1439,7 +1631,13 @@ def main(argv: list[str] | None = None) -> int:
     p_dir.set_defaults(func=_cmd_directions)
 
     p_ev = sub.add_parser("events", help="print one measure's element stream: cursor, notes, directions")
-    p_ev.add_argument("--musicxml", required=True, help="MusicXML score (merged or a page file)")
+    ev_src = p_ev.add_mutually_exclusive_group(required=True)
+    ev_src.add_argument("--musicxml", help="MusicXML score (merged, or one page file)")
+    ev_src.add_argument(
+        "--pages",
+        metavar="PAGE_DIR",
+        help="directory of per-page OMR MusicXML: print the merged pre-pipeline page document",
+    )
     p_ev.add_argument("--measure", type=int, required=True, help="1-based measure number")
     p_ev.add_argument("--json", action="store_true", help="print the rows as JSON")
     p_ev.set_defaults(func=_cmd_events)
@@ -1455,9 +1653,28 @@ def main(argv: list[str] | None = None) -> int:
     p_tup.add_argument("--json", action="store_true", help="print the counts as JSON")
     p_tup.set_defaults(func=_cmd_tuplets)
 
+    p_mscx = sub.add_parser(
+        "mscx",
+        help="count element tags of an .mscz's .mscx, and show the context of the matches --find names",
+    )
+    p_mscx.add_argument("--mscz", required=True, help="MuseScore archive (.mscz)")
+    p_mscx.add_argument(
+        "--count",
+        required=True,
+        metavar="TAG[,TAG...]",
+        help="element tags to count, comma/space separated, e.g. Tempo,RehearsalMark",
+    )
+    p_mscx.add_argument(
+        "--find",
+        metavar="SUBSTRING",
+        help="also print up to --limit elements whose tag or directly held text contains this text",
+    )
+    p_mscx.add_argument("--limit", type=int, default=5, help="at most this many --find matches (default 5)")
+    p_mscx.set_defaults(func=_cmd_mscx)
+
     p_nh = sub.add_parser(
         "notehead-audit",
-        help="audit vector-PDF notehead counts (SMuFL & MuseScore 2) optionally against MusicXML",
+        help="audit vector-PDF notehead counts (SMuFL, MuseScore 2, legacy MacRoman music fonts)",
     )
     p_nh.add_argument("--pdf", required=True, help="source PDF")
     p_nh.add_argument("--musicxml", help="optional MusicXML to compare pitched note counts")
@@ -1469,6 +1686,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_nh.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
     p_nh.add_argument("--json", action="store_true", help="print report as JSON")
+    p_nh.add_argument(
+        "--emit-corrections",
+        metavar="PATH",
+        help=(
+            "also write the printed noteheads the OMR never detected as proposed 'add' corrections "
+            "(chord members only: a notehead whose duration cannot be read stays in needs_crop)"
+        ),
+    )
     p_nh.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_nh.set_defaults(func=_cmd_notehead_audit)
 
@@ -1511,6 +1736,14 @@ def main(argv: list[str] | None = None) -> int:
     p_words.add_argument("--page", type=int, help="1-based page number (default: all pages)")
     p_words.add_argument("--bbox", nargs="+", metavar="COORD", help="filter by PDF-point box X0 Y0 X1 Y1")
     p_words.add_argument("--pdftotext", help="path to poppler's pdftotext (default: PATH)")
+    p_words.add_argument(
+        "--text-only",
+        action="store_true",
+        help=(
+            "drop the tokens a music font leaks into the text layer (noteheads, stems, beaming "
+            "bars) and single letters; keep words and the p/f dynamics"
+        ),
+    )
     p_words.add_argument("--json", action="store_true", help="print the word list as JSON")
     p_words.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_words.set_defaults(func=_cmd_words)
