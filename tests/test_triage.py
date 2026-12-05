@@ -57,6 +57,46 @@ def test_parse_measure_list():
     assert parse_measure_list(None) == []
 
 
+def test_one_unverified_page_does_not_wipe_the_render_crops(monkeypatch):
+    """``measure: None`` on one page used to raise ``int(None)`` and clear the whole atlas."""
+    from scorepipe import triage as triage_module
+    from scorepipe.proof_sheet import svg as svg_module
+
+    atlas = {
+        "render_dir": "/tmp/render",
+        "pages": [{"page": 1, "count_ok": True}, {"page": 2, "count_ok": False}],
+        "measures": [
+            {"measure": 1, "page": 1, "image": "p1.png", "bbox_px": [0, 0, 10, 10]},
+            {"measure": None, "unverified_measure": 2, "page": 1, "image": "p1.png"},
+            {"measure": None, "unverified_measure": 5, "page": 2, "image": "p2.png"},
+            {"measure": 6, "page": 2, "image": "p2.png", "bbox_px": [0, 0, 10, 10]},
+        ],
+    }
+    monkeypatch.setattr(svg_module, "render_atlas", lambda _render_dir: atlas)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        index, notes = triage_module._render_atlas_index(Path(tmp))
+
+    assert sorted(index) == [1, 6], "the trustworthy measures must still be indexed"
+    assert len(notes) == 1
+    assert "page(s) 1, 2" in notes[0], notes
+
+
+def test_the_atlas_index_survives_a_render_that_cannot_be_read(monkeypatch):
+    from scorepipe import triage as triage_module
+    from scorepipe.proof_sheet import svg as svg_module
+
+    def boom(_render_dir):
+        raise RuntimeError("no svg beside the render")
+
+    monkeypatch.setattr(svg_module, "render_atlas", boom)
+    with tempfile.TemporaryDirectory() as tmp:
+        index, notes = triage_module._render_atlas_index(Path(tmp))
+
+    assert index == {}
+    assert notes and "unavailable" in notes[0]
+
+
 def test_collect_and_build_triage_packets():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

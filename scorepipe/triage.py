@@ -311,6 +311,45 @@ def _page_layout_index(
     return cell_index, measure_to_page
 
 
+def _render_atlas_index(render_dir) -> tuple[dict[int, dict], list[str]]:
+    """``measure -> delivered-render crop``, plus the pages whose bars could not be numbered.
+
+    A page whose barline count disagrees with its page MusicXML reports ``measure: None`` (the
+    running number would be a guess).  ``int(None)`` used to raise inside the loop, and the handler
+    around it then threw away *every* crop of the score, so one dubious page silently downgraded
+    the whole packet set to sheet-panel crops with no record of why.
+    """
+    index: dict[int, dict] = {}
+    notes: list[str] = []
+    if render_dir is None or not Path(render_dir).is_dir():
+        return index, notes
+    try:
+        from .proof_sheet.svg import render_atlas
+
+        atlas = render_atlas(render_dir)
+    except Exception as error:  # noqa: BLE001 - optional render crop falls back to sheet panels
+        return index, [f"render atlas unavailable ({error}); crops fall back to the sheet panels"]
+    unverified: set[int] = set()
+    for row in atlas.get("measures") or []:
+        measure = row.get("measure")
+        if measure is None:
+            page = row.get("page")
+            if page is not None:
+                unverified.add(int(page))
+            continue
+        try:
+            index[int(measure)] = row
+        except (TypeError, ValueError):
+            continue
+    if unverified:
+        pages = ", ".join(str(page) for page in sorted(unverified))
+        notes.append(
+            f"render page(s) {pages}: the SVG barline count does not match the page MusicXML, so "
+            "those measures are unnumbered and their crops come from the sheet panels"
+        )
+    return index, notes
+
+
 def build_triage_packets(
     musicxml_path: str | Path,
     outdir: str | Path,
@@ -378,16 +417,7 @@ def build_triage_packets(
         dpi=dpi,
     )
 
-    atlas_by_measure: dict[int, dict] = {}
-    if render_dir is not None and Path(render_dir).is_dir():
-        try:
-            from .proof_sheet.svg import render_atlas
-
-            atlas = render_atlas(render_dir)
-            for row in atlas.get("measures") or []:
-                atlas_by_measure[int(row["measure"])] = row
-        except Exception:  # noqa: BLE001 - optional render crop falls back to sheet panels
-            atlas_by_measure = {}
+    atlas_by_measure, atlas_notes = _render_atlas_index(render_dir)
 
     packets_summary: list[dict] = []
     width_digits = max(3, len(str(max(total_measures, 1))))
@@ -497,6 +527,7 @@ def build_triage_packets(
         "flagged_count": len(packets_summary),
         "flagged_ratio": round(len(packets_summary) / total_measures, 4) if total_measures else 0.0,
         "printed_offset": printed_offset,
+        "render_atlas": {"measures_indexed": len(atlas_by_measure), "notes": atlas_notes},
         "packets": packets_summary,
     }
     (outdir / "manifest.json").write_text(
