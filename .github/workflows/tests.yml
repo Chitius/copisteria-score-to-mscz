@@ -33,4 +33,13 @@ jobs:
       - name: Lint
         run: ruff check scorepipe scripts tests
       - name: Run tests
-        run: python -m pytest tests -q
+        shell: bash
+        run: |
+          python -m pytest tests -q 2>&1 | tee pytest.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # A failed job's log is readable only by admins, but check-run annotations are public:
+            # naming the failing tests here is what makes a red run diagnosable from outside.
+            grep -E "^(FAILED|ERROR) " pytest.log | sed 's/^/::error title=pytest::/' || true
+          fi
+          exit "$status"
