@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,10 @@ from scorepipe.glyph_inventory import (
     is_text_word,
     parse_words,
 )
+
+#: These two tests read a real PDF through the system pdftotext, like the MuseScore-dependent
+#: tests they skip when their tool is absent: a runner without poppler must not read as a bug.
+POPPLER = shutil.which("pdftotext") is not None
 
 BBOX = (
     "<html><body><page width=\"595\" height=\"842\">"
@@ -94,6 +99,7 @@ class GlyphInventoryTest(unittest.TestCase):
         # the numeral's second <use> at the same x lies far below its box and is not its glyph
         self.assertEqual(words[4]["baselines"], [140.0])
 
+    @unittest.skipUnless(POPPLER, "pdftotext (poppler) is not installed")
     def test_report_positions_the_rare_glyphs_and_only_counts_the_common_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             pdf = Path(tmp) / "score.pdf"
@@ -118,6 +124,7 @@ class GlyphInventoryTest(unittest.TestCase):
         self.assertEqual(len(explicit["positions"]), 2)
         self.assertNotIn("baselines", counted_only["positions"][0])
 
+    @unittest.skipUnless(POPPLER, "pdftotext (poppler) is not installed")
     def test_cli_writes_text_or_json(self):
         import contextlib
         import io

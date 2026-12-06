@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -621,6 +622,10 @@ class PlaceCellTrustTest(unittest.TestCase):
         self.assertIsNone(payload["cell_warning"])
 
 
+#: pdftotext decides whether the CLI reaches its own checks or stops at "tool not found".
+POPPLER = shutil.which("pdftotext") is not None
+
+
 class PageProbeCommandLineContractTest(unittest.TestCase):
     """The traps that used to cost a full round trip each.
 
@@ -827,6 +832,7 @@ class PageProbeCommandLineContractTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("--page", res.stderr)
 
+    @unittest.skipUnless(POPPLER, "pdftotext (poppler) is not installed")
     def test_an_output_file_named_like_a_command_does_not_redirect_the_injection(self):
         """``-o survey`` names a file; the subcommand is still the first bare token after it."""
         with tempfile.TemporaryDirectory() as tmp:
