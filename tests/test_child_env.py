@@ -20,7 +20,7 @@ from scorepipe.core.process import _python_child_env, run_tool
 
 class PythonChildEnvTest(unittest.TestCase):
     def test_a_python_interpreter_gets_utf8_stdio(self):
-        env = _python_child_env(["C:/omr/.venv-copisteria/Scripts/python.exe", "-m", "copisteria.pipeline"])
+        env = _python_child_env(["python.exe", "-m", "copisteria.pipeline"])
         self.assertIsNotNone(env)
         self.assertEqual(env["PYTHONUTF8"], "1")
         self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
@@ -30,9 +30,13 @@ class PythonChildEnvTest(unittest.TestCase):
             env = _python_child_env(["python3", "-c", "pass"])
         self.assertEqual(env["SOME_TEST_VAR"], "kept")
 
+    def test_a_venv_interpreter_is_recognised_by_its_basename(self):
+        env = _python_child_env(["path/to/.venv-copisteria/Scripts/python.exe", "-m", "x"])
+        self.assertEqual(env["PYTHONUTF8"], "1")
+
     def test_other_tools_keep_their_own_environment(self):
-        self.assertIsNone(_python_child_env(["C:/poppler/pdftoppm.exe", "-png"]))
-        self.assertIsNone(_python_child_env(["C:/Program Files/MuseScore 4/bin/MuseScore4.exe", "-o"]))
+        self.assertIsNone(_python_child_env(["pdftoppm.exe", "-png"]))
+        self.assertIsNone(_python_child_env(["MuseScore4.exe", "-o"]))
         self.assertIsNone(_python_child_env([]))
 
 

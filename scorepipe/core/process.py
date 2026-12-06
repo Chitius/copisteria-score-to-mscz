@@ -64,7 +64,7 @@ def _python_child_env(command: list[str]) -> dict[str, str] | None:
     """The environment for a Python child, or ``None`` for every other tool.
 
     Only interpreters are touched: poppler and MuseScore have their own environment contract and
-    never print our paths, so their calls stay byte-identical.
+    never print the pipeline's paths, so their calls stay byte-identical.
     """
     if not command:
         return None

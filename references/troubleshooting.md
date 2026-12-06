@@ -71,20 +71,20 @@ There is no single-bar command yet; the existing probes compose into one. Point 
 the same measure before believing any of them:
 
 ```bash
-# delivered side: the exact box of measure 68 in the proof sheets' paginated render
+# delivered side: the exact box of measure N in the proof sheets' paginated render
 python scripts/page_probe.py crop --render-dir review/score/review/sheets/_render/_score \
-  --measure 68 --zoom 3 -o bar-render.png
+  --measure 30 --zoom 3 -o bar-render.png
 
 # scan side: which cell of which page that measure is, and what the reader found there
-python scripts/page_probe.py measures --pages-dir review/facts --page 5 \
+python scripts/page_probe.py measures --pages-dir review/facts --page 2 \
   --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria \
   --pdf score.pdf --printed-offset 0
-python scripts/page_probe.py notes --dets-dir out/score/work/pages --page 5 \
-  --bbox "289,352,570,440" --bbox-space pdf-points --cls-prefix all --json
+python scripts/page_probe.py notes --dets-dir out/score/work/pages --page 2 \
+  --bbox "100,200,400,260" --bbox-space pdf-points --cls-prefix all --json
 
 # what the delivery actually holds there
-python scripts/page_probe.py events --musicxml review/score/score.musicxml --measure 68
-python scripts/page_probe.py excerpt --musicxml review/score/score.musicxml --measures 68
+python scripts/page_probe.py events --musicxml review/score/score.musicxml --measure 30
+python scripts/page_probe.py excerpt --musicxml review/score/score.musicxml --measures 30
 ```
 
 `notes` lists the printed noteheads with their boxes and `events` the delivered onsets; two images of
@@ -112,11 +112,10 @@ a notehead's detected `cy` that is the whole arithmetic:
 
 Two traps make this go wrong when it is done by eye instead:
 
-- **a barline box is not the staff.** The detection box around a barline is a stroke box and runs a
-  little past the staff at both ends (20.7 pt tall against the staff's 20.2 pt on one measured page),
-  so a pitch derived from it lands half a step out. `staff_lines_pt` or a `crop --staff-guides`
-  overlay (its colours are labelled `L5`..`L1` at the left edge) are the two sources that describe
-  the lines themselves.
+- **a barline box is not the staff.** The detection box around a barline is a stroke box and runs
+  half a point or so past the staff at each end, so a pitch derived from its span lands half a step
+  out. `staff_lines_pt` or a `crop --staff-guides` overlay (its colours are labelled `L5`..`L1` at
+  the left edge) are the two sources that describe the lines themselves.
 - **the line positions say nothing about accidentals.** They give the pitch under the key signature;
   a printed sharp, flat or natural is a separate `accid_*` detection in the same band. A run that
   reads D from the lines and ignores the sharp printed beside it writes D instead of D#.
