@@ -46,7 +46,7 @@ python scripts/preflight.py --save env.local.json
 #    发声不变；否则这类 tuplet 在 1/48 栅格上无法表达，tuplet patch 会被拒收。
 #    合并后会打印两类 warning，含义不同：「need a grid divisible by N」= 栅格太粗，照建议加 --divisions；
 #    「the OMR reading's ... tuplet durations do not add up」= 读者自己的时值就不自洽，加栅格无效，
-#    这一小节要用 measure-replace / span-replace 修（-device cuda 在 CPU-only 的 torch 上会在抽页后
+#    这一小节要用 measure-replace / span-replace 修（--device cuda 在 CPU-only 的 torch 上要到抽页后
 #    才失败；现在会在抽页前直接报错并说明是哪个解释器没有 CUDA）。
 python scripts/convert.py "score.pdf" --env env.local.json --outdir "out/score" \
   --title "标题" [--subtitle "副题"] --composer "作曲"

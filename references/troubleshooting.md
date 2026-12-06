@@ -137,7 +137,7 @@ Two traps make this go wrong when it is done by eye instead:
 
 ```json
 {"page": 1, "dpi": 300.0, "bbox_space": "pdf-points",
- "anchors": [{"line": [109.3, 569.4, 167.9], "side": "above"}]}
+ "anchors": [{"line": [100.0, 500.0, 72.5], "side": "above"}]}
 ```
 
 `line` is `[x0, x1, y]` — start x, end x, y, in PDF points, *not* `[x0, y0, x1]`. The y sits just
