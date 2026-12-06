@@ -34,7 +34,9 @@ from .proof_sheet.geometry import (
     detect_rows,
     ink_crop_box,
     ink_mask,
+    level_mask,
     staff_bands,
+    unshear_box,
 )
 from .proof_sheet.models import _numpy
 
@@ -138,12 +140,29 @@ def page_cells(
             detections = _scaled_detections(
                 dets_path, (origin_x, origin_y), image.width / float(width)
             )
-    rows, systems, _ = detect_rows(crop, detections)
+    # One levelling decision for the whole page: the systems, the staff bands and the query
+    # normalisation in :func:`locate` must all use the same shear, or a cell and the staff it sits
+    # on disagree by the page's drift.
     ink, mask_scale = ink_mask(crop)
-    bands = [
-        (round(top * mask_scale) + origin_y, round(bottom * mask_scale) + origin_y)
-        for top, bottom in staff_bands(ink, ink.shape[1])
-    ]
+    levelled, shear, pad = level_mask(ink)
+    rows, systems, _ = detect_rows(crop, detections, skew=shear)
+    # The bands come from the *levelled* mask, exactly like the systems above, so ``staves`` is
+    # the printed staff count instead of 0 on a scan that is a little rotated.  Two lists are
+    # kept: ``bands`` is the upright hull of every staff (a superset, what a mark can belong to)
+    # and ``levelled`` is the exact band at ``x = origin`` in the sheared frame, which
+    # :func:`locate` compares against after normalising the query point.
+    raw_bands = staff_bands(levelled, levelled.shape[1])
+    bands = []
+    levelled_bands = []
+    for top, bottom in raw_bands:
+        _x0, y0, _x1, y1 = unshear_box((0, top, ink.shape[1] - 1, bottom), shear, pad)
+        bands.append((round(y0 * mask_scale) + origin_y, round(y1 * mask_scale) + origin_y))
+        levelled_bands.append(
+            (
+                round((top - pad) * mask_scale) + origin_y,
+                round((bottom - pad) * mask_scale) + origin_y,
+            )
+        )
 
     warnings: list[str] = []
     inferred_flat: set[int] = set()
@@ -174,6 +193,9 @@ def page_cells(
     for index, ((top, bottom), cells) in enumerate(zip(systems, rows), start=1):
         top_px, bottom_px = top + origin_y, bottom + origin_y
         staves = [band for band in bands if top_px - 4 <= band[0] and band[1] <= bottom_px + 4]
+        levelled_staves = [
+            band for band in levelled_bands if top_px - 4 <= band[0] and band[1] <= bottom_px + 4
+        ]
         entry_cells: list[dict] = []
         for x0, y0, x1, y1 in cells:
             record = {
@@ -191,24 +213,25 @@ def page_cells(
             numbered.append(record)
             entry_cells.append(record)
             measure += 1
-        system_rows.append(
-            {
-                "system": index,
-                "bbox_px": [origin_x, top_px, origin_x + crop.width, bottom_px],
-                "bbox_pt": [
-                    round(origin_x / points, 2),
-                    round(top_px / points, 2),
-                    round((origin_x + crop.width) / points, 2),
-                    round(bottom_px / points, 2),
-                ],
-                "staves": len(staves),
-                "staff_bands_px": [list(band) for band in staves],
-                "measures": [entry_cells[0]["measure"], entry_cells[-1]["measure"]]
-                if entry_cells
-                else None,
-                "cells": entry_cells,
-            }
-        )
+        system_row = {
+            "system": index,
+            "bbox_px": [origin_x, top_px, origin_x + crop.width, bottom_px],
+            "bbox_pt": [
+                round(origin_x / points, 2),
+                round(top_px / points, 2),
+                round((origin_x + crop.width) / points, 2),
+                round(bottom_px / points, 2),
+            ],
+            "staves": len(staves),
+            "staff_bands_px": [list(band) for band in staves],
+            "measures": [entry_cells[0]["measure"], entry_cells[-1]["measure"]]
+            if entry_cells
+            else None,
+            "cells": entry_cells,
+        }
+        if shear:
+            system_row["staff_bands_leveled_px"] = [list(band) for band in levelled_staves]
+        system_rows.append(system_row)
     if not numbered:
         warnings.append("no staff system was detected on this page")
     if expected is not None and len(numbered) != expected:
@@ -216,7 +239,7 @@ def page_cells(
             f"detected {len(numbered)} measure cell(s) but the page MusicXML declares {expected}; "
             "measure numbers after the first system whose count differs may be shifted"
         )
-    return {
+    layout = {
         "image": str(image_path),
         "width_px": image.width,
         "height_px": image.height,
@@ -228,6 +251,16 @@ def page_cells(
         "systems": system_rows,
         "warnings": warnings,
     }
+    if shear:
+        # Where the page's own level frame is: :func:`locate` normalises a query point with it, so
+        # a mark far to the right is compared against its own staff line and not the page's drift.
+        layout["deskew"] = {
+            "shear": round(shear, 6),
+            "pad_px": int(pad),
+            "origin_px": [origin_x, origin_y],
+            "scale": round(mask_scale, 6),
+        }
+    return layout
 
 
 def locate(
@@ -248,11 +281,21 @@ def locate(
     ``"below"`` for one printed under it, and the other neighbour is dropped.  ``box_right`` is
     the right edge of the box ``x``/``y`` came from, when there is one: a mark whose box ends
     just before a barline anchors to the bar that barline starts.
+
+    On a page that had to be levelled (:func:`scorepipe.proof_sheet.geometry.estimate_skew`) the
+    point is sheared into the page's own level frame first, so a mark printed far to the right is
+    compared against the staff line it actually sits on instead of the drift accumulated from the
+    left edge.
     """
     if bbox_space not in ("pdf-points", "image-px"):
         raise ValueError(f"unsupported bbox_space {bbox_space!r}")
     factor = px_per_pt(layout["dpi"]) if bbox_space == "pdf-points" else 1.0
     px, py = x * factor, y * factor
+    deskew = layout.get("deskew") or {}
+    shear = float(deskew.get("shear") or 0.0)
+    if shear:
+        origin_x = float((deskew.get("origin_px") or [0.0])[0])
+        py = py - shear * (px - origin_x)
     systems = layout["systems"]
     if not systems:
         return {"inside": False, "system": None, "measure": None, "reason": "no system detected"}
@@ -284,7 +327,9 @@ def locate(
                 between = below[0]
     left, top, right, bottom = system["bbox_px"]
 
-    staff_index, staff_relation = _staff_position(py, system.get("staff_bands_px") or [])
+    staff_index, staff_relation = _staff_position(
+        py, system.get("staff_bands_leveled_px") or system.get("staff_bands_px") or []
+    )
 
     cells = system["cells"]
     cell, inside_x, anchor = None, False, None

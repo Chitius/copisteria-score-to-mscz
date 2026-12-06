@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Iterable, Sequence
 
 from ..core.ink import PAGE_INK, ROW_INK
@@ -26,6 +27,136 @@ def ink_mask(image, max_width: int = DETECT_WIDTH):
         scale = max_width / image.width
         image = image.resize((max_width, max(1, round(image.height * scale))), Image.LANCZOS)
     return numpy.asarray(image.convert("L")) < PAGE_INK, 1.0 / scale
+
+
+#: A page whose staff lines are not level needs this much shear before the row-ink bands can see
+#: them.  ``staff_bands`` wants one row to be ink across 45% of the page, and a staff line tilted
+#: by ``a`` degrees leaves each row only ``thickness / tan(a)`` pixels of it: at 0.75 degrees a
+#: 1500 px mask walks ~20 px, so no row ever reaches the threshold (measured on a real 300 dpi
+#: scan: ``page_probe.py measures`` reported 0 systems and the proof sheets could not tint 9 of
+#: its 20 pages).  Below ``MIN_SKEW`` the page is level enough to leave untouched.
+MIN_SKEW = 0.0015
+MAX_SKEW_DEG = 3.0
+
+
+def _shrink(ink, factor: int):
+    """Block-max downsample: a one-pixel staff line survives it, unlike an average."""
+    if factor <= 1:
+        return ink
+    height, width = ink.shape
+    height -= height % factor
+    width -= width % factor
+    if not height or not width:
+        return ink
+    block = ink[:height, :width].reshape(height // factor, factor, width // factor, factor)
+    return block.any(axis=(1, 3))
+
+
+def _shear_row_sums(ink, shear: float):
+    """Row ink sums after moving column ``x`` by ``round(shear * x)`` rows (no resampling)."""
+    numpy = _numpy()
+    height, width = ink.shape
+    offsets = numpy.rint(shear * numpy.arange(width, dtype=numpy.float64)).astype(numpy.int64)
+    rows = numpy.arange(height, dtype=numpy.int64)[:, None] - offsets[None, :]
+    valid = (rows >= 0) & (rows < height)
+    weights = ink[valid].astype(numpy.float64)
+    return numpy.bincount(rows[valid], weights=weights, minlength=height)
+
+
+def estimate_skew(
+    ink, *, max_deg: float = MAX_SKEW_DEG, coarse_deg: float = 0.25, fine_deg: float = 0.05
+) -> float:
+    """The shear that levels the page, as ``y = shear * x``; ``0.0`` when it is level enough.
+
+    The score is how concentrated the row ink becomes: a level staff line puts all of its ink in
+    one row, a tilted one spreads it over ``thickness / tan(a)`` rows, so the squared row sums peak
+    at the angle that levels the staves.  Searched coarse to fine on a downscaled mask (a staff
+    line survives ``_shrink``), and reported as ``0.0`` unless the level page is beaten by 2 %,
+    which keeps a page with no staff lines from inventing an angle.
+    """
+    if ink.size == 0 or ink.shape[0] < 8 or ink.shape[1] < 8:
+        return 0.0
+    small = _shrink(ink, 2 if ink.shape[1] > 700 else 1)
+    if small.shape[0] < 8:
+        return 0.0
+
+    def score(shear: float) -> float:
+        counts = _shear_row_sums(small, shear)
+        total = float(counts.sum())
+        return float((counts ** 2).sum()) / (total * total) if total else 0.0
+
+    base = score(0.0)
+    best, best_score = 0.0, base
+    steps = max(1, int(round(max_deg / coarse_deg)))
+    for index in range(-steps, steps + 1):
+        shear = math.tan(math.radians(index * coarse_deg))
+        value = score(shear)
+        if value > best_score:
+            best, best_score = shear, value
+    if best == 0.0:
+        return 0.0
+    centre_deg = math.degrees(math.atan(best))
+    fine_steps = max(1, int(round(coarse_deg / fine_deg)))
+    for index in range(-fine_steps, fine_steps + 1):
+        shear = math.tan(math.radians(centre_deg + index * fine_deg))
+        value = score(shear)
+        if value > best_score:
+            best, best_score = shear, value
+    if best_score <= base * 1.02 or abs(best) < MIN_SKEW:
+        return 0.0
+    return best
+
+
+def level_mask(ink):
+    """The mask to measure on, the shear that produced it, and its padding.
+
+    Levelling is applied **only when it actually uncovers more staves than the row test finds on
+    the raw page**.  That is what keeps the fix from changing anything on a page that was already
+    readable: a level page estimates 0, a page tilted by a tenth of a degree gains no band and
+    keeps its old geometry, and a small system crop (298 px wide, where a wrong estimate smears a
+    one-pixel line across the 45 % row test) is left alone instead of losing the one band it had.
+    """
+    shear = estimate_skew(ink)
+    if not shear:
+        return ink, 0.0, 0
+    levelled, pad = shear_mask(ink, shear)
+    if len(staff_bands(levelled, levelled.shape[1])) <= len(staff_bands(ink, ink.shape[1])):
+        return ink, 0.0, 0
+    return levelled, shear, pad
+
+
+def shear_mask(ink, shear: float):
+    """Level a mask by a vertical shear; returns the mask and the padding added on top.
+
+    Column ``x`` moves by ``round(shear * x)`` rows; the returned padding keeps the page whole
+    and the caller can map a result back with :func:`unshear_box`.  A shear is exact here (integer
+    row shifts, no resampling of the ink test): the band and barline tests only need the rows
+    aligned, not the glyphs interpolated.
+    """
+    numpy = _numpy()
+    height, width = ink.shape
+    if not shear:
+        return ink, 0
+    offsets = numpy.rint(shear * numpy.arange(width, dtype=numpy.float64)).astype(numpy.int64)
+    pad = int(numpy.abs(offsets).max()) + 1
+    out = numpy.zeros((height + 2 * pad, width), dtype=bool)
+    for x in range(width):
+        start = pad - int(offsets[x])
+        out[start : start + height, x] = ink[:, x]
+    return out, pad
+
+
+def unshear_box(box, shear: float, pad: int) -> tuple[float, float, float, float]:
+    """The upright box that holds a sheared ``(x0, y0, x1, y1)`` box over its own x range.
+
+    A sheared box is a parallelogram; callers promise upright boxes (system bands, tinted cells),
+    so this returns their bounding hull -- never smaller than the music, at most ``shear * width``
+    taller.  With ``shear``/``pad`` at 0 it is the identity.
+    """
+    x0, y0, x1, y1 = box
+    left, right = shear * x0, shear * x1
+    low, high = (left, right) if left <= right else (right, left)
+    return (x0, y0 - pad + low, x1, y1 - pad + high)
 
 
 def _group_consecutive_rows(rows) -> list[list[int]]:
@@ -371,18 +502,45 @@ def detect_rows(
     max_width: int = DETECT_WIDTH,
     *,
     narrow_filter: bool = False,
+    deskew: bool = True,
+    skew: float | None = None,
 ) -> tuple[list[list[tuple[int, int, int, int]]], list[tuple[int, int]], float]:
-    """Measure cells per system (image coordinates), the systems, and the mask-to-image scale."""
+    """Measure cells per system (image coordinates), the systems, and the mask-to-image scale.
+
+    A slightly rotated scan first has its staff lines levelled (:func:`estimate_skew`,
+    :func:`shear_mask`), because the row-ink test cannot see a line that walks across the page;
+    every box this function returns is sheared back to image coordinates
+    (:func:`unshear_box`), so callers keep working in the page's own space.  A level page takes
+    the exact same path as before: the shear is 0 and the padding is 0.
+
+    ``skew`` lets a caller that already levelled the mask pass its own estimate, so a page is not
+    measured twice; ``None`` estimates it here (and only keeps the shear when it uncovers more
+    staves, see :func:`level_mask`).
+    """
     ink, mask_to_image = ink_mask(image, max_width)
+    shear, pad = 0.0, 0
+    if deskew:
+        if skew is None:
+            ink, shear, pad = level_mask(ink)
+        else:
+            shear = float(skew)
+            if shear:
+                ink, pad = shear_mask(ink, shear)
     bands = staff_bands(ink, ink.shape[1])
     systems = systems_from_ink(ink, bands)
     scale = mask_to_image
-    systems_scaled = [tuple(round(value * scale) for value in system) for system in systems]
+    # The bars are read in the levelled mask, but the detections and every caller live in image
+    # space, so the bands are sheared back before either branch uses them.
+    upright = []
+    for top, bottom in systems:
+        _x0, y0, _x1, y1 = unshear_box((0, top, ink.shape[1] - 1, bottom), shear, pad)
+        upright.append((y0, y1))
+    systems_scaled = [tuple(round(value * scale) for value in band) for band in upright]
     if detections:
         # The detections are the reader's own barlines: use them *instead of* the ink guess, not
         # merged with it.  Merging double-counts every stem the ink test happens to like (measured:
         # 32 -> 37 cells on one page, which then fails the count check for the wrong reason).
-        rows = barline_columns_from_dets(detections, systems, scale)
+        rows = barline_columns_from_dets(detections, upright, scale)
         cells = [
             _cells_from_barlines(xs, top, bottom, narrow_filter=narrow_filter)
             for (top, bottom), xs in zip(systems_scaled, rows)
@@ -395,12 +553,13 @@ def detect_rows(
         # ``DETECT_WIDTH / image.width`` share of the page.
         cells = [
             [
-                (round(x0 * scale), round(y0 * scale), round(x1 * scale), round(y1 * scale))
-                for (x0, y0, x1, y1) in row
+                tuple(round(value * scale) for value in unshear_box(cell, shear, pad))
+                for cell in row
             ]
             for row in measure_cells(ink, systems, narrow_filter=narrow_filter)
         ]
     return cells, systems_scaled, scale
+
 
 
 def detect_measures(
