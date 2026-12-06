@@ -31,12 +31,12 @@ CHANGE_WEIGHT = {
 }
 
 COLOURS = {
-    "changed": (214, 39, 40),
-    "existence": (255, 165, 0),
-    "attribute": (255, 196, 0),
+    "existence": (214, 39, 40),
+    "changed": (245, 158, 11),
+    "attribute": (234, 179, 8),
     "low": (120, 170, 220),
 }
-KINDS = ("changed", "existence", "attribute", "low")
+KINDS = ("existence", "changed", "attribute", "low")
 
 
 def _probability(value) -> float | None:
@@ -110,14 +110,15 @@ def summarise(token: dict) -> dict:
 def classify(score: float, reasons: Sequence[dict]) -> str:
     """Name *why* a symbol is suspect; the order of the tests is the precedence.
 
-    ``changed`` is a real override (the reader's own choice differed from the final one).  A low
-    probability on an unchanged attribute is *not* an override -- the old skill keyed on "a ``det``
-    value exists", which made every low-probability attribute red and left the amber class empty.
+    ``existence`` (red) comes first because an uncertain symbol detection is far more likely to
+    be a missing or hallucinated mark than a routine context rewrite (e.g. voice/dot
+    reassignment, which the context transformer usually gets right).  ``changed`` (amber-orange)
+    marks any real override where the reader's final value differed from the detector's choice.
     """
-    if any(reason.get("changed") for reason in reasons):
-        return "changed"
     if any(reason["head"] == "real" for reason in reasons):
         return "existence"
+    if any(reason.get("changed") for reason in reasons):
+        return "changed"
     if score >= 2.0:
         return "attribute"
     return "low"

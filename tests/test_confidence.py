@@ -42,16 +42,27 @@ def page(path: Path, size: tuple[int, int] = (600, 400)) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_a_context_change_is_the_red_class():
+def test_a_context_change_is_the_amber_class():
     token = {"cls": {"det": "note", "v": "rest", "p": 0.999, "ev": 2.0}}
     result = confidence.summarise(token)
     assert result["score"] >= confidence.CHANGE_WEIGHT["cls"], result
     assert confidence.classify(result["score"], result["reasons"]) == "changed"
+    assert confidence.COLOURS["changed"] == (245, 158, 11)
 
 
-def test_an_ambiguous_existence_is_the_orange_class():
+def test_an_ambiguous_existence_is_the_red_class():
     result = confidence.summarise({"real": {"p": 0.5, "det": 0.5, "ev": 0.0}})
     assert result["score"] == 2.0, result
+    assert confidence.classify(result["score"], result["reasons"]) == "existence"
+    assert confidence.COLOURS["existence"] == (214, 39, 40)
+
+
+def test_existence_doubt_takes_precedence_over_context_change():
+    token = {
+        "real": {"p": 0.5, "det": 0.2, "ev": 0.3},
+        "voice": {"det": 1, "v": 2, "p": 0.7},
+    }
+    result = confidence.summarise(token)
     assert confidence.classify(result["score"], result["reasons"]) == "existence"
 
 

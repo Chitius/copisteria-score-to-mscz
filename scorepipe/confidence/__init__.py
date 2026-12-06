@@ -10,13 +10,14 @@ Two rules keep this honest:
 
 * the score orders a human's attention, it is not a calibrated error probability;
 * a context override is not an error.  The context usually repairs the detector, so an override
-  means "worth checking", not "wrong".  That is why the red class is named ``changed`` and not
-  ``bad``.
+  means "worth checking", not "wrong".  That is why the amber-orange class is named ``changed``
+  and not ``bad``, while uncertain symbol detection (``existence``) takes the top-priority red
+  class.
 
-The colours are stable across pages so a reader learns them once: red ``changed`` (the context
-rewrote the detector's choice), orange ``existence`` (the reader was unsure the symbol is there
-at all), amber ``attribute`` (an attribute probability is low), blue ``low`` (read normally, kept
-only as a position reference).
+The colours are stable across pages so a reader learns them once: red ``existence`` (the reader
+was unsure the symbol is there at all), amber-orange ``changed`` (the context rewrote the
+detector's choice), yellow ``attribute`` (an attribute probability is low), blue ``low`` (read
+normally, kept only as a position reference).
 """
 
 from __future__ import annotations
