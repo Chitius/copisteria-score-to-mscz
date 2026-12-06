@@ -18,6 +18,7 @@ nothing here converts a coordinate space or filters a word.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from xml.etree import ElementTree
 
@@ -72,14 +73,27 @@ def _bbox_word(element: ElementTree.Element, page: int) -> BboxWord | None:
     return BboxWord(page, element.text or "", x0, y0, x1, y1)
 
 
+#: Characters XML 1.0 forbids outright.  ``pdftotext`` copies whatever the text layer holds, and a
+#: LilyPond export carries glyphs whose character codes are control bytes (``\x07`` inside a
+#: music-font run), which makes its XHTML ill-formed: ``ElementTree`` then rejects the whole page.
+_ILLEGAL_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml_safe(xml: str) -> str:
+    """``xml`` with the characters XML cannot carry removed (a control byte carries no text)."""
+    return _ILLEGAL_XML.sub("", xml)
+
+
 def _document(xml: str) -> ElementTree.Element:
     """The document element of ``xml``, tolerating a bare sequence of ``<page>`` fragments.
 
     ``pdftotext`` writes one well-formed XHTML document, but these probes are also handed a
     fragment: a report built page by page, or a fixture that is just ``<page>..</page>`` repeated.
     A fragment has no single root, so it is wrapped in one rather than rejected -- the regexes this
-    reader replaces accepted that shape too.
+    reader replaces accepted that shape too.  Characters XML 1.0 forbids are dropped first: some
+    exports put raw control bytes in the text layer, and one of them is enough to lose the page.
     """
+    xml = _xml_safe(xml)
     try:
         return ElementTree.fromstring(xml)
     except ElementTree.ParseError:

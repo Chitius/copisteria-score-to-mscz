@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from scorepipe import copisteria
+from scorepipe.omr_hooks.octaves import sidecar_path
 from scripts import convert as convert_script
 from scripts import preflight as preflight_script
 from support import write_at
@@ -331,6 +332,46 @@ class CopisteriaAdapterTest(unittest.TestCase):
             self.assertFalse(musicxml_names["MuseScore 4"].required)
             self.assertTrue(musicxml_names["pdfinfo"].required)
             self.assertTrue(musicxml_names["pdftoppm"].required)
+
+
+class VectorSidecarTest(unittest.TestCase):
+    """The octave sidecar is evidence, so a probe failure may never fail the conversion."""
+
+    def _page(self, root: Path) -> Path:
+        page = root / "score_p01.png"
+        Image.new("L", (4, 4)).save(page)
+        return page
+
+    def test_a_probe_that_raises_leaves_no_sidecar_and_no_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self._page(Path(tmp))
+            with patch("scorepipe.vector_spans.probe_pdf", side_effect=RuntimeError("no poppler")):
+                copisteria._write_vector_sidecar(Path("score.pdf"), 1, page, (300.0, 300.0))
+            self.assertFalse(sidecar_path(page).is_file())
+
+    def test_a_text_layer_with_no_words_writes_no_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self._page(Path(tmp))
+            report = {"vector_layer": False, "spans": [], "ottava_candidates": []}
+            with patch("scorepipe.vector_spans.probe_pdf", return_value=report):
+                copisteria._write_vector_sidecar(Path("score.pdf"), 1, page, (300.0, 300.0))
+            self.assertFalse(sidecar_path(page).is_file())
+
+    def test_a_vector_page_writes_its_anchors_and_no_host_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = self._page(Path(tmp))
+            report = {
+                "vector_layer": True,
+                "spans": [{"kind": "ottava", "line": [10.0, 90.0, 20.0], "extra": {"side": "above"}}],
+                "ottava_candidates": [],
+            }
+            with patch("scorepipe.vector_spans.probe_pdf", return_value=report):
+                copisteria._write_vector_sidecar(Path("score.pdf"), 1, page, (300.0, 300.0))
+            payload = json.loads(sidecar_path(page).read_text(encoding="utf-8"))
+        self.assertEqual(payload["page"], 1)
+        self.assertEqual(payload["dpi"], 300.0)
+        self.assertEqual([a["line"] for a in payload["anchors"]], [[10.0, 90.0, 20.0]])
+        self.assertNotIn("source", payload)  # a work directory must not carry a host path
 
 
 if __name__ == "__main__":

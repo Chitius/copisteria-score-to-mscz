@@ -310,8 +310,11 @@ def _write_vector_sidecar(
         from . import vector_spans
 
         report = vector_spans.probe_pdf(pdf, number)
-    except (OSError, RuntimeError, subprocess.SubprocessError):
-        sidecar.unlink(missing_ok=True)  # a missing poppler, an unreadable page: no evidence
+    except Exception:
+        # Best-effort evidence: a poppler that is missing, a page it cannot read, or a text layer
+        # that breaks the shared reader must never fail the conversion itself.  The hook then runs
+        # without anchors, which is the upstream behaviour.
+        sidecar.unlink(missing_ok=True)
         return
     if not report.get("vector_layer"):
         sidecar.unlink(missing_ok=True)
