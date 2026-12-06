@@ -1,10 +1,8 @@
-# 开发指南 / Development guide
+# Development guide
 
-> 这份文档是面向开发者的技术总览，原先放在仓库根目录的 `README.md`；根目录现在的
-> [`README.md`](../README.md) 面向第一次使用的普通用户。两份内容互补，不是互相替代。
->
 > This is the developer-facing overview that used to live in the repository root. The root
-> [`README.md`](../README.md) is now the user-facing guide.
+> [`README.md`](../README.md) (English) and [`README_ZH.md`](../README_ZH.md) (Chinese) are now the
+> user-facing guides.
 
 `copisteria-score-to-mscz` is a skill for turning a printed score PDF into a reviewed
 MusicXML/MuseScore delivery.
@@ -46,19 +44,29 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 | `review.py` | `--no-mechanical` | omit the no-agent baseline (blocked unless `--allow-incomplete-delivery`) |
 | `review.py` | `--no-forced-truncation` | omit the forced editable tree (same gate) |
 | `review.py` | `--always-forced-truncation` | build the forced tree even when the reviewed run has no measure-length finding (the default records `status: "not-needed"`) |
-| `review.py` | `--dev` | fast iteration preset: reuse the baseline and skip forced tree, proof sheets, confidence map, triage packets and the notehead audit; `preset: "dev"`, never a final delivery |
-| `review.py` | `--no-sheets` | skip the measure-level page proof sheets (`review/sheets/`) |
+| `review.py` | `--dev` | fast iteration preset: reuse the baseline and skip forced tree, proof sheets, confidence map, triage packets, the notehead audit and the key-signature audit; `preset: "dev"`, never a final delivery |
+| `review.py` | `--no-sheets` | skip the measure-level page proof sheets (`review/sheets/`) and, with them, `review-viewer.html` |
 | `review.py` | `--allow-incomplete-delivery` | explicit interim override; still records `artifacts_missing` |
 | `review.py` | `--title` / `--composer` | inject manual credits before review |
 | `review.py` | `--compare-golden` | compare the reviewed MusicXML with a golden file |
 | `review.py` | `--allow-unresolved` / `--allow-corrections` | interim override; recorded as `overrides` |
 | `review.py` / `notation_patches.py` | `--corrections` | apply accepted pitch/octave/duration corrections through the validated path |
-| `review.py` | `--skip-facts` | no per-page facts yet: skip the coverage gate, deliver the mechanical tree (`facts_skipped: true` + finding) |
+| `review.py` | `--skip-facts` | no per-page facts yet: skip the coverage gate and deliver the reviewed tree without facts (`facts_skipped: true` + finding; `mechanical/` stays the separate baseline) |
 | `convert.py` | `--force` | replace existing draft artifacts |
 | `convert.py` | `--no-mscz` / `--no-pdf` | stop before/without render (draft only) |
 | `scorepipe.cli` | `--truncate-overfull` | explicit forced-repair pass; requires `--mscz-out` |
 | `notation_patches.py` | `apply --dry-run` | validate and report changes without writing |
 | `notation_patches.py` | `accept --reviewer NAME` | promote selected notation patches (any supported op) or corrections |
+
+The table covers the flags a normal delivery run touches. The review loop's remaining switches —
+pagination (`--page-breaks-from-scan`, `--fit-pages`), acceptance (`--accept-unresolved`,
+`--accept-verifier`, `--accept-reason`), `--reuse-mechanical`, `--fast`, and the audit toggles
+(`--no-confidence`, `--no-triage`, `--no-key-audit`, `--no-notehead-audit`) — are described in
+[`references/review.md`](../references/review.md). Three are documented elsewhere: `--triage-rescan`
+in [`../SKILL.md`](../SKILL.md), `--divisions` in
+[`references/notation-patches.md`](../references/notation-patches.md), and `--part-map` in the root
+README. The optional exports (`--export-midi`, `--export-parts`, `--concert-score`) are listed in
+[`references/delivery.md`](../references/delivery.md).
 
 ## What the skill produces
 
@@ -75,7 +83,11 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml --mscz-out out
 | `work/copisteria/` | per-page OMR MusicXML, reading JSON and HTML |
 | `review/confidence/` | per-page scan painted by OMR doubt, `review.md` in review order |
 | `review/sheets/` | per-page measure-level proof sheet: this page's render beside its scan |
+| `review/triage/` | auto-packaged deep-read packet for the P0/P1 flagged bars (high-resolution source crop, five-colour staff-line guide, render crop, XML context) with `manifest.json` |
+| `review-viewer.html` | offline interactive proof viewer: synced side-by-side, full-page and measure-aligned optical wipe, red-cyan overlay, and export of the selected bars as `triage-selection.json` |
 | `review-sheets.pdf` | all comparison pages in one A4-landscape PDF (300 dpi, cover/TOC, per-page footer) |
+| `known-defects.md` | generated known-defects table (unresolved, undetected noteheads, inferred ties, trims, findings) for the hand-off note |
+| `timing-report.json` | measure-length findings, mechanical baseline versus delivered |
 
 Keep the page directory. It is the audit trail for page-level ties/slurs and for OMR defects.
 
@@ -95,7 +107,8 @@ Keep the page directory. It is the audit trail for page-level ties/slurs and for
    ground truth. The agent/vision producer has a prepared page packet and evidence-checking workflow;
    see [`references/facts.md`](../references/facts.md).
 5. **Review** — start from `review/confidence/review.md`: it paints each scan by how much the OMR
-   reader doubted each symbol (`scripts/review_confidence.py`, run by `review.py`), so the pages
+   reader doubted each symbol (`scripts/review_confidence.py` produces the same map standalone;
+   `review.py` runs it in-process), so the pages
    worth checking come first. Then run `scripts/review_sheet.py` for the measure-level view: each
    page's own render beside its scan, the same bars tinted and numbered on both. Finally render
    the `.mscz` to PDF, rasterize pages, and check the first/last systems, page joins, pickup, dense
@@ -110,9 +123,10 @@ per-page MusicXML
   -> loader: LCM divisions, global measures, page context
   -> structural fixpoint: voice/measure/beam/tie/slur/page restoration
   -> facts (JSON only) -> inject fixpoint
+  -> MusicXML verifier (read-only, at the end of every structural+inject outer round)
   -> MusicXML master
   -> MuseScore import -> display fixpoint on .mscx
-  -> MusicXML verifier + mscx verifier
+  -> mscx verifier (read-only)
   -> report / render / delivery
 ```
 
@@ -172,8 +186,9 @@ MuseScore's `poet` slot. See [`references/facts.md`](../references/facts.md).
 
 ### Constrained notation patches
 
-Long-tail symbols are not forced into facts. The notation-patch compiler supports 20 musical-anchor
-operations: `tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `chord-normalize`, `clef`, `key`, `pedal`,
+Long-tail symbols are not forced into facts. The notation-patch compiler works at musical anchors
+(`SUPPORTED_PATCH_OPS` in `scorepipe/notation_patches/common.py` is the authoritative list):
+`tuplet`, `ottava` (`8va`/`8vb`/`15ma`/`15mb`), `chord-normalize`, `clef`, `key`, `pedal`,
 `wedge` (hairpin), `dynamic`, `repeat`, `volta`, `fermata`, `navigation` (`segno`/`coda`), `ornament`,
 `glissando`, `arpeggio`, `parentheses`, `lyric`, `harmony`, `tie` and `slur`; the last two support
 exact-pair add/replace/remove.
@@ -190,15 +205,17 @@ python -m scorepipe.cli pages/ -o out/score/score.musicxml --mscz-out out/score/
 See [`references/notation-patches.md`](../references/notation-patches.md). The patch compiler enforces
 start/end staff and order; the rendered bracket still needs visual confirmation.
 
-### Delivery review
+## Delivery review
 
 ```bash
 python scripts/review.py score.pdf --pages path/to/omr-pages \
   --facts-dir review/facts --patches review/patches.json --outdir review/score
 ```
 
-The review stops before the pipeline when pages are missing, unresolved claims or proposed
-corrections remain. `--allow-unresolved` / `--allow-corrections` are explicit interim overrides;
+The review stops before the **reviewed** pipeline when pages are missing, unresolved claims or
+proposed corrections remain; the no-facts `mechanical/` baseline still runs, which is what the
+comparison trees are built from. `--allow-unresolved` / `--allow-corrections` are explicit interim
+overrides;
 the report still lists what was overridden. A no-facts/no-patches baseline is written to
 `mechanical/`; the root `score.*` files are the reviewed version. Keep both. `timing-report.json`
 compares measure-length findings between the two. The default `forced-truncation/` tree trims
@@ -211,15 +228,15 @@ happens it becomes the delivery: root `score.mscz`/`score.pdf` are the truncated
 `score.musicxml` stays the untruncated semantic master. The measure-level page comparison is built
 last, from the delivered tree: `review/sheets/` holds the per-page images and `review-sheets.pdf` at
 the delivery root binds them into one A4-landscape file (`--no-sheets` skips it; a failure is a
-finding, not a blocker). For patch/render iteration use `--dev`: it reuses the baseline, skips the
-forced tree, proof sheets and confidence map, and labels the report `preset: "dev"`; it is never a
-final delivery. See [`references/review.md`](../references/review.md).
+finding, not a blocker). For patch/render iteration use the `--dev` preset from the flag table above
+(it also skips triage packets, the notehead audit and the key-signature audit); it is never a final
+delivery. See [`references/review.md`](../references/review.md).
 
 ## Known limitations
 
 - Agent/vision facts support page preparation, coverage checks, evidence validation and corrections
   review; delivery still requires per-page review and resolving `unresolved`/`corrections`.
-- The notation-patch compiler supports the 20 operations listed above, but a patch's range must be
+- The notation-patch compiler supports the operations listed above, but a patch's range must be
   explicitly evidenced; `22ma`/`22mb` octave shifts are rejected because MuseScore 4.6 drops size 22 on
   import, and the rendered spanner/bracket still needs visual confirmation.
 - Beam reconstruction groups each staff/voice against the effective metre's beat spans (compound and
@@ -240,6 +257,9 @@ scripts/convert.py       PDF -> OMR pages -> scorepipe -> mscz/pdf
 scripts/agent_facts.py   prepare/validate/merge agent visual facts
 scripts/notation_patches.py  map anchors / apply constrained notation patches
 scripts/review.py        page review -> pipeline -> render report
+scripts/review_sheet.py  measure-level proof sheets + review-viewer.html
+scripts/review_confidence.py  OMR symbol-confidence heat map
+scripts/page_probe.py    page/measure probes, crops and audits, triage packets
 schemas/                 facts and notation-patch JSON schemas
 scorepipe/               the Python pipeline
 references/              setup, OMR, facts, delivery references
