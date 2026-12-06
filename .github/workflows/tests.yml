@@ -38,14 +38,18 @@ jobs:
           python -m pytest tests -q 2>&1 | tee pytest.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            # A failed job's log needs admin rights to read, but check-run annotations are public,
-            # so the failing tests are packed into one annotation. "::" would end the command early
-            # (test ids carry it), and a message must stay on one line.
             summary=$(grep -aE "^(FAILED|ERROR) " pytest.log | head -n 20 || true)
             if [ -z "$summary" ]; then
-              summary=$(tail -n 12 pytest.log)
+              summary=$(tail -n 20 pytest.log)
             fi
-            one_line=$(printf '%s' "$summary" | tr '\r\n' '  ' | sed 's/::/ > /g; s/%/%25/g' | cut -c1-900)
-            echo "::error title=pytest failures::$one_line"
+            echo "--- failing tests ---"
+            printf '%s\n' "$summary"
           fi
           exit "$status"
+      - name: Keep the pytest log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-log-${{ matrix.os }}-${{ matrix.python-version }}
+          path: pytest.log
+          if-no-files-found: ignore
