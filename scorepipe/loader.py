@@ -7,6 +7,7 @@ page-local ``<divisions>`` resolution. Merging rescales all durations to one com
 
 from __future__ import annotations
 
+import fractions
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -459,6 +460,156 @@ def _declared_divisions(measure) -> int | None:
     except ValueError:
         return None
     return value if value > 0 else None
+
+
+#: Written note value -> beats, for the ratio-versus-grid check (``<type>`` text).
+_NOTE_TYPE_BEATS = {
+    "maxima": 32,
+    "long": 16,
+    "breve": 8,
+    "whole": 4,
+    "half": 2,
+    "quarter": 1,
+    "eighth": fractions.Fraction(1, 2),
+    "16th": fractions.Fraction(1, 4),
+    "32nd": fractions.Fraction(1, 8),
+    "64th": fractions.Fraction(1, 16),
+    "128th": fractions.Fraction(1, 32),
+    "256th": fractions.Fraction(1, 64),
+}
+
+
+def _nominal_beats(note) -> fractions.Fraction | None:
+    """The written length of one note from ``<type>`` and its dots, or ``None`` if unreadable."""
+    text = (note.findtext("type") or "").strip().lower()
+    base = _NOTE_TYPE_BEATS.get(text)
+    if base is None:
+        return None
+    dots = len(note.findall("dot"))
+    multiplier = fractions.Fraction(2) - fractions.Fraction(1, 2**dots)
+    return fractions.Fraction(base) * multiplier
+
+
+def tuplet_grid_warnings(
+    paths: list[str | Path],
+    divisions: int,
+    measure_counts: list[int] | None = None,
+) -> list[str]:
+    """Report tuplets the merged grid cannot hold, and tuplets the reader wrote inconsistently.
+
+    Two different defects share one symptom (a bar whose written durations do not add up):
+
+    * **the grid is too coarse** -- a 5:4 group of 32nds needs ``divisions`` divisible by 5, and a
+      1/48 grid has no integer tick for it (``6 * 4 / 5 = 4.8``).  ``--divisions`` fixes this, so
+      the message names the grid that holds every ratio on the page (``divisions * lcm(actual)``).
+    * **the reading is not self-consistent** -- the reader's own ``<duration>`` for a tuplet note
+      is not an integer number of sounding ticks on the page's own grid, while its ``<type>``
+      says it should be.  No ``--divisions`` value can fix that; the bar needs a correction,
+      and this warning is often the only signal that the reader, not the grid, is wrong.
+
+    ``measure_counts`` (the merged page lengths) lets the message name the delivered measure
+    instead of the page-local one.  Both messages are advisory: nothing here edits the score.
+    """
+    if divisions <= 0:
+        return []
+    messages: list[str] = []
+    offset = 0
+    for page_index, path in enumerate(paths, start=1):
+        try:
+            root = ElementTree.parse(str(path)).getroot()
+        except (OSError, ElementTree.ParseError):
+            offset += measure_counts[page_index - 1] if measure_counts else 0
+            continue
+        coarse: list[tuple[int, int]] = []
+        inconsistent: list[tuple[int, int]] = []
+        first_coarse: str | None = None
+        first_inconsistent: str | None = None
+        for part in root.findall("part"):
+            active: int | None = None
+            for position, measure in enumerate(part.findall("measure"), start=1):
+                declared = _declared_divisions(measure)
+                if declared is not None:
+                    active = declared
+                if active is None:
+                    continue
+                factor = fractions.Fraction(divisions, active)
+                for note in measure.findall("note"):
+                    modification = note.find("time-modification")
+                    if modification is None:
+                        continue
+                    actual = _positive_int(modification.findtext("actual-notes"))
+                    normal = _positive_int(modification.findtext("normal-notes"))
+                    if actual is None or normal is None:
+                        continue
+                    ratio = (actual, normal)
+                    beats = _nominal_beats(note)
+                    if beats is not None:
+                        nominal = beats * divisions
+                        if (nominal * normal / actual).denominator != 1:
+                            if ratio not in coarse:
+                                coarse.append(ratio)
+                            first_coarse = first_coarse or _delivered_measure(measure, position, offset)
+                            continue
+                    # Nominal value fits: any remaining mismatch is the reader's own arithmetic.
+                    duration = _positive_int(note.findtext("duration"))
+                    if duration is None:
+                        continue
+                    if (duration * factor * normal / actual).denominator != 1:
+                        if ratio not in inconsistent:
+                            inconsistent.append(ratio)
+                        first_inconsistent = first_inconsistent or _delivered_measure(
+                            measure, position, offset
+                        )
+        if coarse:
+            actuals = sorted({actual for actual, _normal in coarse})
+            suggested = divisions
+            for actual in actuals:
+                suggested = suggested * actual // math.gcd(suggested, actual)
+            label = ", ".join(f"{actual}:{normal}" for actual, normal in sorted(coarse))
+            messages.append(
+                f"page {page_index} measure {first_coarse or '?'}: {label} tuplets need a grid "
+                f"divisible by {actuals[-1]}; the merged {divisions}-division grid cannot hold "
+                f"them -- rerun with --divisions {suggested}"
+            )
+        if inconsistent:
+            label = ", ".join(f"{actual}:{normal}" for actual, normal in sorted(inconsistent))
+            messages.append(
+                f"page {page_index} measure {first_inconsistent or '?'}: the OMR reading's {label} "
+                f"tuplet durations do not add up on the page's own grid; no --divisions value "
+                f"fixes that -- this bar needs a correction"
+            )
+        offset += measure_counts[page_index - 1] if measure_counts else 0
+    return messages
+
+
+def _delivered_measure(measure, position: int, offset: int) -> str:
+    """The delivered (global) measure number of one page measure, printed first."""
+    number = (measure.get("number") or "").strip()
+    if number.isdigit() and offset == 0:
+        return number
+    if offset:
+        return str(offset + position)
+    return number or str(position)
+
+
+def _positive_int(text) -> int | None:
+    try:
+        value = int(str(text).strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def merged_divisions(document: Document) -> int:
+    """The ``<divisions>`` a merged document declares, or ``0`` when it declares none.
+
+    ``merge_pages`` writes one declaration per part, in the first measure's ``<attributes>``, so
+    the first element found is the grid every page was rescaled to.
+    """
+    node = document.root.find(".//divisions")
+    if node is None:
+        return 0
+    return _positive_int(node.text) or 0
 
 
 def _rescale_measure(measure, factor: float) -> None:

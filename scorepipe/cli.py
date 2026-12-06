@@ -21,7 +21,14 @@ from .core.pipeline import RunReport, run_display, run_pipeline
 from .core.registry import validate_all
 from .corrections import apply_corrections, check_corrections_in_order, verify_corrections
 from .facts import load_facts, validate_fact_targets, validate_facts
-from .loader import MergedPages, load_pages, load_part_map, merge_pages
+from .loader import (
+    MergedPages,
+    load_pages,
+    load_part_map,
+    merge_pages,
+    merged_divisions,
+    tuplet_grid_warnings,
+)
 from .mscz_export import export_and_display
 from .notation_patches import (
     SUPPORTED_PATCH_OPS,
@@ -323,6 +330,13 @@ def _run(argv: list[str] | None = None) -> int:
         pages = merged
     else:
         doc = _read_musicxml(path)
+    if isinstance(pages, MergedPages):
+        # A grid too coarse for a printed tuplet merges without an error and shows up much later
+        # as a structure violation, so it is reported here where --divisions can still fix it.
+        for warning in tuplet_grid_warnings(
+            pages.pages, merged_divisions(doc), pages.measure_counts
+        ):
+            print(f"warning: {warning}", file=sys.stderr)
     target_problems = validate_fact_targets(facts, doc)
     for problem in target_problems:
         print(f"facts: {problem}")
