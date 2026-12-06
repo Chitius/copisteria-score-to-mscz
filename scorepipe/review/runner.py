@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import __version__
 from ..loader import load_pages, load_part_map
 from ..notation_patches import score_map
 from ..notation_probe import count_mscz_elements
@@ -590,6 +591,7 @@ def run_review(
         outdir / "delivery.json",
         {
             "reviewed": True,
+            "tool_version": __version__,
             "ready": report["ready"],
             "interim": report.get("interim"),
             "preset": report.get("preset"),

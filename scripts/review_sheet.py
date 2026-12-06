@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe import proof_sheet  # noqa: E402
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
@@ -95,6 +96,7 @@ def build_pages(directory: Path, scan_dir: Path | None) -> list[proof_sheet.Shee
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_version_argument(parser)
     parser.add_argument("--pages", type=Path, help="directory with <stem>.musicxml and <stem>.reading.json")
     parser.add_argument("--work-dir", type=Path, help="the OMR work dir (uses <work>/copisteria and <work>/pages)")
     parser.add_argument("--scan-dir", type=Path, help="where the page images are, if not beside the MusicXML")

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import scorepipe
+
 from scripts import convert as convert_script
 from scripts import review as review_script
 from support import is_pipeline_run, run_pipeline, write_at
@@ -62,6 +64,7 @@ class ConvertFailureTest(_TempWorkMixin, unittest.TestCase):
         self.assertFalse(manifest["ready"])
         self.assertEqual(manifest["pipeline_exit"], 1)
         self.assertEqual(manifest["render_exit"], 0)
+        self.assertEqual(manifest["tool_version"], scorepipe.__version__)
 
     def test_same_file_count_with_wrong_page_numbers_is_rejected(self):
         work = self._work("convert_wrong_pages")

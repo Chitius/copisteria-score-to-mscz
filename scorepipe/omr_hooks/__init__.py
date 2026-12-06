@@ -49,7 +49,6 @@ from .triplets import (
     normalize_beamed_triplets,
 )
 from .octaves import (
-    TEXT_LINE_CLASS,
     fix_text_line_octaves,
     load_printed_ottavas,
     printed_ottavas,

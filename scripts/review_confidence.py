@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe import confidence  # noqa: E402
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 
 harden_stdout()
@@ -35,6 +36,7 @@ harden_stdout()
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_version_argument(parser)
     parser.add_argument("--work-dir", type=Path, help="the OMR work directory (reads <work>/copisteria/*.reading.json)")
     parser.add_argument("--readings", type=Path, help="a directory of *.reading.json")
     parser.add_argument("--reading", type=Path, action="append", default=[], help="one reading file; repeatable")

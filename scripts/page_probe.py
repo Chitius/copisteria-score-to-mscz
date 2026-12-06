@@ -67,7 +67,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     stack_crops,
     system_crop_box,
 )
-from scorepipe.cliargs import NoAbbrevArgumentParser, parse_args  # noqa: E402
+from scorepipe.cliargs import NoAbbrevArgumentParser, add_version_argument, parse_args  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.delivery_context import load_delivery_context  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
@@ -1689,6 +1689,7 @@ def main(argv: list[str] | None = None) -> int:
             "Run 'survey' or 'directions' before proposing dynamic/ottava patches."
         )
     )
+    add_version_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
     parser.add_argument(
         "-o",

@@ -21,6 +21,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_detections,
     discover_page_images,
 )
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.core.document import Document  # noqa: E402
 from scorepipe.review_excerpt import check_source_hashes, sha256_file  # noqa: E402
@@ -107,6 +108,7 @@ def _main(argv: list[str] | None = None) -> int:
             "Check existing OMR marks with 'page_probe.py survey' / 'directions' before adding dynamic/ottava patches."
         )
     )
+    add_version_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
     mapping = sub.add_parser("map", help="write note anchors for an agent")
     mapping.add_argument("--input", required=True)

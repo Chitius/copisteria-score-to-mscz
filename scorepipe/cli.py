@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+from . import __version__
+from .cliargs import add_version_argument
 from .console import harden_stdout
 from .core.document import Document
 from .core.invariants import ADVISORY_VERIFIERS, LENGTH_CODES, VERIFIERS, Violation
@@ -151,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scorepipe")
+    add_version_argument(parser)
     parser.add_argument("input", nargs="?", help="MusicXML file or MuseScore .mscz")
     parser.add_argument("-o", "--output", help="write the repaired score here")
     parser.add_argument("--facts", help="marks facts JSON produced by the text layer or the agent")
@@ -568,6 +571,8 @@ def _write_report(
     if not path:
         return
     payload = {
+        "tool": "scorepipe",
+        "tool_version": __version__,
         "phases": [
             {
                 "phase": phase.phase,

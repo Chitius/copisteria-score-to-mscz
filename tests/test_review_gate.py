@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import scorepipe
+
 from scripts import review as review_script
 from scorepipe.agent_facts import merge_agent_facts
 from scorepipe.cli import main as cli_main
@@ -779,6 +781,7 @@ class ForcedTruncationGateTest(_ReviewHarness):
         self.assertEqual(code, 0, report["blockers"])
         self.assertTrue(report["ready"], report["blockers"])
         self.assertTrue(delivery["ready"])
+        self.assertEqual(delivery["tool_version"], scorepipe.__version__)
         self.assertFalse(report["semantic_authority"])
         self.assertEqual(report["forced_truncation"]["status"], "applied")
         self.assertTrue(report["forced_truncation"]["ready"])

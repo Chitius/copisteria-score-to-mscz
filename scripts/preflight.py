@@ -18,8 +18,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 try:  # the probe must still run when the pipeline package itself is missing or broken
+    from scorepipe.cliargs import add_version_argument
     from scorepipe.console import harden_stdout
 except Exception:  # pragma: no cover - reported by the scorepipe import check
+    add_version_argument = None
     harden_stdout = None
 
 if harden_stdout is not None:
@@ -272,6 +274,8 @@ def doctor_hints(checks: list[Check], *, platform: str | None = None) -> list[st
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Probe the copisteria-score-to-mscz environment without changing it")
+    if add_version_argument is not None:  # the probe also runs when scorepipe itself is broken
+        add_version_argument(parser)
     parser.add_argument("--repo", help="copisteria source checkout")
     parser.add_argument(
         "--converter",

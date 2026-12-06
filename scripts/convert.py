@@ -18,6 +18,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scorepipe.loader import page_coverage_errors  # noqa: E402
+from scorepipe import __version__  # noqa: E402
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout, tee_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
@@ -134,6 +136,7 @@ def _default_env_file() -> Path | None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PDF -> OMR -> scorepipe -> MuseScore delivery")
+    add_version_argument(parser)
     parser.add_argument("pdf", help="input score PDF")
     parser.add_argument("--outdir", help="delivery directory (default: <pdf>_deliver)")
     parser.add_argument("--work-dir", help="OMR work directory (default: <outdir>/work)")
@@ -428,6 +431,7 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
     manifest = {
         "skill": "copisteria-score-to-mscz",
+        "tool_version": __version__,
         "reviewed": False,
         "delivery": "pipeline draft; run scripts/review.py before delivery",
         "ready": pipeline_exit == 0 and (render_exit is None or render_exit == 0),

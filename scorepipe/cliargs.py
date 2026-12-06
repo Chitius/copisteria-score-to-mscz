@@ -108,6 +108,25 @@ def unrecognized_arguments_message(
     return "\n".join([message, *hints])
 
 
+def add_version_argument(
+    parser: argparse.ArgumentParser, *, prog: str | None = None
+) -> None:
+    """Give an operator script ``--version``, printing its own name and the scorepipe version.
+
+    ``--version`` is answered during parsing, so it works before a script touches the filesystem or
+    demands its positional arguments: the operator can ask a misbehaving checkout what it is.
+    """
+    from . import __version__
+
+    name = prog or parser.prog
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{name} {__version__}",
+        help="print the scorepipe version and exit",
+    )
+
+
 def parse_args(
     parser: argparse.ArgumentParser,
     argv: Sequence[str] | None = None,

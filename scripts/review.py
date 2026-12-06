@@ -28,6 +28,7 @@ SCRIPTS = Path(__file__).resolve().parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout, tee_stdout  # noqa: E402
 from scorepipe.core.env import default_env_file as _default_env_file_for_root  # noqa: E402
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
@@ -57,6 +58,7 @@ def _default_env_file() -> Path | None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the page-wise delivery review loop")
+    add_version_argument(parser)
     parser.add_argument("pdf")
     parser.add_argument("--pages", required=True, help="OMR page directory")
     parser.add_argument("--facts-dir", help="directory containing agent-page*.json")

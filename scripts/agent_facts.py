@@ -32,6 +32,7 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_page_images,
     image_dpi,
 )
+from scorepipe.cliargs import add_version_argument  # noqa: E402
 from scorepipe.console import harden_stdout  # noqa: E402
 from scorepipe.copisteria import pdf_page_count  # noqa: E402
 from scorepipe.core.process import POPPLER_TIMEOUT, ascii_safe_path, run_tool  # noqa: E402
@@ -652,6 +653,7 @@ def promote(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare/validate/merge agent visual facts")
+    add_version_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
 
     prep = sub.add_parser("prepare", help="render source PDF pages and write instructions")
