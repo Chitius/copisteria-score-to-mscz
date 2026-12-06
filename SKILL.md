@@ -12,7 +12,7 @@ metadata:
 # Copisteria to MSCZ
 
 本文是执行任务的 agent/运维操作契约；机械修复由 `scorepipe` 完成。用户指南见
-[`README.md`](README.md)，架构说明见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。
+[`README_ZH.md`](README_ZH.md)（英文版 [`README.md`](README.md)），架构说明见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。
 
 ## 按需阅读路由（省 token）
 
@@ -90,11 +90,14 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 `review-sheets.pdf`（整体扫查/打印用的对照图）、`score.pdf`（最终交付件的渲染）；完整目录约定见
 [`references/delivery.md`](references/delivery.md)。
 
-**交付汇报要求**：回答正文里必须**逐条列出全部关键交付件的路径**——至少覆盖 `score.musicxml`、
+**交付汇报要求**：回答正文里必须**逐条列出全部关键交付件**——至少覆盖 `score.musicxml`、
 `score.mscz`、`score.pdf`、`review-viewer.html`、`review-sheets.pdf`、`known-defects.md`、
-`review-report.json`、`mechanical/` 和 `work/copisteria/`。不要写成"产物都在 `review/score/`"，
-也不要用斜杠串把几件挤成一行。展示卡片（如 `present`）通常一次只能放 4 个文件，**不能**替代正文清单：
-卡片只放最重要的 2–4 件，其余靠正文路径；缺件、暂缺件同样要列出来并说明原因。
+`review-report.json`、`mechanical/` 和 `work/copisteria/`。**每条写成 Markdown 链接**：标签只用
+文件名或短名（必要时加一层区分用的父目录），目标给工作目录相对路径或绝对路径，含空格/非 ASCII 的
+目标用尖括号包住，例如 `[score.mscz](<review/score/score.mscz>)`、`[mechanical/](<review/score/mechanical/>)`。
+不要把本机绝对路径原样铺在正文里（要留全路径就放在文末的可选“完整路径”附注，或交给
+`delivery.json`）。不要写成"产物都在 `review/score/`"，也不要用斜杠串把几件挤成一行。展示卡片通常一次只能放 4 个文件，**不能**替代正文清单：卡片只放最重要的 2–4 件，其余靠
+正文链接；缺件、暂缺件同样要列出来并说明原因。
 
 ## 工作流
 
@@ -193,7 +196,7 @@ python scripts/review.py "score.pdf" --pages path/to/omr-pages \
 ```
 
 缺页、`unresolved`、proposed correction 或 patch 校验失败会默认阻断 reviewed pipeline。
-`--allow-unresolved` / `--allow-corrections` 只用于临时试跑，覆盖项仍留在报告中。若某条 `unresolved` 经人工看过原页确认“这处确实无法从扫描件读出”，用 `--accept-unresolved <小节>[:<页>] --accept-reason "<理由>"` 接受它：条目保留原证据并记录进 `accepted_unresolved`，`known-defects.md` 标为 “unresolved (accepted)”，交付仍 `ready` 且不再因为这一条被打成 interim；未被接受的未决项照旧阻断。选择器匹配不到任何未决项会直接报错（防止把 `m63` 的笔误当成已接受）。
+`--allow-unresolved` / `--allow-corrections` 只用于临时试跑，覆盖项仍留在报告中。若某条 `unresolved` 经人工看过原页确认“这处确实无法从扫描件读出”，用 `--accept-unresolved <小节>[:<页>] --accept-reason "<理由>"` 接受它：条目保留原证据并记录进 `accepted_unresolved`，`known-defects.md` 标为 “unresolved (accepted)”，交付仍 `ready` 且不再因为这一条被打成 interim；未被接受的未决项照旧阻断。选择器匹配不到任何未决项会直接报错（防止把小节号的笔误当成已接受）。
 
 **默认不要开 `--page-breaks-from-scan`。** 它把扫描页的分页（每页小节数）写成硬分页符（`LayoutBreak`）塞进交付 `.mscz`；逐页完全对齐是对照材料的诉求——`review-sheets.pdf` 与 `review-viewer.html` 本来就在自己的渲染副本上分页，不依赖这一步；交付件用 MuseScore 自己的分页更好读，也不会给用户后续重排版留下会打架的硬断点（MuseScore 编辑界面还会在谱表上显示分页符标记）。**只有用户明确要求“交付的 `.mscz`/`score.pdf` 与印刷版逐页对齐”时才加这个参数**，别把它当成默认的质量改进。
 
