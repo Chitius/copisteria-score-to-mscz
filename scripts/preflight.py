@@ -163,6 +163,23 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
     checks.append(Check("OMR python", ok, True, detail, omr_python))
     ok, detail = _run(omr_python, "import copisteria; print(copisteria.__file__)")
     checks.append(Check("copisteria import", ok, True, detail, omr_python))
+    # Informational: which accelerator that interpreter's torch can see.  It is *not* required --
+    # the whole OMR pipeline is CPU-capable -- but it is the one fact a `convert.py --device cuda`
+    # user needs before spending a run on a checkpoint a CPU-only torch cannot load (that failure
+    # happens inside torch.load, after the pages are already rasterised).
+    device_ok, device_detail = _run(
+        omr_python,
+        "import torch; print('cuda' if torch.cuda.is_available() else 'cpu')",
+    )
+    checks.append(
+        Check(
+            "OMR torch device",
+            device_ok,
+            False,
+            device_detail or "unreadable",
+            device_detail,
+        )
+    )
 
     repo = _find_repo(_pick(args.repo, "COPISTERIA_REPO", config, "copisteria_repo"))
     checks.append(

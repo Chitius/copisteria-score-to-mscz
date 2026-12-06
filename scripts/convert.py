@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ from scorepipe.core.env import default_env_file as _default_env_file_for_root  #
 from scorepipe.core.env import load_env as _load_config  # noqa: E402
 from scorepipe.core.env import pick as _pick  # noqa: E402
 from scorepipe.core.process import (  # noqa: E402
+    ENV_PROBE_TIMEOUT,
     OMR_TIMEOUT,
     PDFINFO_TIMEOUT,
     ascii_safe_path,
@@ -132,6 +134,67 @@ def _default_env_file() -> Path | None:
     two-step quick start work without repeating every path on every command.
     """
     return _default_env_file_for_root(ROOT)
+
+
+#: ``python -c`` probe: which accelerator the OMR interpreter's torch can see.
+_TORCH_DEVICE_PROBE = "import torch; print('cuda' if torch.cuda.is_available() else 'cpu')"
+
+
+def _probe_torch_device(python: str) -> str:
+    """``"cuda"``, ``"cpu"`` or ``""`` (unreadable) for one interpreter's torch.
+
+    Read-only: it imports torch and asks.  A missing or broken interpreter returns ``""`` so the
+    caller can name the real problem instead of raising from a probe.
+    """
+    try:
+        completed = run_tool(
+            [python, "-c", _TORCH_DEVICE_PROBE], timeout=ENV_PROBE_TIMEOUT, what="torch device probe"
+        )
+    except RuntimeError:
+        return ""
+    if completed.returncode != 0:
+        return ""
+    return (completed.stdout or "").strip().splitlines()[-1].strip() if completed.stdout else ""
+
+
+def _check_cuda_device(parser: argparse.ArgumentParser, omr_python: str, device: str) -> None:
+    """Refuse a CUDA device the OMR interpreter cannot use, before any page is rasterised.
+
+    A CUDA-saved checkpoint in a CPU-only torch fails inside ``torch.load`` *after* the pages have
+    been extracted, with a message about ``map_location`` that never names the interpreter that
+    lacks CUDA.  One probe on the command line turns that into an actionable error.
+    """
+    if "cuda" not in device.lower():
+        return
+    available = _probe_torch_device(omr_python)
+    if available == "cuda":
+        return
+    parser.error(
+        f"--device {device}: torch in the OMR interpreter ({omr_python}) reports "
+        f"{available or 'no readable device'}; drop --device to run on the CPU"
+    )
+
+
+#: Files that carry the *audit trail* of a run, archived before ``--force`` replaces them.
+_AUDIT_FILES = ("report.json", "delivery.json")
+
+
+def _archive_previous(outdir: Path) -> Path | None:
+    """Keep the audit trail of the run ``--force`` is about to replace.
+
+    ``--force`` means "replace the delivery", not "erase the evidence".  The previous
+    ``report.json`` holds the phase trace and the verifier list of the run being replaced, which is
+    the only way to compare two attempts at the same bar after the second one has overwritten the
+    first.  A retried run usually explains the defect that the retry fixes.
+    """
+    present = [outdir / name for name in _AUDIT_FILES if (outdir / name).is_file()]
+    if not present:
+        return None
+    target = outdir / "history" / time.strftime("%Y%m%d-%H%M%S")
+    target.mkdir(parents=True, exist_ok=True)
+    for path in present:
+        shutil.copy2(path, target / path.name)
+    return target
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -259,10 +322,17 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     page_dir: Path | None
     omr_command: list[str] | None = None
     started = time.time()
+    if not args.pages and args.device:
+        # Fail before the pages are rasterised: the checkpoint load is where a CPU-only torch
+        # used to die, minutes in, with a message that never named this interpreter.
+        _check_cuda_device(parser, omr_python, args.device)
     if args.pages:
         page_dir = Path(args.pages).resolve()
         if not page_dir.is_dir():
             parser.error(f"page directory not found: {page_dir}")
+        if args.device:
+            # No OMR runs on a reused page directory, so the device is moot there.
+            print(f"note: --device {args.device} ignored (--pages reuses existing OMR output)")
     elif converter:
         if not repo:
             parser.error("legacy --converter needs --repo (or an env file from preflight.py)")
@@ -321,6 +391,13 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     existing = [path for path in (musicxml, report, outdir / "score.mscz", outdir / "score.pdf") if path.exists()]
     if existing and not args.force:
         parser.error("output already exists; pass --force to replace: " + ", ".join(str(path) for path in existing))
+    if existing:
+        archived = _archive_previous(outdir)
+        replaced = ", ".join(path.name for path in existing)
+        if archived is not None:
+            print(f"note: --force replaces {replaced}; the previous audit trail is kept in {archived}")
+        else:
+            print(f"note: --force replaces {replaced}")
     for stale in (musicxml, report, outdir / "score.mscz", outdir / "score.pdf"):
         stale.unlink(missing_ok=True)
     score_command = [
