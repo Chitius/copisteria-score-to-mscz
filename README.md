@@ -22,7 +22,7 @@ If MuseScore 4 is already installed, open your AI assistant (DeepSeek Harness, C
 Use the Skill at https://github.com/Chitius/copisteria-score-to-mscz to process <local path to your score PDF> and produce the complete delivery set.
 ```
 
-Measured: DeepSeek V4.1 Flash **handles a ~10-page piano score in roughly 20–30 minutes for about ¥1~2 at the official API's off-peak rate.** Time and cost both scale with page count and complexity. After the AI is done you can keep talking to it and authorize extra refinement of specific problems.
+Measured: DeepSeek V4.1 Flash **handles a \~10-page piano score in roughly 20–30 minutes for about ¥1\~2 at the official API's off-peak rate.** Time and cost both scale with page count and complexity. After the AI is done you can keep talking to it and authorize extra refinement of specific problems.
 
 If you would rather not have the AI keep inspecting and re-editing difficult measures and you care more about turnaround, relax the instruction:
 
