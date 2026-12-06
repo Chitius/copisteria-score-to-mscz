@@ -51,6 +51,29 @@ _SCRIPT_BUDGETS = {
 #: Names MuseScore ships under (``scorepipe.discovery.EXECUTABLE_NAMES`` covers the rest).
 _MUSESCORE_STEMS = frozenset({"musescore", "musescore3", "musescore4", "mscore", "mscore3", "mscore4"})
 
+#: Environment that makes a Python child encode its own stdio as UTF-8.
+#:
+#: A child inherits the console codepage, so a traceback naming a non-ASCII path is written in that
+#: codepage and every unencodable character becomes ``?`` -- precisely the line an operator has to
+#: read to tell a path problem from a real one.  Forcing UTF-8 makes the bytes match how
+#: :func:`run_tool` decodes them.
+_PYTHON_UTF8_ENV = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+def _python_child_env(command: list[str]) -> dict[str, str] | None:
+    """The environment for a Python child, or ``None`` for every other tool.
+
+    Only interpreters are touched: poppler and MuseScore have their own environment contract and
+    never print our paths, so their calls stay byte-identical.
+    """
+    if not command:
+        return None
+    if not Path(command[0]).name.lower().startswith("python"):
+        return None
+    env = dict(os.environ)
+    env.update(_PYTHON_UTF8_ENV)
+    return env
+
 
 def run_tool(
     args,
@@ -67,16 +90,19 @@ def run_tool(
     ``returncode`` and raises its own, tool-specific message with the captured stderr.
     """
     command = [str(part) for part in args]
+    options: dict = {
+        "cwd": str(cwd) if cwd is not None else None,
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    child_env = _python_child_env(command)
+    if child_env is not None:
+        options["env"] = child_env
     try:
-        return subprocess.run(
-            command,
-            cwd=str(cwd) if cwd is not None else None,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        return subprocess.run(command, **options)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{what} timed out after {timeout:g}s") from None
     except OSError as error:
