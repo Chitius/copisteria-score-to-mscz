@@ -226,6 +226,11 @@ review 自动生成两类辅助图：
 - 根目录 `score.*` 是 reviewed 交付。根 `score.musicxml` 始终保持未截断的语义主文件。
 - `forced-truncation/` 对 overfull voice 强制收尾以便 MuseScore 编辑，必须标记
   `semantic_authority: false`。`truncation-report.json` 列出每个删除或缩短操作，agent 必须转告用户。
+- **不一定会有这棵树**：reviewed 运行干净时它是 `not-needed`（不建目录）；reviewed 运行里已经有
+  截断修不好的 finding（`tuplet-structure`、`direction-conflict`、`octave-shift-fold-mismatch`、
+  `chord-member-mismatch` 等）时同样 `not-needed`，`reason` 会点名这些 code —— 此时交付件就是未截断的
+  reviewed 树，`content_loss` 为 0，唯一的 blocker 是 reviewed 运行自身的退出码。遇到这种状态不要
+  去等 `semantic/`，也不要在交付说明里写“已截断”。
 - 实际发生截断时，根 `score.mscz` / `score.pdf` 来自 forced 副本，`rendered/` 与 `review-sheets.pdf` 也均基于该交付 `.mscz` 生成；未截断 reviewed 树移入 `semantic/`。不要把截断称为语义修复。
 
 ### 6. Agent 提案边界

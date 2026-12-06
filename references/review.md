@@ -74,7 +74,7 @@ interim for that claim; claims that were not accepted still block (or override w
 `--allow-unresolved`). A spec that matches no open claim is itself a blocker, because accepting
 `m63` on a score whose open claim is `m53` is a typo, and a silent no-op would read as "accepted".
 
-To explicitly accept a specific human-verified verifier finding (such as a source-inherent incomplete bar) without hiding it, pass `--accept-verifier <measure:code>[,...]` together with `--accept-reason "<rationale>"`, or pass `--accept-verifier-file <path>` (a JSON or text file of explicit `measure:code` entries and per-entry reasons; wildcards are rejected). Accepted findings are recorded in `review-report.json` under `accepted_findings`. Note that chord-member written-type/dot/ratio disagreements are reported under `chord-member-mismatch` rather than `tuplet-structure`. Pass `--reuse-mechanical` to reuse an existing mechanical baseline when input page hashes and flags match (rebuilding automatically if stale). If the final measure ends early across all voices, pass `--pad-last-measure` when padding the final bar is appropriate.
+To explicitly accept a specific human-verified verifier finding (such as a source-inherent incomplete bar) without hiding it, pass `--accept-verifier <measure:code>[,...]` together with `--accept-reason "<rationale>"`, or pass `--accept-verifier-file <path>` (a JSON or text file of explicit `measure:code` entries and per-entry reasons; wildcards are rejected). Accepted findings are recorded in `review-report.json` under `accepted_findings`. Note that chord-member written-type/dot/ratio disagreements are reported under `chord-member-mismatch` rather than `tuplet-structure`. A mechanical baseline whose `baseline-stamp.json` matches the input page hashes and the output-changing flags is **reused by default** (`mechanical.reused: true`, and a `findings` line says so); a stale stamp is rebuilt with the reason printed, and `--no-reuse-mechanical` forces a rebuild for a diagnostic run (`--reuse-mechanical` remains accepted as a no-op alias). If the final measure ends early across all voices, pass `--pad-last-measure` when padding the final bar is appropriate.
 
 ## Pagination from the scan
 
@@ -120,9 +120,10 @@ python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/
   --patches review/patches.json --outdir review/score --dev
 ```
 
-It expands to `--reuse-mechanical --no-forced-truncation --no-sheets --no-confidence --no-triage
+It expands to `--no-forced-truncation --no-sheets --no-confidence --no-triage
 --no-notehead-audit --no-key-audit --brief --allow-incomplete-delivery`: the cached mechanical
-baseline is reused, and the forced tree, the measure-level proof sheets (with the interactive
+baseline is reused (that is the default now, so the preset no longer needs to ask for it), and the
+forced tree, the measure-level proof sheets (with the interactive
 viewer), the confidence heat map, the triage packets, and the notehead and key-signature audits are
 skipped. (The confidence map is included in the preset because painting every page is not cheap and
 adds nothing to one patch/render iteration; pass the individual flags instead if a debugging run
@@ -271,6 +272,18 @@ run plus MuseScore render would only normalise explicit durations and compact pa
 neither the delivered music nor the root artifacts. `--always-forced-truncation` builds the tree
 anyway (diagnostic use, or to reproduce the old unconditional behaviour); `--no-forced-truncation`
 still omits it entirely for an interim run and records it in `artifacts_missing`.
+
+A trim can only remove or shorten durations, so the tree is **also not built** when the reviewed run
+already carries a finding it cannot repair — a broken tuplet bracket, overlapping pedal spans, a
+chord whose members disagree about their written type, an unfolded octave shift. The second pipeline
+run and its render would fail exactly the same checks, and that failure would block a delivery whose
+root artifacts are the untruncated reviewed tree anyway; the report would also claim a `content_loss`
+that never shipped (measured on a 20-page scan: 80 s, 170 trims, 3 unresolved voices, and precisely
+that misleading line). `forced_truncation.status` is then `not-needed` with a `reason` naming those
+codes, and the run records a `findings` entry saying the delivered score is the untruncated reviewed
+tree; the only remaining blocker is the reviewed run's own exit. Codes a reviewer accepted with
+`--accept-verifier` do not count as unrepairable: once only length findings are left, the tree is
+built as before. `--always-forced-truncation` overrides this rule too.
 
 A clean verifier on the trimmed copy does not mean the music is complete: the trim itself is what
 closed the overfull bars. `review-report.json` therefore carries `content_loss` at the top level

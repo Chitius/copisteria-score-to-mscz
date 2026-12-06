@@ -902,9 +902,15 @@ class ReviewLengthToleranceTest(_TempWorkMixin, unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertFalse(report["ready"])
         self.assertEqual(report["blockers"], ["reviewed pipeline exited 1"])
-        self.assertEqual(report["pipeline_exit"], 0)
+        # The forced tree is not built at all when the reviewed run already carries a finding a
+        # trim cannot repair (`duplicate-tie`), so nothing "produced" the root artifacts except the
+        # reviewed run: both exits are 1.  Before that rule a forced noop run rewrote pipeline_exit
+        # to its own 0 even though it shipped nothing.
+        self.assertEqual(report["pipeline_exit"], 1)
         self.assertEqual(report["reviewed_pipeline_exit"], 1)
         self.assertEqual(delivery["reviewed_pipeline_exit"], 1)
+        self.assertEqual(report["forced_truncation"]["status"], "not-needed")
+        self.assertIn("duplicate-tie", report["forced_truncation"]["reason"])
 
 
 class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
@@ -1422,6 +1428,31 @@ class ReviewAcceptVerifierTest(_TempWorkMixin, unittest.TestCase):
             self.assertEqual(len(mech_calls_3), 1)
             rep3 = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
             self.assertNotIn("reused", rep3["mechanical"])
+
+            # 4th run with no flag at all: reusing a matching baseline is the default, because the
+            # baseline this run would rebuild is byte-for-byte the tree already on disk.
+            calls.clear()
+            args4 = review_script._build_parser().parse_args(base_args)
+            self.assertEqual(
+                review_script.run_review(args4, python="python", musescore="musescore", root=repo_root, scripts_dir=repo_root / "scripts", hooks=hooks),
+                0,
+            )
+            mech_calls_4 = [c for c in calls if "scorepipe.cli" in c and str(outdir / "mechanical") in " ".join(c)]
+            self.assertEqual(len(mech_calls_4), 0)
+            rep4 = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+            self.assertTrue(rep4["mechanical"].get("reused"))
+
+            # 5th run: --no-reuse-mechanical forces the rebuild a diagnostic run needs.
+            calls.clear()
+            args5 = review_script._build_parser().parse_args([*base_args, "--no-reuse-mechanical"])
+            self.assertEqual(
+                review_script.run_review(args5, python="python", musescore="musescore", root=repo_root, scripts_dir=repo_root / "scripts", hooks=hooks),
+                0,
+            )
+            mech_calls_5 = [c for c in calls if "scorepipe.cli" in c and str(outdir / "mechanical") in " ".join(c)]
+            self.assertEqual(len(mech_calls_5), 1)
+            rep5 = json.loads((outdir / "review-report.json").read_text(encoding="utf-8"))
+            self.assertNotIn("reused", rep5["mechanical"])
 
 
 class MusescoreVersionTest(_TempWorkMixin, unittest.TestCase):

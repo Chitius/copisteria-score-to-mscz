@@ -211,7 +211,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--reuse-mechanical",
         action="store_true",
-        help="reuse an existing mechanical baseline when input page hashes and flags match; rebuilds automatically if stale",
+        help="deprecated alias: reusing a matching baseline is the default now",
+    )
+    parser.add_argument(
+        "--no-reuse-mechanical",
+        action="store_true",
+        help="rebuild the mechanical baseline even when baseline-stamp.json matches (diagnostic runs)",
     )
     parser.add_argument("--no-forced-truncation", action="store_true", help="skip the forced editable copy")
     parser.add_argument(

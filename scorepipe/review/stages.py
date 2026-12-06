@@ -24,6 +24,7 @@ from ..review_excerpt import check_source_hashes, sha256_file
 from ..loader import page_coverage_errors
 from .helpers import (
     ReviewHooks,
+    _codes_trimming_cannot_fix,
     _format_accepted_finding,
     _inferred_tie_summary,
     _parts,
@@ -383,7 +384,12 @@ def run_mechanical_baseline(
     stamp_path = mechanical_dir / "baseline-stamp.json"
     fingerprint = pages_fingerprint(page_dir)
 
-    if getattr(args, "reuse_mechanical", False):
+    # Reuse is the default: a baseline with a matching stamp is the same tree this run would
+    # rebuild, and rebuilding it costs a full pipeline run (45 s on a 388-measure score) for a
+    # directory whose whole job is comparison.  The stamp pins the input page hashes and the flags
+    # that change the output, so a stale tree is never reused silently -- it is rebuilt with the
+    # reason printed.  ``--no-reuse-mechanical`` forces a rebuild for a diagnostic run.
+    if not getattr(args, "no_reuse_mechanical", False):
         reused, miss_reason = _try_reuse_mechanical(
             mechanical_dir, stamp_path, fingerprint, args, musescore
         )
@@ -739,6 +745,49 @@ def run_forced_truncation(
                 "--always-forced-truncation to rebuild it here)"
             )
         print("forced truncation: not needed (the reviewed run has no measure-length finding)")
+        return forced
+
+    # A forced copy can only trim and shorten durations.  It cannot repair the other verifier
+    # codes -- a broken tuplet bracket, overlapping pedals, a chord whose members disagree about
+    # their written type -- so when the reviewed run already carries one of those, the second
+    # pipeline run and its render are spent to fail the same checks.  Worse, its failure blocks a
+    # delivery whose root artifacts are the *untruncated* reviewed tree anyway, and it reports a
+    # "content loss" that never shipped (measured on a 20-page scan: 80 s, 170 trims, then exactly
+    # that misleading line).  Say why the tree was not built instead.
+    unfixable = _codes_trimming_cannot_fix(report)
+    if unfixable and not getattr(args, "always_forced_truncation", False):
+        forced = {
+            "semantic_authority": False,
+            "status": "not-needed",
+            "reason": (
+                "the reviewed run has findings a trim cannot repair ("
+                + ", ".join(unfixable)
+                + "); no forced copy was built, so the delivery stays the untruncated reviewed tree"
+            ),
+            "dir": str(forced_dir),
+            "operations": [],
+            "unresolved": [],
+            "irregular_durations": [],
+            "spanner_risks": [],
+            "verifier_count": 0,
+            "source_verifier_count": 0,
+            "ready": True,
+        }
+        report["forced_truncation"] = forced
+        if forced_dir.exists():
+            stale = _set_aside_stale_tree(forced_dir)
+            forced["stale_dir"] = str(stale)
+            report["findings"].append(
+                "a forced-truncation/ tree from an earlier run was moved to "
+                f"{stale}; it is not part of this delivery (re-run with "
+                "--always-forced-truncation to rebuild it here)"
+            )
+        report["findings"].append(
+            "forced truncation skipped: the reviewed run already fails "
+            + ", ".join(unfixable)
+            + ", which trimming cannot fix; the delivered score is the untruncated reviewed tree"
+        )
+        print("forced truncation: skipped (findings a trim cannot repair: " + ", ".join(unfixable) + ")")
         return forced
 
     if args.no_mscz:

@@ -719,6 +719,31 @@ def _verifier_codes(report_path: Path) -> list[str]:
     return sorted({str(violation.get("code")) for violation in data.get("verifier") or []})
 
 
+def _codes_trimming_cannot_fix(report: dict) -> list[str]:
+    """Reviewed verifier codes a forced trim cannot repair, minus the ones a reviewer accepted.
+
+    Truncation only removes or shortens durations.  A broken tuplet bracket, an overlapping pedal
+    span, a chord whose members disagree about their written type or an unfolded octave shift
+    survives it untouched, so a second pipeline run would fail exactly the same checks -- and its
+    failure would block a delivery whose root artifacts are the untruncated reviewed tree anyway.
+    """
+    codes = report.get("reviewed_verifier_codes")
+    if not isinstance(codes, list):
+        return []
+    accepted = {
+        str(item.get("code"))
+        for item in (report.get("reviewed_accepted_findings") or [])
+        if isinstance(item, dict) and item.get("code")
+    }
+    return sorted(
+        {
+            str(code)
+            for code in codes
+            if code and str(code) not in LENGTH_CODES and str(code) not in accepted
+        }
+    )
+
+
 def _verifier_count(report_path: Path) -> int:
     if not report_path.is_file():
         return 0

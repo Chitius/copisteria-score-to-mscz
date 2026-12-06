@@ -23,7 +23,8 @@ NOT_NEEDED_REASON = (
 )
 
 
-class ForcedTruncationSkipTest(unittest.TestCase):
+class _ForcedSkipCase(unittest.TestCase):
+    """Fixture shared by the two skip rules: a page dir, a facts file and a recorded report."""
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -83,6 +84,7 @@ class ForcedTruncationSkipTest(unittest.TestCase):
             hooks=hooks,
         )
 
+class ForcedTruncationSkipTest(_ForcedSkipCase):
     def test_clean_reviewed_run_records_not_needed_without_invoking_the_pipeline(self):
         hook = Mock(return_value=0)
         report = self._report([])
@@ -161,6 +163,61 @@ class ForcedTruncationSkipTest(unittest.TestCase):
         self.assertFalse(stale.exists(), "the delivery name must not keep another run's tree")
         self.assertTrue(moved.is_dir(), "the evidence is renamed, never deleted")
         self.assertTrue((moved / "truncation-report.json").is_file())
+
+
+class ForcedTruncationCannotHelpTest(_ForcedSkipCase):
+    """A trim cannot repair a broken tuplet bracket, so the second run is not spent on it.
+
+    The measured case: a 20-page scan whose reviewed run carried 828 tuplet findings beside the
+    length ones.  The forced tree ran for 80 s, trimmed 170 durations, still failed -- and its
+    failure blocked a delivery whose root artifacts were the untruncated reviewed tree anyway,
+    while the report claimed a content loss that never shipped.
+    """
+
+    def test_a_finding_a_trim_cannot_repair_skips_the_second_run(self):
+        hook = Mock(return_value=0)
+        report = self._report(["mscx-measure-length", "tuplet-structure"], reviewed_exit=1)
+
+        forced = self._run(self._args(), report, hook)
+
+        hook.assert_not_called()
+        self.assertEqual(forced["status"], "not-needed")
+        self.assertIn("tuplet-structure", forced["reason"])
+        self.assertNotIn("mscx-measure-length", forced["reason"])
+        self.assertEqual(forced["operations"], [])
+        self.assertTrue(forced["ready"])
+        self.assertFalse((self.outdir / "forced-truncation").exists())
+        self.assertTrue(
+            any("which trimming cannot fix" in finding for finding in report["findings"]),
+            report["findings"],
+        )
+
+    def test_an_accepted_finding_does_not_count_as_unrepairable(self):
+        """Once a reviewer accepted every occurrence, trimming is the only work left."""
+        hook = Mock(return_value=0)
+        report = self._report(["measure-length"], reviewed_exit=1)
+        report["reviewed_accepted_findings"] = [{"measure": 5, "code": "measure-length"}]
+
+        self._run(self._args(), report, hook)
+
+        hook.assert_called_once()
+
+    def test_length_findings_alone_still_build_the_tree(self):
+        hook = Mock(return_value=0)
+        report = self._report(["mscx-measure-length", "mscx-tuplet-length"], reviewed_exit=1)
+
+        self._run(self._args(), report, hook)
+
+        hook.assert_called_once()
+        self.assertIn("--truncate-overfull", hook.call_args.args[0])
+
+    def test_always_forced_truncation_still_overrides_the_new_skip(self):
+        hook = Mock(return_value=0)
+        report = self._report(["tuplet-structure"], reviewed_exit=1)
+
+        self._run(self._args("--always-forced-truncation"), report, hook)
+
+        hook.assert_called_once()
 
 
 if __name__ == "__main__":
