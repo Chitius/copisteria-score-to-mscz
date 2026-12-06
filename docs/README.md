@@ -2,8 +2,8 @@
 
 | Document | Use |
 |---|---|
-| [`../README.md`](../README.md) | user-facing guide (Chinese): demo, install, review, limits |
-| [`../README_EN.md`](../README_EN.md) | the same guide in English |
+| [`../README.md`](../README.md) | user-facing guide (English): demo, install, review, limits |
+| [`../README_ZH.md`](../README_ZH.md) | the same guide in Chinese |
 | [`../SKILL.md`](../SKILL.md) | operator contract: setup, OMR, review, delivery |
 | [`../AGENTS.md`](../AGENTS.md) | developer/agent contract: architecture red lines, measured traps |
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | developer overview: architecture, workflow, flags, limitations |
