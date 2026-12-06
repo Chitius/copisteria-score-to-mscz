@@ -65,3 +65,69 @@ names. Malgun Gothic is a Korean face: it loads fine but draws simplified Chines
 so it must not win for Han text. `text_face.covers()` renders each non-Latin character and compares it
 with the font's `.notdef` box, so a loaded-but-glyphless candidate is skipped.
 
+## One bar looks wrong and a full review run takes minutes
+
+There is no single-bar command yet; the existing probes compose into one. Point every one of them at
+the same measure before believing any of them:
+
+```bash
+# delivered side: the exact box of measure 68 in the proof sheets' paginated render
+python scripts/page_probe.py crop --render-dir review/score/review/sheets/_render/_score \
+  --measure 68 --zoom 3 -o bar-render.png
+
+# scan side: which cell of which page that measure is, and what the reader found there
+python scripts/page_probe.py measures --pages-dir review/facts --page 5 \
+  --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria \
+  --pdf score.pdf --printed-offset 0
+python scripts/page_probe.py notes --dets-dir out/score/work/pages --page 5 \
+  --bbox "289,352,570,440" --bbox-space pdf-points --cls-prefix all --json
+
+# what the delivery actually holds there
+python scripts/page_probe.py events --musicxml review/score/score.musicxml --measure 68
+python scripts/page_probe.py excerpt --musicxml review/score/score.musicxml --measures 68
+```
+
+`notes` lists the printed noteheads with their boxes and `events` the delivered onsets; two images of
+a 32nd-note run do not tell B3 from C4, those two listings do. `crop --render-dir --measure N` needs
+`review/sheets/_render/_score`, which only exists after a run that built the proof sheets
+(`--no-sheets` leaves no atlas); every other command above works on the delivery alone. The reader's
+own pitch for a printed notehead comes from `page_probe.py notehead-audit`, which also names the
+ones it never detected.
+
+Once the bar needs a correction rather than a look, check it against the verifier in seconds
+(`notation_patches.py apply` + `scorepipe.cli`) before paying for a review run; see
+[`facts.md`](facts.md#check-a-correction-before-spending-a-review-run). That loop is the MusicXML
+half only -- the display-layer verifiers need the `.mscz` import that `review.py` performs.
+
+## A tuplet bar will not verify and `--divisions` does not help
+
+`scorepipe` prints two different warnings after the merge; they mean different things:
+
+- `… tuplets need a grid divisible by 5; … rerun with --divisions 240` — the merged resolution
+  cannot express the ratio (a 5:4 group of 32nds has no integer tick on a 1/48 grid). Raise the
+  grid; nothing else is wrong.
+- `the OMR reading's … tuplet durations do not add up on the page's own grid; no --divisions value
+  fixes that -- this bar needs a correction` — the reader wrote a `<duration>` that its own `<type>`
+  and ratio contradict, so the bar is over- or under-full whichever grid it is merged on, and no
+  resolution changes that. Fix the bar with a `measure-replace` / `span-replace` correction (see
+  `references/facts.md`), not with `--divisions`.
+
+## `*.octava.json` field order
+
+```json
+{"page": 1, "dpi": 300.0, "bbox_space": "pdf-points",
+ "anchors": [{"line": [109.3, 569.4, 167.9], "side": "above"}]}
+```
+
+`line` is `[x0, x1, y]` — start x, end x, y, in PDF points, *not* `[x0, y0, x1]`. The y sits just
+outside the staff the bracket belongs to (`side` says which side), which is what pairs a printed
+bracket with an image-layer spanner; `scorepipe.omr_hooks.octaves` reads it, and a page without
+the sidecar keeps the upstream behaviour.
+
+## Which scripts read `env.local.json`
+
+`preflight.py`, `convert.py`, `review.py` and `review_sheet.py` accept `--env` and fall back to
+`./env.local.json`, then `<repo>/env.local.json`. `agent_facts.py`, `page_probe.py` and
+`notation_patches.py` take explicit paths only: passing `--env` there is an argparse error, not a
+silently ignored flag.
+

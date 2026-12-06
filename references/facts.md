@@ -249,6 +249,38 @@ python scripts/review.py score.pdf --pages path/to/omr-pages \
 
 `--allow-corrections` in `review.py` only records an explicit override and never changes the pitch.
 
+### Check a correction before spending a review run
+
+Neither `convert.py` nor `scorepipe.cli` takes `--corrections`, so iterating on one bar through
+`review.py` costs a full run (renders, proof sheets, audits: minutes). Apply the accepted file to a
+scratch copy and run the verifier on it instead -- seconds, and the same correction code that
+`review.py` will use:
+
+```bash
+# 1. apply the accepted corrections to a scratch MusicXML
+python scripts/notation_patches.py apply \
+  --input out/score/score.musicxml \
+  --corrections review/facts/facts-corrections.accepted.json \
+  -o _scratch/score-corrected.musicxml
+
+# 2. structural + inject phases and the MusicXML verifier, no MuseScore
+python -m scorepipe.cli _scratch/score-corrected.musicxml \
+  -o _scratch/score-checked.musicxml --report _scratch/checked-report.json
+# → "verifier: clean"
+```
+
+Use `apply --dry-run` for the validation alone (beat-grid, unique anchors, bbox inside the page),
+and add `--dets-dir out/score/work/pages --strict-bbox` when the evidence boxes should be checked
+against the OMR detections instead of the page images.
+
+**This is the MusicXML half only.** Without `--mscz-out` there is no MuseScore import, so none of
+the display-layer verifiers run (`mscx-measure-length`, `mscx-tuplet-length`,
+`octave-shift-fold`, `mscx-tempo-word-as-text`, ...). "clean" here means the correction is
+structurally sound, not that the delivery is: the accepted gate is still
+`review.py`'s `.mscz` verifier, and the bar is not reviewed until the rendered page has been
+compared with the scan. A correction that passes this loop but was retyped from a misread crop
+passes it just as cleanly -- the loop checks the edit's arithmetic, not its evidence.
+
 ### 4. Page coverage
 
 `merge --pages N` refuses incomplete coverage by default. Use `--allow-missing-pages` only for a
