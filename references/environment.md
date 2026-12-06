@@ -23,7 +23,7 @@ for page count and page images.
 
 Optional: `pdfimages` (embedded-image extraction; `pdftoppm` is the fallback), `pdftotext` (PDF
 text layer and the `pdf-text-layer` producer), `pdftocairo` (SVG vector forensics for
-`page_probe.py vector-spans`), `xmllint` (schema debugging).
+`page_probe.py vector-spans`).
 
 ## Configure once
 
@@ -38,14 +38,32 @@ python scripts/preflight.py --musicxml-only
 
 `env.local.json` contains local paths only. Do not commit it or ship it with a delivery.
 
-The equivalent environment variables are:
+The equivalent shell variables are:
 
 ```text
 SCOREPIPE_PYTHON      interpreter that can import scorepipe
 COPISTERIA_PYTHON     interpreter that can import copisteria
 COPISTERIA_REPO       upstream copisteria source checkout (contains models/)
-MUSESCORE_EXE         MuseScore executable
+MUSESCORE_EXE         MuseScore executable (MSCORE / MUSESCORE are accepted too)
+SCOREPIPE_PDFTOTEXT   pdftotext binary for the PDF text-layer producer and `page_probe.py words`
 ```
+
+`env.local.json` is a different namespace: it uses **lowercase keys**, and `preflight.py --save`
+writes exactly these:
+
+```json
+{
+  "python": "C:/Python312/python.exe",
+  "omr_python": "C:/omr/.venv-copisteria/Scripts/python.exe",
+  "copisteria_repo": "C:/copisteria",
+  "musescore": "C:/Program Files/MuseScore 4/bin/MuseScore4.exe",
+  "missing": []
+}
+```
+
+A file written with the uppercase names is silently ignored — every lookup misses and falls through
+to autodetection. `SCOREPIPE_PDFTOTEXT` has no `env.local.json` key at all: `pdftotext` comes from
+the shell variable or `PATH`.
 
 ## Manual setup sketch
 
@@ -85,7 +103,10 @@ python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
   --no-mscz --no-pdf --allow-incomplete-delivery
 ```
 
-These are **interim** MusicXML + report outputs. The review override records the missing artifacts;
+These are **interim** MusicXML + report outputs. The command above assumes `review/facts` holds one
+`agent-page*.json` per page; run `review.py` with `--skip-facts` instead when you have no per-page
+facts yet, because the facts-coverage gate stops the run before any tree is written. The review
+override records the missing artifacts;
 state that `.mscz`, score PDF, and rendered visual review were not produced, and do not describe the
 result as a complete delivery.
 

@@ -8,7 +8,11 @@ A schema-valid file can still crash MuseScore's importer. Reproduce outside the 
 MuseScore4.exe -o out.mscz score.musicxml
 ```
 
-A non-zero exit means the file is not importable, even if `xmllint` says it validates.
+A non-zero exit means the file is not importable, even if `xmllint` says it validates. Two other
+failure modes produce no useful exit code, so check both: a wedged import that never returns (the
+pipeline bounds MuseScore with `MUSESCORE_TIMEOUT`, 600 s, and turns a hang into a timeout error),
+and a zero exit that wrote nothing. Bound a manual run with a timeout and confirm `out.mscz` exists
+and is non-empty.
 
 ### Known importer traps
 
@@ -24,8 +28,10 @@ A non-zero exit means the file is not importable, even if `xmllint` says it vali
   each). Its own export writes acciaccaturas as 16th graces; `normalize_grace_notes` rewrites the
   type and `reconcile_tie_slurs` drops grace-to-grace ties. Symptoms: `mscx-measure-length` in bars
   that the MusicXML verifier calls clean.
-- A missing `id` on `<part>` is invalid and can also terminate the import; check the skeleton when
-  bisecting.
+- A missing `id` on `<part>` (or one with no matching `<score-part id>` in `<part-list>`) is invalid
+  MusicXML; MuseScore 4.6.5 imported one such file anyway, so do not read a successful import as
+  proof that the pairing is right. When bisecting, check that every `<part id>` has its `<score-part>`
+  twin.
 
 ### Bisect a crashing file
 
@@ -33,7 +39,8 @@ Make prefixes of the score (`first 8`, `16`, `32`, ... measures), import each, a
 failing prefix. Then dump that measure and remove one construct at a time (forward, backup, tuplet
 rest, chord member). Keep the failing prefix as a regression fixture.
 
-This is how a 10-page file was isolated to m16/m84 (`forward`) and m115 (tuplet rest).
+This is how a long file narrows down to the few measures that carry each failing construct: the
+bisection finds the measure, the one-at-a-time removal names the element.
 
 ### After the crash is fixed
 
@@ -52,8 +59,9 @@ Chinese paths stay readable on a Chinese console instead of turning into mojibak
 
 ## CJK filenames print as boxes in the proof-sheet cover
 
-`scorepipe.proof_sheet.compose._font` picks a CJK face from the script the text uses. Malgun Gothic
-is a Korean face: it loads fine but draws simplified Chinese as `.notdef` boxes, so it must not win
-for Han text. `_covers` renders each non-Latin character and compares it with the font's `.notdef`
-box, so a loaded-but-glyphless candidate is skipped.
+`scorepipe.core.text_face.font()` picks a CJK face from the script the text uses;
+`scorepipe.proof_sheet.compose._font` and `._covers` are aliases kept because the tests patch those
+names. Malgun Gothic is a Korean face: it loads fine but draws simplified Chinese as `.notdef` boxes,
+so it must not win for Han text. `text_face.covers()` renders each non-Latin character and compares it
+with the font's `.notdef` box, so a loaded-but-glyphless candidate is skipped.
 

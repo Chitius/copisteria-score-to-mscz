@@ -39,8 +39,10 @@ text), set `"shift_pitch": true` so the compiler transposes `<pitch><octave>` (`
 for `8vb`, `+2` for `15ma`, `-2` for `15mb`) alongside inserting `<octave-shift>` — keeping the
 printed staff position unchanged while sounding shifted.
 
-`page_probe.py ottava-audit --emit-patches patches.json` writes exactly this shape for every printed
-bracket the score does not cover: the dashed segments of one stroke are merged first, the subtype
+`page_probe.py ottava-audit --emit-patches patches.json` writes this patch shape for every printed
+bracket the score does not cover — with no `bbox_space`, because its boxes are PDF points (the
+default) — plus a top-level `schema`, `source_pdf` and `skipped` list: the dashed segments of one
+stroke are merged first, the subtype
 comes from the side of the staff (the printed numeral is not decodable in many exports), a stroke
 that opens a printed `cresc.`/`rit.` word is skipped as a text line, and the start snaps to the
 barline when it begins a system. It is a proposal list: confirm each entry with a crop and accept it
@@ -62,7 +64,8 @@ the written staff pitches accurately without double-shifting them.
 `22ma` / `22mb` are **refused** with a reason: MuseScore 4.6 logs "unknown octave-shift size" and
 drops the whole spanner on import (4.7 adds size 22), so the delivered score would print the notes
 two octaves off with no bracket. Leave such a bracket unresolved, or notate it as `8va`/`8vb`. A
-size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) isreported by the verifier as `octave-shift-size-unsupported`.
+size the pipeline does not support that arrives by any other route (OMR, a hand-edited file) is
+reported by the verifier as `octave-shift-size-unsupported`.
 
 ### `number` and the importer's 16 slots
 
@@ -71,7 +74,8 @@ The importer keeps the open shifts in a fixed table, and a span it cannot index 
 `<Note><pitch>` is never folded back -- the staff then shows every note one octave too high and
 playback adds that octave again. Measured on 4.6.5 with an isolated 8va: `number` 1..16 fold,
 17 and above do not. `passes/xml_ottava.NumberOctaveShifts` therefore recycles numbers into that
-range (a slot is released at the span's `stop` and the lowest free slot is reused), so a score with
+range (a slot is released at a barline `stop` — a stop printed mid-bar keeps its slot until that bar
+ends — and the lowest free slot is reused), so a score with
 forty octave lines still hands the importer numbers 1..3; the constant lives in
 `core.invariants.OCTAVE_SHIFT_NUMBER_LIMIT` and the verifier `octave-shift-number-out-of-range`
 reports any file that arrives numbered above it.
@@ -85,18 +89,20 @@ Because this fold happens inside MuseScore and can also be lost for a `stop` wit
 (`core/ottava_fold`). A disagreement is a blocker (`octave-shift-fold-mismatch`), not a warning:
 the two files look equally correct on their own.
 
-## Modes
+### Modes
 
-`mode` is optional; the default is `add`.
+`mode` is optional; the default is `add`. The semantics below are the octave-shift ones; the other
+ops that carry a `mode` field are described in their own sections.
 
 | mode | behavior |
 |---|---|
 | `add` | add a new spanner |
-| `replace` | remove all octave shifts on the target staff, then add this one |
-| `remove` | remove all octave shifts on the target staff |
+| `replace` | remove the octave shifts that overlap `start`..`end` on the target staff, then add this one |
+| `remove` | remove the octave shifts that overlap `start`..`end` on the target staff |
 
-For a wrong OMR 8va on the bass staff, use `remove` on staff 2 and `add` on staff 1. Do not let a
-single patch silently move a spanner between staves.
+Make the anchors cover the whole span you mean to replace: two non-overlapping `replace` patches on
+one staff therefore leave each other alone. For a wrong OMR 8va on the bass staff, use `remove` on
+staff 2 and `add` on staff 1. Do not let a single patch silently move a spanner between staves.
 
 ## Clef placement
 
@@ -124,8 +130,9 @@ clef the OMR placed there. There is no `beat`: a clef belongs to the barline.
 ```
 
 `clef` is `G`, `F` or `C`; `line` is 1–5. The patch runs before the structural fixpoint, so the
-redundant-clef pass can also drop a duplicate that follows. `status` must be `accepted` and
-`page` + `bbox`/`crop` are required, like the other operations.
+redundant-clef pass can also drop a duplicate that follows. `status` must be `accepted` — the schema
+enforces that from the start for `clef`, `key`, `tuplet` and `chord-normalize`, while every other op
+is gated at apply time — and `page` + `bbox`/`crop` are always required.
 
 ## Key signature
 
@@ -171,6 +178,9 @@ list keys.
 `tuplet` retimes an existing, complete run of pitched notes in one measure/staff/voice. It is for OMR
 runs whose notes exist but whose ratios, written note types/dots, or internal forward gaps are wrong.
 It never creates pitches, turns rests into notes, merges voices, crosses a barline, or nests tuplets.
+
+The JSON blocks below the ottava and clef examples show **one entry of `patches`**, not a whole file:
+`accept --patches` reads a document shaped `{"patches": [ … ]}` and rejects a bare object.
 
 ```json
 {
@@ -274,7 +284,11 @@ fixpoint):
   "staff": 2,
   "pitches": ["F#3", "C#3"],
   "note_type": "half",
-  "dots": 0
+  "dots": 0,
+  "status": "accepted",
+  "page": 4,
+  "bbox": [300, 480, 340, 520],
+  "evidence": "the printed chord is two half notes; one member was read as a quarter"
 }
 ```
 
@@ -373,7 +387,7 @@ each retracted span in the run report.
 - **`ornament`**: attaches `<ornaments>` (`kind`: `trill` | `mordent` | `inverted-mordent` | `turn` | `inverted-turn` | `delayed-turn` | `tremolo`; `tremolo` emits single-note tremolo with optional `slashes` 1–5) at `measure`, `beat`, `staff` (optional `voice`, `placement`, `mode`).
 - **`glissando`**: attaches paired `<glissando>` `start`/`stop` spanners between `start` and `end` anchors on `staff` (optional `voice`, `line_type`: `wavy` | `solid` | `dashed` | `dotted`, optional `text`, `mode`).
 - **`arpeggio`**: attaches `<arpeggiate>` or `<non-arpeggiate>` at `measure`, `beat`, targeting either `staff` or a `staves` array (e.g. `[1, 2]` for a grand-staff cross-staff arpeggio sharing one `number`; optional `voice`, `kind`: `arpeggiate` | `non-arpeggiate`, `direction`: `none` | `up` | `down`, `mode`).
-- **`parentheses`**: sets `parentheses="yes"` on the note matching `measure`, `beat`, `staff`, and `pitch` (optional `voice`, `target`: `notehead` | `accidental` | `both`, `mode`: `add` | `remove`).
+- **`parentheses`**: sets `parentheses="yes"` on the `<notehead>` (`target: notehead`, the default) or the `<accidental>` (`target: accidental`, or `both`) of the note matching `measure`, `beat`, `staff`, and `pitch` (optional `voice`, `mode`: `add` | `remove`).
 
 All of these support optional `part` targeting (defaulting to the first part) and require `page` + `bbox`/`crop` + `evidence`.
 
@@ -391,7 +405,8 @@ The range is the risky part. The patch has one `staff` field; the compiler enfor
 
 - end is at or after start (same-beat single-chord ottava is allowed; end before start is rejected);
 - measures exist;
-- the octave-shift start/stop directions share the expected number and size;
+- the start direction carries the expected `type` and `size`, and the stop is matched on its
+  `number` (the verifier does not compare the stop's `size`);
 - evidence and a bbox/crop are present in the schema.
 
 The delivery loop must then:

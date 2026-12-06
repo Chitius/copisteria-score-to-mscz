@@ -41,9 +41,9 @@ the delivery keeps a clean comparison even when the reviewed version is blocked.
 
 A **dirty mechanical baseline is not a blocker**. It is the comparison tree, and an overfull voice
 in it is exactly the condition the forced-truncation tree exists to repair; blocking on it would
-prevent that repair from ever running. The baseline's exit code and verifier count are recorded in
-`findings`, and `mechanical.ready` stays `false`. The acceptance gate is the **delivered** run: the
-editable copy when it had to trim an overfull voice, otherwise the reviewed run.
+prevent that repair from ever running. The baseline's exit code and its measure-length finding count
+are recorded in `findings`, and `mechanical.ready` stays `false`. The acceptance gate is the
+**delivered** run: the editable copy when it had to trim an overfull voice, otherwise the reviewed run.
 
 The loop runs the forced-truncation copy **after** the reviewed one, and that copy is what ships
 when it had to trim something: the root `score.mscz`/`score.pdf` become the truncated editable
@@ -52,8 +52,7 @@ copy, `rendered/` is rasterised again from it, and the untruncated reviewed tree
 only when every finding is a length complaint and the editable copy repairs it; any other verifier
 finding still blocks. "Length complaint" is the shared `LENGTH_CODES` set (`measure-length`,
 `mscx-measure-length`, `tuplet-length`, `mscx-tuplet-length`): a tuplet that does not add up inside
-an overfull voice is the same OMR defect one level lower (one scan m42/m76), and the truncation
-pass retimes it. The tolerated codes are listed in the report's `findings` and in
+an overfull voice is the same OMR defect one level lower, and the truncation pass retimes it. The tolerated codes are listed in the report's `findings` and in
 `reviewed_verifier_codes`. This keeps the page comparison byte-identical to the file the user
 opens.
 
@@ -77,7 +76,7 @@ interim for that claim; claims that were not accepted still block (or override w
 
 To explicitly accept a specific human-verified verifier finding (such as a source-inherent incomplete bar) without hiding it, pass `--accept-verifier <measure:code>[,...]` together with `--accept-reason "<rationale>"`, or pass `--accept-verifier-file <path>` (a JSON or text file of explicit `measure:code` entries and per-entry reasons; wildcards are rejected). Accepted findings are recorded in `review-report.json` under `accepted_findings`. Note that chord-member written-type/dot/ratio disagreements are reported under `chord-member-mismatch` rather than `tuplet-structure`. Pass `--reuse-mechanical` to reuse an existing mechanical baseline when input page hashes and flags match (rebuilding automatically if stale). If the final measure ends early across all voices, pass `--pad-last-measure` when padding the final bar is appropriate.
 
-### Pagination from the scan
+## Pagination from the scan
 
 **Do not enable this by default.** Only the review material needs to agree with the print page for
 page, and `review-sheets.pdf` / `review-viewer.html` already repaginate their own render copy, so a
@@ -86,8 +85,7 @@ asks for a delivered `.mscz`/`score.pdf` that turns pages like the printed editi
 
 `--page-breaks-from-scan` copies the printed edition's page lengths (measures per scan page) into
 the delivered `.mscz` as explicit `LayoutBreak` elements, so `score.pdf` turns pages like the book.
-It is opt-in: the default keeps MuseScore's own pagination, which is usually a page or two longer
-and may suit the reader better. The breaks it writes are hard ones: they stay on the staves when the
+The breaks it writes are hard ones: they stay on the staves when the
 user later changes the page style or the staff size, so a delivered file carrying them is worse to
 re-engrave. Only the delivered file changes: the proof sheets and the viewer paginate their own
 render copy (`prepare_paginated_mscz` strips the breaks again and reapplies them), so no review
@@ -98,8 +96,8 @@ copy is chosen, then redraws `score.pdf` and `rendered/` because both describe t
 produces no PDF, is a blocker — never a silently stale `score.pdf`.
 
 The scan's page lengths only fit when the score's staff size and spacing need no more room per page
-than the print. When MuseScore still lays the forced pages out over more sheets (measured: 6 scanned
-pages → 12 PDF pages on a large-staff setting), the forced breaks cost pages instead of saving them:
+than the print. When MuseScore still lays the forced pages out over more sheets (a large staff size
+does this), the forced breaks cost pages instead of saving them:
 the delivered `.mscz` is restored to its own pagination, `score.pdf` is redrawn from it, and the run
 records a finding naming both counts with `page_breaks.applied: false`. Change the page style (see
 `--fit-pages`) rather than shipping a PDF whose page turns look arbitrary.
@@ -123,11 +121,12 @@ python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/
 ```
 
 It expands to `--reuse-mechanical --no-forced-truncation --no-sheets --no-confidence --no-triage
---no-notehead-audit --brief --allow-incomplete-delivery`: the cached mechanical baseline is reused,
-and the forced tree, the measure-level proof sheets, the confidence heat map, the triage packets and
-the notehead audit are skipped. (The confidence map is included in the preset because painting every
-page is not cheap and adds nothing to one patch/render iteration; pass the individual flags instead
-if a debugging run needs only some of them.)
+--no-notehead-audit --no-key-audit --brief --allow-incomplete-delivery`: the cached mechanical
+baseline is reused, and the forced tree, the measure-level proof sheets (with the interactive
+viewer), the confidence heat map, the triage packets, and the notehead and key-signature audits are
+skipped. (The confidence map is included in the preset because painting every page is not cheap and
+adds nothing to one patch/render iteration; pass the individual flags instead if a debugging run
+needs only some of them.)
 
 A dev report cannot be mistaken for a final one: `review-report.json` (and `delivery.json`) record
 `preset: "dev"`, the report is `interim: true`, and the skipped forced tree is listed in
@@ -136,9 +135,9 @@ depends on the preset. `--fast` is the older, more aggressive preset (it also sk
 baseline). `--always-forced-truncation` overrides only the "not-needed" skip below; it does not
 override `--dev` / `--no-forced-truncation`.
 
-`--dev` skips the proof sheets, which is exactly what a patch that changes a bracket or a beat needs
-to look at. For an iteration that must still be checked against the page, keep the sheets and skip
-only the expensive extras:
+`--dev` skips the proof sheets — exactly the thing a patch that changes a bracket or a beat needs to
+look at — so use the variant below whenever the page check matters. For an iteration that
+must still be checked against the page, keep the sheets and skip only the expensive extras:
 
 ```bash
 python scripts/review.py score.pdf --pages path/to/omr-pages --facts-dir review/facts \
@@ -157,7 +156,9 @@ review/score/
   score-map.json
   facts.json
   facts-corrections.json
+  report.json               phases + trace + verifier of the delivered run
   review-report.json
+  delivery.json             final review manifest (tool_version, preset, ready, artifact paths)
   timing-report.json
   pages/source-*.png
   score.musicxml            semantic master (untruncated)
@@ -166,14 +167,20 @@ review/score/
   truncation-report.json    only when the editable copy trimmed something
   rendered/source-*.png     raster of score.pdf
   review-sheets.pdf         all page comparisons in one A4-landscape PDF
-  review/sheets/            per-page proof sheets + review_sheet.md + the same PDF
+  review-viewer.html        offline interactive viewer (a second build of review/sheets/review-viewer.html
+                            whose panel URLs point at review/sheets/)
+  review/sheets/            per-page proof sheets + review_sheet.md + the same PDF + review-viewer.html
   review/confidence/        per-page symbol heat map
+  review/triage/            deep-read packet for the P0/P1 flagged bars + manifest.json
+  known-defects.md          generated defects table (unresolved, undetected noteheads, inferred ties,
+                            trims, findings) for the hand-off note
   semantic/                 only when truncated: untruncated reviewed tree
     score.musicxml
     score.mscz
     score.pdf
     report.json
   mechanical/
+    baseline-stamp.json     hashes + flags the reused baseline was built from
     score.musicxml
     score.mscz
     score.pdf
@@ -193,7 +200,7 @@ artifact, not an alternative final delivery. `forced-truncation/` is absent when
 verifies clean (see below): the report then says `status: "not-needed"` and no
 `truncation-report.json` is written. `review-report.json` records page coverage, missing
 pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha256`, the mechanical baseline exits and artifact
-paths, plus a `findings` list for non-blocking problems (such as a dirty baseline or a `patches` `musicxml_sha256` mismatch against the mechanical baseline). Recorded-but-not-judged events — a patch bound to a different baseline hash, a run report without truncation counters — are collected under `notices` instead, so they cannot be mistaken for a defect of the delivered score. It also
+paths, plus a `findings` list for non-blocking problems (such as a dirty baseline). Recorded-but-not-judged events — a patch bound to a different baseline hash, a run report without truncation counters — are collected under `notices` instead, so they cannot be mistaken for a defect of the delivered score. It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
 `pipeline_exit` follows the root artifacts once the forced copy ships; `preset` names a fast
 iteration run (`"dev"`) and is absent for a normal final run.
@@ -213,9 +220,11 @@ fallback) and `status` when `review/sheets/review_sheet_summary.json` was writte
 adds a finding that names the outcome: a partial alignment, "no MuseScore renderer was available",
 or "no sheet was produced".
 
-When the gates stop the run early (facts that cannot be merged, incomplete page coverage, a
+When a facts gate stops the run early (facts that cannot be merged, an invalid facts payload, a
 `--skip-facts` conflict), `review-report.json` is written with `ready: false`, `blockers` and
 `errors` and none of the artifact sections, so a reader can tell a refused run from a complete one.
+Incomplete page coverage is not one of them: it lands in `blockers`, and the run still writes
+`review-report.json` (with `ready: false`) plus `timing-report.json` before exiting 2.
 
 `inferred_ties` is a non-blocking audit of chord-member ties guessed by `restore_page_ties` from a
 different pitch's explicit tie pair. It contains `count`, affected `measures`, the exact
@@ -228,8 +237,8 @@ have lost its re-attack. After visual confirmation, an accepted `tie` patch with
 can retract that exact pair; the original inference remains visible beside the retraction.
 
 `timing-report.json` compares the length findings between the mechanical baseline and the reviewed
-output. The length group is the shared `LENGTH_CODES` set — `measure-length`, `mscx-measure-length`,
-`tuplet-length` and `mscx-tuplet-length` — not only the two measure codes, and a forced-truncation
+output. The length group is the shared `LENGTH_CODES` set (named at the top of this file), not only
+the two measure codes, and a forced-truncation
 report contributes both its `verifier` (delivered `.mscx`) and its `source_verifier` (untruncated
 MusicXML) findings, so a trimmed bar cannot look resolved. `introduced` and `resolved` list the
 per-bar deltas; it reports `available: false` instead of inventing deltas when one of the two runs
@@ -243,7 +252,8 @@ an explicit `<duration>`; `irregular_durations` lists those operations, and `spa
 removed/shortened chords that carried a Tie/Slur/Spanner. Both must be inspected in the rendered
 PDF. If the forced copy is not verifier-clean or has `UNRESOLVED` operations, the review is
 blocked. `forced_truncation.status` is one of `not-needed` (nothing to trim, see below), `skipped`
-(`--no-forced-truncation`), `applied` (a voice was really trimmed), `noop` (the tree ran but only
+(`--no-mscz` prevents the trim; `--no-forced-truncation` omits the object entirely), `applied` (a
+voice was really trimmed), `noop` (the tree ran but only
 deferred/refused work, so the reviewed tree stays at the root), `unresolved` (some voice could not
 be trimmed) or `failed` (the forced run did not verify clean). Only `applied` promotes the trimmed
 copy to the delivery root.
@@ -277,8 +287,8 @@ on a ready delivery (accepted findings plus length findings the editable copy tr
 Inside `forced-truncation/report.json`, `verifier` lists what is still wrong in the **delivered**
 (truncated) `.mscx`, while `source_verifier` lists the findings of the **untruncated MusicXML** (the
 semantic master): it is always written and may be `[]`. The forced run exits 0 only when every code
-in `source_verifier` ∪ `verifier` is a length code (`measure-length`, `mscx-measure-length`,
-`tuplet-length`, `mscx-tuplet-length`) and no `verify_patches` / `verify_corrections` check failed.
+in `source_verifier` ∪ `verifier` is a `LENGTH_CODES` code and no `verify_patches` /
+`verify_corrections` check failed.
 The review calls the tree `forced_clean` when a readable forced report exists, the truncated
 `verifier` is empty or fully accepted with `--accept-verifier`, every remaining unaccepted finding
 in `source_verifier` ∪ `verifier` is a length code, no patch/correction verification failed, and
@@ -330,6 +340,16 @@ doubtful, the sheet says whether the delivered score and the scan agree bar for 
 runs it automatically after the delivery is chosen (passing the delivered `score.mscz`) and writes
 `review/sheets/` (skip with `--no-sheets`); a failure is recorded as a finding, never a blocker.
 
+The same stage writes **`review-viewer.html`**, an offline viewer over the same panels: two pages
+side by side with synced highlighting, full-page curtain / opacity / red-cyan overlay, a single
+measure wiped against the scan with its bars aligned automatically, and a priority list that jumps
+to a bar and exports the selection as `triage-selection.json` (feed that file to `page_probe.py
+triage`). It lands in `review/sheets/review-viewer.html` and is copied to the delivery root, so it
+sits next to `score.pdf`; `--no-html` skips it for a sheets-only run, and `--embed-images` inlines
+the panel PNGs as data URIs so the one file can be handed to someone else. Because the viewer is
+built by the sheets stage, `--no-sheets` skips it too. A viewer that fails to build is a finding,
+not a blocker.
+
 For standalone use, pass `--score` and `--report` explicitly:
 
 ```bash
@@ -343,9 +363,8 @@ does not silently fall back to raw OMR pages. Only `--raw-pages` selects that de
 What gets tinted: a bar's score is its strongest **content-doubt** symbol -- class, position,
 accidental, tuplet or existence. Routine `voice`/`dots`/`onset` fixes are numerous on dense piano
 pages (they occur on nearly every eighth note) and the reader is usually right, so they stay in the
-symbol heat map and in `score` but do not tint a bar; tinting by all suspects painted 33 of 40 bars
-on one scan, page 2, versus 11 after the split. Tiers stay absolute (`red >= 3.0`,
-`yellow >= 1.5`) and the priority list is ranked across the whole score.
+symbol heat map and in `score` but do not tint a bar -- tinting by all suspects paints most bars of a
+dense page, which makes the colour useless as a priority list.
 
 How the two sides are aligned:
 
@@ -387,17 +406,17 @@ How the two sides are aligned:
   `score.musicxml` in `<pages>/../`, `<pages>/../../` or `<pages>/`) supplies the **cover** title
   and, only with `--raw-pages`, injects the merged score's header into the first page render,
   because a page file carries notes but no title. In `--raw-pages` mode the credits are positioned
-  like the previous skill's `write_credits` (title centred near the top, composer right-aligned),
+  with the title centred near the top and the composer right-aligned,
   since MuseScore otherwise stacks them at the bottom of the page. The copy is written next to the
   render, never over the OMR page file.
 
 Known limit: the scan side depends on the reader's barline detections. A missed final barline is
-closed at the staff edge (measured: one scan, page 1); a missed internal barline splits the widest
+closed at the staff edge; a missed internal barline splits the widest
 cell, and both halves of that split are marked `scan_cells_inferred` and left untinted so a guessed
 boundary never paints a bar. The render column stays exact either way.
 
 
-Outputs, named after the previous skill: `<page>.compare.png`, `<page>.compare.json`,
+Outputs: `<page>.compare.png`, `<page>.compare.json`,
 `review-sheets.pdf` (every page bound into one A4-landscape 300-dpi file, in page order, opened by a
 cover/TOC page that lists page number, OMR page stem, measure count, red/yellow count and alignment;
 each comparison page carries a footer with the score name, the source file name and `page i/N`),
@@ -411,11 +430,7 @@ used); it is evidence, not an output.
 A sliver cell (a stem read as a barline) is folded into its neighbour, except for the first and
 last bar of a system, which are short for real.
 
-The old tool also *stacked* a page whose MusicXML rendered as several pages; that is kept.
-
-Known limit: the ink test can still over- or under-detect a bar on a dense page. When the counts
-disagree the sheet tints only the prefix both columns agree on and records the mismatch, so the
-page stays useful without ever painting a bar it could not verify.
+A page whose MusicXML renders as several pages is also *stacked*; that is kept.
 
 ## Required human checks
 

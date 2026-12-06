@@ -3,7 +3,11 @@
 Facts are data extracted from the PDF or from an agent's inspection of the page. They are never
 edits to the score; an inject pass applies them mechanically.
 
-## Current schema
+## Facts file at a glance
+
+The schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). The object below is a
+**subset**: it omits `producer`, `unresolved`, `numbering` and `corrections`, all of which later
+sections use.
 
 ```json
 {
@@ -78,8 +82,15 @@ bar its length, show one that changes it).
 (1-based integer, default `1`) targets a specific staff within the part (e.g. `2` for piano left
 hand / bass staff). `placement` is `above` or `below`.
 
+For multi-`<part>` scores (experimental), `marks` accepts an optional `"part"` ID (defaults to the
+first part) and `parts` injects per-part `<part-name>`, `<part-abbreviation>`, `<instrument-sound>`,
+and GM `<midi-program>` / `<midi-channel>` (using a preset `"instrument"` key from
+`schemas/facts.schema.json` or explicit `"sound"` / `"midi_program"` / `"midi_channel"`; percussion
+parts preserve per-drum `<midi-unpitched>` bindings).
+
 **No raw text for dedicated notation symbols:** `validate_agent_facts` rejects `marks[].text` that
-looks like an ottava bracket (`8va`/`8vb`/`15ma`/`15mb`/`loco`), pedal mark (`Ped.`/`*`), dynamic
+looks like an ottava bracket (`8va`/`8vb`/`15ma`/`15mb`/`22ma`/`22mb`/`ottava`/`loco`), pedal mark
+(`Ped.`/`*`), dynamic
 (`p`..`fff`, `mp`, `mf`, `sfz`, `fp`, …), or a gradual tempo word missing `gradual` (`rit.`/`rall.`/
 `accel.`). Use the corresponding `notation_patches` op (`ottava`, `pedal`, `dynamic`) or `gradual`
 field instead; only if a reviewer intentionally wants non-functional literal text may they pass
@@ -94,7 +105,7 @@ its words. Check the render, not a re-exported MusicXML: MuseScore writes `♩` 
 
 `tempo_word` declares a printed Italian tempo word that has **no metronome number** (`Vivace`,
 `Andante`, …). Without it the word is plain `<words>`, which MuseScore imports as staff text — no
-tempo effect, wrong style (an earlier delivery shipped exactly that). With it the word is
+tempo effect, wrong style. With it the word is
 written with a `<sound tempo>` and MuseScore makes it a real Tempo. The BPM is MuseScore's own
 Tempo-palette convention (`Grave` 35, `Largo` 50, `Lento` 52.5, `Larghetto` 63, `Adagio` 71,
 `Andante` 92, `Andantino` 94, `Moderato` 114, `Allegretto` 116, `Allegro` 144, `Vivace` 172,
@@ -111,21 +122,19 @@ bar), and MuseScore builds one dashed `TextLine` from them. A span that would en
 is written as plain words and reported in the trace. Plain `cresc.` text without dashes is also a
 legitimate engraving, so the advisory checks `line-word-without-span` / `mscx-line-word-without-span`
 (and `mscx-gradual-word-as-text` for a `rit.` left as staff text) only land in the report's
-`analysis` section: they tell the reviewer where the page may have a line the score lost. Quote the
-printed word exactly as before. For multi-`<part>` scores (experimental), `marks` accepts an
-optional `"part"` ID (defaults to the first part) and `parts` injects per-part `<part-name>`,
-`<part-abbreviation>`, `<instrument-sound>`, and GM `<midi-program>` / `<midi-channel>` (using a
-preset `"instrument"` key from `schemas/facts.schema.json` or explicit `"sound"` /
-`"midi_program"` / `"midi_channel"`; percussion parts preserve per-drum `<midi-unpitched>` bindings).
+`analysis` section: they tell the reviewer where the page may have a line the score lost.
 
-`gradual` marks a printed `rit.`/`rall.`/`accel.`/`string.`/`allarg.` word. Without it the word is
-injected as plain staff text; with it the display pass `upgrade_gradual_texts` replaces the text
-with a real paired `GradualTempoChange` spanner (`beginText` keeps the printed word). Values:
+`gradual` marks a printed `rit.`/`rall.`/`accel.`/`string.`/`allarg.` word. Without it, a **manual**
+facts file still injects the word as plain staff text, while the agent path refuses the mark as
+`mark-missing-gradual` unless the claim sets `"literal_text": true`; with it the display pass
+`upgrade_gradual_texts` replaces the text with a real paired `GradualTempoChange` spanner
+(`beginText` keeps the printed word). Values:
 `ritardando`, `rallentando`, `accelerando`, `stringendo`, `allargando`, `calando`, `lentando`,
 `morendo`, `precipitando`, `smorzando`, `sostenuto` (MuseScore's full set; map the printed
 abbreviation — `cal.` → `calando`, `smorz.` → `smorzando`, `sost.` → `sostenuto`). The spanner ends
-`length_measures` measures after the fact measure (default 1); `length_fractions` (e.g. `-1/8`)
-moves the end backwards from that measure start. Quote the printed word exactly — the text match
+`length_measures` measures after the fact measure (default 1); `length_fractions` (e.g. `1/4`) adds
+that fraction of a bar past that measure's start, never before it — a negative value clamps to the
+next barline instead of moving the end backwards. Quote the printed word exactly — the text match
 is literal, including italics.
 
 The spanner is drawn as a dashed line even when the page prints only the word (`rit.` with no
@@ -138,7 +147,7 @@ following bars at the *older* tempo — the score then plays the whole section a
 no wrong note for the verifier to find. End the ramp on the barline the next tempo starts at, and
 the advisory `mscx-gradual-crosses-tempo` names any span that still crosses one.
 
-The JSON Schema is [`schemas/facts.schema.json`](../schemas/facts.schema.json). `producer.pdf_sha256` and `producer.musicxml_sha256` (as well as root `source_pdf_sha256` / `musicxml_sha256` on notation patch files) can be used to bind evidence to exact source files; use `python scripts/page_probe.py excerpt --musicxml ... --pages-dir ... --page N` to export a page `<review>` XML excerpt with `<inherited-attributes>` and SHA-256 digests.
+Evidence binding: `producer.pdf_sha256` and `producer.musicxml_sha256` (as well as root `source_pdf_sha256` / `musicxml_sha256` on notation patch files) can be used to bind evidence to exact source files; use `python scripts/page_probe.py excerpt --musicxml ... --pages-dir ... --page N` to export a page `<review>` XML excerpt with `<inherited-attributes>` and SHA-256 digests.
 
 ## Producers
 
@@ -165,7 +174,7 @@ python scripts/agent_facts.py prepare \
   --pdf "score.pdf" --outdir "review/facts"
 ```
 
-This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (which records `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`). Give the agent the page images and instructions. Each claim must include:
+This renders `page-*.png` and writes `instructions.md` plus `manifest.json` (which records `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`). Give the agent the page images and instructions. Each claim must include `page`, `evidence`, and `bbox` or `crop`:
 
 `numbering` is optional and describes the whole score, so declare it in any one page file: delivered measure = printed measure + `printed_offset` (typically `1` when the print leaves its pickup bar unnumbered). When it is present, the review report, `--brief` and the proof-sheet badges show both numbers (`m133 (print 132)`, badge `133 (p132)`); pages that declare different offsets are refused.
 
@@ -219,7 +228,8 @@ python scripts/convert.py score.pdf --pages path/to/omr-pages \
 
 `merge` writes three files:
 
-- `facts.json` — credits/marks for injection (corrections are also retained for audit);
+- `facts.json` — the whole merged object: credits, marks, meters and parts for injection, plus
+  `comments`/`unresolved`, `numbering` and corrections retained for audit;
 - `facts-corrections.json` — a separate pitch/rhythm correction review;
 - `facts-report.json` — covered pages, missing pages, unresolved claims, counts, and `bbox_warnings` (checked against page images/detections when available; pass `--images-dir`, `--dets-dir`, or `--strict-bbox`).
 
@@ -283,13 +293,16 @@ A printed fast run that the OMR merged into plain notes — eleven sixteenths in
 {
   "kind": "span-replace",
   "measure": 64, "staff": 1, "voice": "1",
-  "start_beat": 2, "end_beat": 4,
+  "start_beat": 2, "end_beat": 3,
   "events": [
-    {"pitch": "G4", "duration": "16th", "tuplet": "11:8"},
-    {"pitch": "A4", "duration": "16th", "tuplet": "11:8"}
+    {"pitch": "G4", "duration": "16th", "tuplet": "5:4"},
+    {"pitch": "A4", "duration": "16th", "tuplet": "5:4"},
+    {"pitch": "B4", "duration": "16th", "tuplet": "5:4"},
+    {"pitch": "C5", "duration": "16th", "tuplet": "5:4"},
+    {"pitch": "D5", "duration": "16th", "tuplet": "5:4"}
   ],
   "status": "proposed", "page": 6, "bbox": [200, 690, 420, 730],
-  "evidence": "eleven printed sixteenths in the space of eight; the OMR wrote six plain notes"
+  "evidence": "five printed sixteenths squeezed into one beat; the OMR wrote four plain notes"
 }
 ```
 
@@ -297,13 +310,13 @@ The events must sound **exactly** the span length (`end_beat - start_beat`); a m
 
 A printed fast run has to be typed from the crops, and the reason is measured rather than
 assumed. Reading the *heads* is solvable: `pdftotext -bbox` batches a beamed group into word boxes
-(two boxes carried five heads on a real page) and a chord shares one box, while the SVG draws each
-head as its own `<use>` with its own baseline — `notehead_audit.printed_noteheads` recovers them
-(633 of 848 glyph instances on that page are heads).
+(a box can carry several heads) and a chord shares one box, while the SVG draws each
+head as its own `<use>` with its own baseline — `notehead_audit.printed_noteheads` recovers them,
+since the large majority of glyph instances on a printed page are heads.
 
-What is *not* solvable from geometry alone is where the group **starts and ends**. On that page the
-printed five-note group is spaced 8.7 pt apart and the plain sixteenths around it 9.0 pt apart, a 3%
-difference, and the numeral sits between two plausible five-column windows; the run is bounded by a
+What is *not* solvable from geometry alone is where the group **starts and ends**. On a real page the
+printed five-note group and the plain sixteenths around it are spaced almost identically,
+and the numeral sits between two plausible five-column windows; the run is bounded by a
 barline on one side only. The evidence that settles it is the bracket or slur the engraver printed
 over the group, which nothing in the pipeline reads yet. So `tuplets-audit --emit-patches` reports
 the numeral in `skipped` with the counts, and a human types the `span-replace` from the crops.

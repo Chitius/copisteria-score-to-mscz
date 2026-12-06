@@ -27,8 +27,12 @@ review/score/
   score.pdf               render of score.mscz
   truncation-report.json  when the editable copy trimmed an overfull voice
   review-sheets.pdf       all page comparisons in one A4-landscape PDF at 300 dpi (cover/TOC, footer)
+  review-viewer.html      offline interactive proof viewer (side-by-side / wipe / triage export)
   review/sheets/          per-page measure-level proof sheets
   review/confidence/      per-page symbol heat map
+  review/triage/          deep-read packet for the P0/P1 flagged bars + manifest.json
+  score.mid / parts/ / score-concert.musicxml   optional exports
+                          (--export-midi / --export-parts / --concert-score)
   report.json             phases + trace + verifier
   review-report.json      page coverage + blockers + artifact paths
   known-defects.md        the same defects as one table (unresolved, undetected noteheads,
@@ -45,7 +49,10 @@ review/score/
     score.mscz
     score.pdf
     report.json
-  forced-truncation/      editable copy; semantic_authority=false
+  forced-truncation/      only when the reviewed run has a LENGTH_CODES finding;
+                          the editable copy, semantic_authority=false (a clean run
+                          records forced_truncation.status="not-needed" and writes
+                          neither the directory nor truncation-report.json)
     score.musicxml
     score.mscz
     score.pdf
@@ -71,7 +78,9 @@ python scripts/review.py "score.pdf" --pages "out/score/work/copisteria" \
 
 This is an **interim** MusicXML + report delivery: state that `.mscz`, score PDF, and rendered visual
 review were not produced. `--allow-incomplete-delivery` records the missing artifacts rather than
-making them complete. Do not fabricate a render.
+making them complete. Do not fabricate a render. The command assumes `review/facts` holds one
+`agent-page*.json` per page; with no per-page facts yet, add `--skip-facts`, because the
+facts-coverage gate otherwise stops the run before any tree is written.
 
 A run with `--skip-facts` is a **mechanical-only** delivery: no per-page agent facts or tempo
 marks are injected, but explicit CLI `--title` / `--composer` / `--arranger` credits still apply.
@@ -91,6 +100,7 @@ Before saying "done":
       facts/patches;
 - [ ] `review-sheets.pdf` exists and has been opened once; every page in it is `aligned: true`
       (or the mismatch is explained in `review-report.json`);
+- [ ] `review-viewer.html` opens offline and lists the same pages as `score.pdf`;
 - [ ] when the forced copy trimmed something, `semantic/` is present and `truncation-report.json`
       lists every operation;
 - [ ] `review-report.json.content_loss.count` is stated in the delivery note when it is not zero
@@ -99,18 +109,25 @@ Before saying "done":
 - [ ] at least one dense page and one page seam have been inspected;
 - [ ] the output has been compared with a ground truth when one exists;
 - [ ] known OMR defects are listed explicitly (with measure numbers), not implied away.
+
 ## Interpreting the report
 
 ```json
-{"phases":[{"phase":"structural","rounds":4,"stable":true}],
+{"tool":"scorepipe","tool_version":"0.4.0",
+ "phases":[{"phase":"structural","rounds":4,"stable":true}],
  "verifier":[],
  "trace":[...]}
 ```
 
-When `--mscz-out` is requested, `report.json` combines structural, inject and display phases, traces,
+When the run writes a `.mscz` (the default for a delivery; `--mscz-out` is the internal `scorepipe.cli`
+switch that requests it), `report.json` combines structural, inject and display phases, traces,
 analysis and verifier violations. A failed run may still leave draft MSCZ/PDF artifacts for review;
 `delivery.json` records `ready`, `pipeline_exit`, `reviewed_pipeline_exit` and `render_exit`. Draft
 artifacts do not make a failed run deliverable.
+
+`tool` / `tool_version` name the build that wrote the files: every `delivery.json` (draft and
+reviewed) carries the same `tool_version`, and `scripts/*.py --version` prints it, so a delivered
+score can be traced back to the release that produced it.
 
 `pipeline_exit` is the exit code of the run that produced the root artifacts: the reviewed run, or
 the forced-truncation run once that copy ships. `reviewed_pipeline_exit` is always the untruncated
@@ -125,7 +142,11 @@ may be `[]`). That run exits 0 only when every code in `source_verifier` ∪ `ve
 - `stable=false`: a pass did not reach a fixed point. Do not deliver until understood.
 - `verifier` non-empty: structural or display problem. Treat as a blocker unless the user accepts
   the specific defect.
-- `analysis` notes such as `measure-length` are diagnostics, even if they do not fail the run.
+- `analysis` notes are diagnostics and never fail the run; that is where the advisory verifiers
+  land (`tie-tied-mismatch`, `extreme-ledger-lines`, `extreme-chord-span`, `line-word-without-span`,
+  `ottava-with-transposing-clef`). `measure-length` is **not** one of them: it is a `LENGTH_CODES`
+  verifier finding, so a run that still carries one exits 1 unless the shipped copy was trimmed or
+  the user accepted that specific defect.
 - `trace` is the audit trail for a regression; keep it with the delivery.
 - `inferred_ties` lists chord-member ties inferred by `restore_page_ties`, their affected measures,
   and accepted retractions matched to those operations. These are review prompts, not verifier failures; check the source before

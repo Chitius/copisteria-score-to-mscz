@@ -10,8 +10,8 @@ files. The scorepipe page loader uses those files to:
 - restore page-level ties, slurs, pedals, wedges, arpeggios and articulations.
 
 Do not feed the OMR tool's final merged MusicXML to the pipeline: it has already lost the page
-context needed by the restoration passes, and the old converter may have applied its own
-voice-merge heuristics.
+context needed by the restoration passes, and its converter may already have applied
+voice-merge heuristics of its own.
 
 Typical copisteria layout:
 
@@ -39,7 +39,8 @@ python scripts/convert.py score.pdf --outdir out/score --env env.local.json \
 It runs:
 
 1. the built-in `scorepipe.copisteria` adapter, which extracts greyscale page PNGs into `work/pages/`
-   (`pdfimages` for single embedded scans, otherwise `pdftoppm` at 300 dpi, applying PDF `/Rotate`)
+   (`pdfimages` for single embedded scans, otherwise `pdftoppm` at 300 dpi, lowered automatically
+   for oversized pages by `page_render_dpi`, applying PDF `/Rotate`)
    and runs upstream `copisteria.pipeline.main` into `work/copisteria/` via
    `scorepipe/omr_hooks/runner.py` (installing non-invasive in-process hooks for inside-staff
    assignment/position guards, 3+ bar rapid beamed runs, beamed triplets, two-note tremolos, bar
@@ -51,8 +52,10 @@ It runs:
 3. MuseScore conversion and PDF render, if available.
 
 No external `copisteria-to-musicxml` wrapper or `music21` installation is required. Keep `work/pages/`
-and `work/copisteria/` intact: the detection caches (`*.dets_*.json`) beside the PNGs and the reading
-JSONs (`*.reading.json`) are consumed by `review_confidence.py` and `review_sheet.py`.
+and `work/copisteria/` intact: the reading JSONs (`*.reading.json`) feed both `review_confidence.py`
+and `review_sheet.py`, while the detection caches (`*.dets_*.json`) beside the PNGs are read by
+`review_sheet.py` and by the `page_probe.py` audits and triage packets (`notehead-audit`,
+`key-audit`, `glyphs`).
 
 ## OMR failures that are not pipeline failures
 

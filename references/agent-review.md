@@ -10,7 +10,8 @@ review JSON. It never edits MusicXML, `.mscz`, or `.mscx` in place.
   and `manifest.json` (recording `pdf_sha256`, `dpi`, and each page's pixel `width`/`height`);
 - `score-map.json` from `scripts/notation_patches.py map` (includes `musicxml_sha256`);
 - per-page `<review>` XML excerpts or `--summary` from `scripts/page_probe.py excerpt`
-  (effective `<inherited-attributes>` + measure summaries + dual source SHA-256 digests);
+  (effective `<inherited-attributes>` + measure summaries + the MusicXML digest, plus the PDF
+  digest when `--pdf` is passed);
 - optional `review-sheets.pdf` / `work/pages/*.dets_*.json` detection caches / text-layer facts.
 
 Do not use the repaired `.mscz` as the only source of truth for printed marks; always compare
@@ -29,11 +30,18 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
      touching pixels.
    - **Check before adding**: before proposing any `dynamic`, `ottava`, `pedal`, or `wedge` patch,
      run `page_probe.py directions` (or `spanners` on `.mscz`) to confirm OMR has not already
-     emitted the mark. Use `mode: "replace"` to adjust an existing mark; blind `mode: "add"` is
-     rejected when an overlapping/same-position mark already exists.
+     emitted the mark. Use `mode: "replace"` to adjust an existing mark. Only `dynamic` and
+     `ottava` refuse a blind `mode: "add"` when an overlapping/same-position mark already exists;
+     `pedal` and `wedge` validate the mode value alone, so the `directions`/`spanners` check above
+     is what protects you there.
 2. **Coarse-to-fine visual measurement**:
-   - **Vector PDF: list the marks, do not hunt for them.** `python scripts/agent_facts.py draft --pdf score.pdf --pages-dir review/facts --dets-dir ... --musicxml-dir ... --musicxml out/score/score.musicxml --printed-offset N -o review/facts/draft.json` reads every mark the text layer carries (rehearsal letters, tempo and metronome words, `rit.`/`rall.`, `cresc.`/`dim.`, dynamics), places each in its bar and compares it with the score. `--musicxml` is the tree to check against: the mechanical baseline or the `convert.py` output before facts, i.e. what the OMR produced. Each entry is one of: `present` (already in the score -- verify, add nothing), `present-as-text` (the OMR wrote the words as plain staff text, so `rit.`, a rehearsal letter or a `cresc.` line still needs a fact), `missing` / `nearby` (the print has it and the score does not, or has it only one bar away; a dynamic is proposed as a `dynamic` patch and is never a text mark). `confirm-then-...` means the placement was uncertain (repaired cell, gap between systems) and the crop must decide. Every suggestion is `proposed`; check it against a `crop` before it enters a facts or patches file. `--facts-out DIR` writes the suggested text marks as `agent-pageNN.json` skeletons (existing files are kept; a page with nothing to suggest still gets an empty file, because `merge --pages N` refuses partial coverage). `draft` exits 0 even when entries still need a look — pass `--fail-on-low-confidence` if a pipeline should stop on them. `draft` also lists the notehead parentheses the page prints (`kind: parentheses`), with the pitch read from the staff lines and, when the bar holds exactly one note of that pitch, a ready `parentheses` patch; otherwise it asks for a crop first. Credit lines that name no role (a title, a subtitle, a composer's name set apart from its label) are listed with type `unassigned` so they can be typed by hand — they are never written into a facts file. Performance words that are neither dynamics nor spanners — `r.h.`/`l.h.`, `sempre`, `leggiero`, `loco`, `sub.`, `più` — are listed with kind `expression` and proposed as plain staff text; the OMR usually drops them and nothing else in the pipeline notices, and `loco` carries `literal_text: true` because the facts validator would otherwise read it as an ottava term.   - **List what the page prints before hunting for it.** `python scripts/page_probe.py glyphs --pdf score.pdf --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria` counts every music-font glyph of a vector PDF (noteheads, parentheses, staccato dots, ottava numerals, pedal marks, rests) and places the rare ones in the score: `U+E0F5 -> m62@~2.4 staff 1`. That one table is the evidence list for parentheses, ottava and articulation marks; `--codepoints E0A4` positions a common glyph too. It is proposed evidence: confirm with a `crop`, then write the patch.
-   - **Read the notehead audit's located lines.** `page_probe.py notehead-audit --pdf score.pdf --musicxml score.musicxml --page-xml-dir out/score/work/copisteria --dets-dir out/score/work/pages` pairs every printed notehead with an OMR detection and names the ones without one, with their measure (`p01 x=517.7 U+E0A4 m7@~1.4 staff 2`). Such a notehead is printed but absent from the score: confirm it with a `crop`, read its pitch from the staff lines, and restore it with an `add` correction (`references/facts.md`). The beat is an estimate from x; check the onset against `events` before writing the anchor.
+   - **Vector PDF: list the marks, do not hunt for them.** `python scripts/agent_facts.py draft --pdf score.pdf --pages-dir review/facts --dets-dir ... --musicxml-dir ... --musicxml out/score/score.musicxml --printed-offset N -o review/facts/draft.json` reads every mark the text layer carries (rehearsal letters, tempo and metronome words, `rit.`/`rall.`, `cresc.`/`dim.`, dynamics), places each in its bar and compares it with the score. `--musicxml` is the tree to check against: the mechanical baseline or the `convert.py` output before facts, i.e. what the OMR produced. Each entry is one of: `present` (already in the score -- verify, add nothing), `present-as-text` (the OMR wrote the words as plain staff text, so `rit.`, a rehearsal letter or a `cresc.` line still needs a fact), `missing` / `nearby` (the print has it and the score does not, or has it only one bar away; a dynamic is proposed as a `dynamic` patch and is never a text mark). `confirm-then-...` means the placement was uncertain (repaired cell, gap between systems) and the crop must decide. Every suggestion is `proposed`; check it against a `crop` before it enters a facts or patches file.
+
+     `--facts-out DIR` writes the suggested text marks as `agent-pageNN.json` skeletons (existing files are kept; a page with nothing to suggest still gets an empty file, because `merge --pages N` refuses partial coverage). `draft` exits 0 even when entries still need a look — pass `--fail-on-low-confidence` if a pipeline should stop on them.
+
+     `draft` also lists the notehead parentheses the page prints (`kind: parentheses`), with the pitch read from the staff lines and, when the bar holds exactly one note of that pitch, a ready `parentheses` patch; otherwise it asks for a crop first. Credit lines that name no role (a title, a subtitle, a composer's name set apart from its label) are listed with type `unassigned` so they can be typed by hand — they are never written into a facts file. Performance words that are neither dynamics nor spanners — `r.h.`/`l.h.`, `sempre`, `leggiero`, `loco`, `sub.`, `più` — are listed with kind `expression` and proposed as plain staff text; the OMR usually drops them and nothing else in the pipeline notices, and `loco` carries `literal_text: true` because the facts validator would otherwise read it as an ottava term.
+   - **List what the page prints before hunting for it.** `python scripts/page_probe.py glyphs --pdf score.pdf --dets-dir out/score/work/pages --musicxml-dir out/score/work/copisteria` counts every music-font glyph of a vector PDF (noteheads, parentheses, staccato dots, ottava numerals, pedal marks, rests) and places the rare ones in the score: `U+E0F5 -> m62@~2.4 staff 1 (on-staff)`. That one table is the evidence list for parentheses, ottava and articulation marks; `--codepoints E0A4` positions a common glyph too. It is proposed evidence: confirm with a `crop`, then write the patch.
+   - **Read the notehead audit's located lines.** `page_probe.py notehead-audit --pdf score.pdf --musicxml score.musicxml --page-xml-dir out/score/work/copisteria --dets-dir out/score/work/pages` pairs every printed notehead with an OMR detection and names the ones without one, with their measure (`p01 x=517.7 y=1310.2 U+E0A4  m7@~1.4 staff 2 (on-staff)  bbox [512, 1298, 523, 1322]`). Such a notehead is printed but absent from the score: confirm it with a `crop`, read its pitch from the staff lines, and restore it with an `add` correction (`references/facts.md`). The beat is an estimate from x; check the onset against `events` before writing the anchor.
    - Run `page_probe.py measures` once per page before locating any mark: it lists each system and its numbered measure cells with barline x positions, so a word or detection box is placed with `page_probe.py place` instead of by grouping barline boxes by hand. `--musicxml-dir` numbers the cells from the score's first measure and checks the page's count; `--pdf` (vector PDF) anchors every system with its printed bar number, so a missed barline no longer shifts later numbers; `--printed-offset` applies `facts.numbering`. Always pass `--dets-dir`: without it the barlines are read from ink, and a dense page splits into several times too many cells.
    - `place` answers system, staff, measure, the share of the bar (`x_fraction`) and an estimated beat. The estimate is linear in the bar and engraving is not: use it to pick the anchor, then confirm the beat with `events`/`excerpt`. A rehearsal mark, tempo word or bar number sits just left of the barline it belongs to: pass its full `--bbox` so the box's right edge anchors it to the bar that barline starts, and `--placement above` when it is printed above a system. A point in the gap between two systems names both candidates (`alternative`); cells marked `inferred` had a boundary repaired and should be checked in a crop.
    - Run full-page `page_probe.py grid` (defaults to `pdf-points` matching `prepare`'s `dpi`) to
@@ -61,7 +69,9 @@ noisy/skewed scans without assuming straight staff lines or high-DPI scans:
 Every subcommand also takes `-o FILE` **before** the subcommand (`page_probe.py -o notes.json notes …`):
 everything it prints is then written to that file as UTF-8, which keeps Japanese paths and music
 glyphs intact on a GBK console and works for the subcommands that have no `-o` of their own. A
-`*.json` output name implies `--json` (and says so on stderr), so the file is always loadable.
+`*.json` output name implies `--json` **on the subcommands that have that flag** (and says so on
+stderr); `crop`, `ruler`, `grid`, `annotate`, `stack` and `mscx` have no `--json`, so there the file
+holds plain text — check before `json.load`.
 
 Options are never abbreviated: `--musicxml` is not a spelling of `--musicxml-dir`, and using one
 where the subcommand does not take it fails with the name of the flag that subcommand accepts.
@@ -77,7 +87,10 @@ python scripts/page_probe.py crop --run review/score --page 3 --bbox "100,200,30
 layout, then fills only the paths that subcommand accepts and the command line did not already
 name; the resolved mapping is printed on stderr. Page images and the per-page OMR MusicXML are two
 different answers, so each has its own flag: `--images-dir` (alias `--pages-dir`) holds the page
-PNGs, `--page-xml-dir` (also accepts `--pages-dir`) the per-page MusicXML.
+PNGs, `--page-xml-dir` (also accepts `--pages-dir`) the per-page MusicXML. Where a subcommand has
+only one of the three, `--pages-dir` fills it: on `notes` and `key-audit` it aliases `--dets-dir`, on
+`excerpt` and `notehead-audit` it aliases `--page-xml-dir` — the flag always means "whichever page
+directory this subcommand needs".
 
 | Review task | Subcommand | Typical flags |
 |---|---|---|
@@ -93,12 +106,12 @@ PNGs, `--page-xml-dir` (also accepts `--pages-dir`) the per-page MusicXML.
 | The same crop taken from a **rendered** PDF (did the injected mark land?) | `crop` | `--pdf-render score.pdf --render-page N --render-dpi 150 --bbox "X0,Y0,X1,Y1" -o crop.png` |
 | Flagged-measure triage packets (clean + staff-guide crops & XML context for P0/P1 bars only; `--rescan` adds 3-view OMR consensus) | `triage` | `--musicxml score.musicxml [--sheets-dir review/sheets] [--report review-report.json] [--selection triage-selection.json] [--measures "79,90-91"] [--rescan] -o review/triage` |
 | System-strip OMR re-detection for bitmap scans and dense scores (surfaces missed `ottava`/`dynamic`/`pedal` marks; `--emit-patches` writes draft `ottava` proposals) | `rescan` | `--run review/score [--page N] [--multi-view] [--emit-patches patches.json] [--json]` |
-| One measure of the **delivered** score, from the proof sheets' paginated render | `crop` / `atlas` | `crop --render-dir review/score/review/sheets/_render/_score --measure N --zoom 2 -o m.png`; `atlas --render-dir ... [--pages-dir ...]` lists every measure's box (that render is a 30-inch page: do not guess windows on it) |
+| One measure of the **delivered** score, from the proof sheets' paginated render | `crop` / `atlas` | `crop --render-dir review/score/review/sheets/_render/_score --measure N --zoom 2 -o m.png`; `atlas --render-dir ... [--pages-dir ...]` lists every measure's box (that render is one full page per scan page and can be a 30-inch tall page when the normal render's page count disagrees — read the boxes from `atlas`, never guess windows on it) |
 | Tight evidence `bbox` | `ink-bbox` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` (`clipped: true` means the ink reached the window edge: widen it, the box is the window) |
 | Horizontal glyph positions (e.g. `8`) | `columns` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --json` |
 | Fine X-axis ruler on a staff band | `ruler` | `--pages-dir ... --page N --bbox "X0,Y0,X1,Y1" --step 50 --zoom 2 -o ruler.png` |
 | OMR notehead / barline / octave box query | `notes` | `--dets-dir ... --page N [--bbox-space pdf-points] [--bbox "X0,Y0,X1,Y1"] [--cls-prefix note\|octave\|all] [--json]` |
-| OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... [-o overlay.png] [--bbox ...] [--zoom 2] [--start-measure M]` |
+| OMR detection overlay image | `annotate` | `--pages-dir ... --page N --dets-dir ... -o overlay.png [--bbox ...] [--zoom 2] [--start-measure M]` |
 | Top-over-bottom source vs render diff | `stack` | `--src-image ... --dst-image ... (--system N \| --src-system S --dst-system D \| --src-bbox ... --dst-bbox ...) -o stack.png` |
 | PDF text-layer words with PDF-point boxes; `--text-only` drops the tokens a music font leaks (noteheads, stems, beaming bars, lone letters), which is how the printed expression words become readable. `--place` adds the system/staff/measure/beat each word is printed in, located by its glyph baseline (needs `--page` and `--images-dir`; a word with no baseline is reported unplaced) | `words` | `--pdf score.pdf [--page N] [--bbox "X0,Y0,X1,Y1"] [--text-only] [--json] [--place --images-dir ... [--dets-dir ...] [--musicxml-dir ...]]` |
 | Dashed 8va/15ma brackets and `cresc.`/`rit.` lines, plus solid `Ped.` pedal lines, in a **vector** PDF | `vector-spans` | `--pdf score.pdf --page N [--json]` |
@@ -108,7 +121,7 @@ PNGs, `--page-xml-dir` (also accepts `--pages-dir`) the per-page MusicXML.
 | One measure's element stream: cursor, notes, directions, backups | `events` | `--musicxml ... --measure N [--json]` |
 | Spanner start and end, in measures and beats | `spanners` | `--mscz score.mscz [--measure A-B] [--json]` |
 | Tuplet ratios the score contains | `tuplets` | `--mscz score.mscz [--json]` |
-| Vector-PDF notehead count audit (SMuFL, MuseScore 2, and the legacy Chaconne/Opus code points `œ`/`˙`/`w`); with `--dets-dir`, the printed noteheads the OMR never detected and their measure, staff-wise pitch (from the staff lines plus the clef and key in force), and with `--emit-corrections PATH` the ones restoreable as a chord member as proposed `add` corrections (the rest go to `needs_crop` with the reason and, when the onset was ambiguous, the `candidates` a crop has to choose from) | `notehead-audit` | `--pdf score.pdf [--musicxml score.musicxml --pages-dir ... --dets-dir out/score/work/pages] [--emit-corrections corrections.json] [--json]` |
+| Vector-PDF notehead count audit (SMuFL, MuseScore 2, and the legacy Chaconne/Opus code points `œ`/`˙`/`w`); with `--dets-dir`, the printed noteheads the OMR never detected and their measure, staff-wise pitch (from the staff lines plus the clef and key in force), and with `--emit-corrections PATH` the ones restoreable as a chord member as proposed `add` corrections (the rest go to `needs_crop` with the reason and, when the onset was ambiguous, the `candidates` a crop has to choose from) | `notehead-audit` | `--pdf score.pdf [--musicxml score.musicxml --page-xml-dir ... --dets-dir out/score/work/pages] [--emit-corrections corrections.json] [--json]` |
 | Printed **key-signature glyphs** versus the key each measure is in. A signature is printed at a system start and where the key changes; a `keySig_*` detection anywhere else is judged: identical to the key in force → `redundant-mid-system` (a chord's accidentals read as a key signature, which is how a bar ends up sounding one key off while the verifier stays clean), a key the score never changes to → `unrecorded-key-change` (a lost key change), and a system-start glyph that disagrees with the measure's key → `system-start-key-mismatch`. Overlapping duplicate boxes for one printed glyph are merged. Advisory evidence only: nothing is proposed or patched | `key-audit` | `--pages-dir out/score/work/pages [--page N] [--dets-dir ... --musicxml-dir out/score/work/copisteria] --musicxml out/score/score.musicxml [--json -o key-audit.json]` |
 | Inventory of the music-font glyphs a vector PDF prints; positions and measure of the rare ones | `glyphs` | `--pdf score.pdf [--page N] [--codepoints E0F5,E0F6] [--max-count 20] [--dets-dir ... --musicxml-dir ...] [--json -o glyphs.json]` |
 
@@ -130,9 +143,10 @@ pedal line is accepted only when the stroke is tied to the `Ped.` glyph's baseli
 staff — measured 0 false positives with every word of twelve real pages treated as a `Ped.`.
 `UNRESOLVED` rows (anchors without exactly one line, a `Ped.` with no line — the asterisk style,
 pedal lines of an export the probe does not know, e.g. MuseScore 3) must be reviewed by eye.
-Measured: 27/27 brackets on a 10-page vector export, MuseScore 4 exports 3/3 ottavas and 7/7
-pedal lines, and another score's `cresc.` lines matched as `line-word` and never mistaken for
-ottavas.
+Measured on the pedal rule: every word of twelve real pages treated as a `Ped.` anchor produced
+0 false positives in 6821 candidates, and all seven hooked, continued and plain pedal lines of five
+MuseScore 4 mock files were found. MuseScore 3 pedal lines are unverified (no sample yet), so a miss
+there stays `UNRESOLVED`; a `cresc.` word is matched as `line-word` and never mistaken for an ottava.
 
 ## Coordinate-space, credit, and provenance discipline
 
@@ -144,11 +158,11 @@ ottavas.
   | Source | Units | Can be trusted in |
   |---|---|---|
   | `prepare`'s `page-N.png`, `crop`/`grid`/`ruler` with `--bbox-space pdf-points` | PDF points | x and y |
-  | OMR `dets*.json` boxes (`notes`, `annotate` with `--bbox-space image-px`) | pixels of the 300-DPI OMR raster | x and y, in that raster |
+  | OMR `dets*.json` boxes (`notes`, `annotate` with `--bbox-space image-px`) | pixels of the OMR raster (300 dpi on A4, lower when `page_render_dpi` caps an oversized page) | x and y, in that raster |
   | the same boxes with `--bbox-space pdf-points` | PDF points | x and y |
   | `words` / `pdftotext -bbox` boxes | PDF points | x only: y is the font box (81.7 pt tall on a MuseScore 3 export, 30–40 pt off on MuseScore 4) |
   | `glyphs` positions, `vector-spans` anchors and lines | PDF points | x and y (y is the glyph's SVG baseline) |
-  | `measures` / `place` cells | PDF points | x and y once `--dets-dir` is given; without it the barlines come from ink and a dense page splits into far too many cells (`COUNT MISMATCH`, numbers withheld) |
+  | `measures` / `place` cells | PDF points | x and y once `--dets-dir` is given; without it the barlines come from ink |
 
   Always pass `--dets-dir` to `measures` and `place`, whichever page image you probe.
 - **Printed credits**: Preserve printed role prefixes verbatim in `credits[].text` (e.g.
@@ -180,9 +194,9 @@ Correction (pitch/rhythm review):
 ```
 
 Notation patch (`ottava` / `tuplet` / etc.): see [`notation-patches.md`](notation-patches.md). The
-`start`/`end` must name a real measure/beat and, for tuplets, the first/last note pitch. Include
-`note_count` and `span_beats` only when they are visibly supported, never inferred from a bad bar
-length.
+`start`/`end` must name a real measure/beat and, for tuplets, the first/last note pitch. A `tuplet`
+patch must also carry `note_count` and `span_beats` — both are required by the schema and validated;
+read them from the score's notes, never from a bad bar length.
 
 ## Hand-off and acceptance
 
