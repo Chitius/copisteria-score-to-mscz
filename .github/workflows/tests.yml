@@ -34,18 +34,10 @@ jobs:
         run: ruff check scorepipe scripts tests
       - name: Run tests
         shell: bash
+        # ``pipefail`` keeps pytest's exit code through the tee that feeds the artifact below.
         run: |
+          set -o pipefail
           python -m pytest tests -q 2>&1 | tee pytest.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            summary=$(grep -aE "^(FAILED|ERROR) " pytest.log | head -n 20 || true)
-            if [ -z "$summary" ]; then
-              summary=$(tail -n 20 pytest.log)
-            fi
-            echo "--- failing tests ---"
-            printf '%s\n' "$summary"
-          fi
-          exit "$status"
       - name: Keep the pytest log
         if: failure()
         uses: actions/upload-artifact@v4
