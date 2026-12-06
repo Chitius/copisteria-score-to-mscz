@@ -187,6 +187,10 @@ def test_collect_and_build_triage_packets():
             assert Path(pkt["files"]["source_clean"]).is_file()
             assert Path(pkt["files"]["source_guides"]).is_file()
             assert Path(pkt["files"]["current_render"]).is_file()
+            # Palette PNG, not 24-bit RGB: these crops are line art with a guide overlay, and a
+            # packet of three of them cost ~0.8 MB per measure before that.
+            with Image.open(pkt["files"]["source_clean"]) as crop:
+                assert crop.mode == "P", crop.mode
             ctx = json.loads(Path(pkt["files"]["context"]).read_text(encoding="utf-8"))
             assert ctx["meter"] == "4/4"
             assert ctx["events"]

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from ..core.imaging import save_png
 from ..core.ink import SYSTEM_INK
 from .alignment import (
     common_prefix_measures,
@@ -464,9 +465,8 @@ def build_sheet(
                 (max_w, max(1, round(image.height * scale))),
                 Image.LANCZOS,
             )
-        out_im.save(dest)
+        save_png(out_im, dest)
         return f"_panels/{dest.name}", (out_im.width, out_im.height), scale
-
     scan_panel_rel, scan_panel_size, scan_scale = _save_viewer_panel(
         right_raw, panels_dir / f"{page.stem}.scan.png", width
     )
@@ -539,7 +539,7 @@ def build_sheet(
         width=width,
     )
     image_path = out_dir / f"{page.stem}.compare.png"
-    sheet.save(image_path)
+    save_png(sheet, image_path)
     report["outputs"] = {"image": str(image_path), "json": str(out_dir / f"{page.stem}.compare.json")}
     (out_dir / f"{page.stem}.compare.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8"

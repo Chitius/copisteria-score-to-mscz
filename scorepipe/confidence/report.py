@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from ..core.imaging import save_png
 from .paint import _compose, _crops, _paint
 from .scoring import KINDS, classify, summarise
 
@@ -198,9 +199,9 @@ def build_page(
     if job.rendered is not None and Path(job.rendered).is_file():
         composed = _compose(Path(job.rendered), annotated)
         image_path = out_dir / f"{job.stem}.compare.png"
-    annotated.save(out_dir / f"{job.stem}.review.png")
+    save_png(annotated, out_dir / f"{job.stem}.review.png")
     if composed is not None:
-        composed.save(image_path)
+        save_png(composed, image_path)
 
     crop_paths = _crops(annotated, suspects, out_dir, job.stem, crops)
 

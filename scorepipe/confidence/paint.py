@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Sequence
 
 from ..core import text_face
+from ..core.imaging import save_png
 from .scoring import COLOURS, KINDS
 
 #: The legend rows, in ``KINDS`` order, plus its two footnotes.  They are drawn run by run (see
@@ -229,7 +230,7 @@ def _crops(page, suspects: Sequence[dict], out_dir: Path, stem: str, crops: int)
             continue
         patch = patch.resize((patch.width * 2, patch.height * 2), _resample())
         path = crop_dir / f"{stem}_s{index:02d}.png"
-        patch.save(path)
+        save_png(patch, path)
         paths.append(str(path))
     return paths
 

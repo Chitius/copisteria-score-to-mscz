@@ -30,6 +30,7 @@ from .bbox_probe import (
     overlay_staff_guides,
 )
 from .core.document import Document
+from .core.imaging import save_png
 from .core.invariants import LENGTH_CODES
 from .notation_probe import measure_events
 from .page_layout import page_cells, page_measure_ranges
@@ -512,8 +513,8 @@ def build_triage_packets(
             )
             clean_path = pkt_dir / "source-clean.png"
             guided_path = pkt_dir / "source-guides.png"
-            clean_im.save(clean_path)
-            guided_im.save(guided_path)
+            save_png(clean_im, clean_path)
+            save_png(guided_im, guided_path)
             files["source_clean"] = str(clean_path)
             files["source_guides"] = str(guided_path)
         elif sheet_cell and sheet_cell.get("scan_panel") and sheet_cell.get("scan_box"):
@@ -522,8 +523,8 @@ def build_triage_packets(
             )
             clean_path = pkt_dir / "source-clean.png"
             guided_path = pkt_dir / "source-guides.png"
-            clean_im.save(clean_path)
-            guided_im.save(guided_path)
+            save_png(clean_im, clean_path)
+            save_png(guided_im, guided_path)
             files["source_clean"] = str(clean_path)
             files["source_guides"] = str(guided_path)
 
@@ -533,14 +534,14 @@ def build_triage_packets(
                 Path(atlas_row["image"]), atlas_row["bbox_px"], zoom=min(zoom, 2.0)
             )
             render_path = pkt_dir / "current-render.png"
-            render_im.save(render_path)
+            save_png(render_im, render_path)
             files["current_render"] = str(render_path)
         elif sheet_cell and sheet_cell.get("render_panel") and sheet_cell.get("render_box"):
             render_im, _, _ = _padded_crop_image(
                 Path(sheet_cell["render_panel"]), sheet_cell["render_box"], zoom=min(zoom, 2.0)
             )
             render_path = pkt_dir / "current-render.png"
-            render_im.save(render_path)
+            save_png(render_im, render_path)
             files["current_render"] = str(render_path)
 
         context = {
