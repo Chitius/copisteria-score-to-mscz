@@ -85,7 +85,7 @@ A delivery generates two proofreading materials that compare against the origina
 
 - **`review-viewer.html`** (a lightweight interactive page): double-click to open. It offers **synced side-by-side highlighting of two pages**, **full-page optical wipe / opacity / red-cyan difference overlay**, **single-measure auto-aligned optical wipe**, and a priority list you can click to jump straight to a problem and export the measures still to fix as `triage-selection.json`.
 
-![Measure-by-measure comparison per page: rendering on the left, original scan on the right](docs/images/demo-review-html.png)
+![Offline review viewer: synced side-by-side, full-page and single-measure wipe, and a priority list of red/yellow bars](docs/images/demo-review-html.png)
 
 - Red and yellow encode different review priorities; they do not mean the system has decided a measure is wrong.
 - `≠` means the measure's duration is not legal; **an uncolored measure is not proof of correctness either**.
