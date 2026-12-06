@@ -458,8 +458,8 @@ class PageRestoreDirectionCursorTest(unittest.TestCase):
 
     def test_a_direction_at_the_wrong_place_is_moved_to_the_page_onset(self):
         # The page says downbeat; the merged score still carries the direction after three beats
-        # (an earlier import shape).  The old comparison saw offset 0 on both sides, called them
-        # equal and left the pedal on the wrong beat.
+        # (an earlier import shape).  A comparison that trusts offset 0 on both sides calls them
+        # equal and leaves the pedal on the wrong beat.
         merged = self._merged(PEDAL_AT_BEAT_1 + three_quarters())
         measure = merged.document.measures()[0]
         direction = measure.find("direction")

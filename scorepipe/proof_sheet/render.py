@@ -19,8 +19,8 @@ def _position_credit(credit) -> None:
     """Give a credit-words element the page-1 position MuseScore needs to draw it at the top.
 
     MuseScore stacks a credit without ``default-y`` at the bottom of the page (measured: a garbled
-    strip under the last system), so the copied credits are placed like the previous skill's
-    ``write_credits``: title centred near the top, composer right-aligned under it.
+    strip under the last system), so the copied credits are placed with the title centred near the
+    top and the composer right-aligned under it.
     """
     words = credit.find("credit-words")
     if words is None or words.get("default-y"):

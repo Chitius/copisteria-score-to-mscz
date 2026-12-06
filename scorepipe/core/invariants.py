@@ -771,7 +771,7 @@ def tempo_words_as_text(doc: Document, ctx: Context) -> list[Violation]:
     """A printed tempo word stored as plain ``<words>`` has no tempo in MuseScore.
 
     MusicXML only makes words a tempo through ``<sound tempo>``; without it MuseScore imports
-    "Vivace" as staff text (an earlier delivery shipped exactly that).  Any tempo in the same
+    "Vivace" as staff text.  Any tempo in the same
     measure satisfies the check: the inject pass writes a metronome fact as a separate
     ``<metronome>`` direction next to the word, and the display pass fuses the two into one Tempo
     afterwards.

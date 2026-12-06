@@ -29,7 +29,7 @@ Each case directory contains `{case}.mxl`, `ground_truth.musicxml` and `input.pd
   - `ground_truth.musicxml` — extracted source MusicXML
   - `input.pdf` — 4-page A4 render used as OMR input
 
-Baseline comparison from one copisteria run of `input.pdf` (old converter exits after writing the
+Baseline comparison from one copisteria run of `input.pdf` (the converter exits after writing the
 MusicXML because the vocal part has no `<voice>` elements; the partial output is still readable):
 
 | part | notes | missing | extra | sounding match | overall (incl. rests) |

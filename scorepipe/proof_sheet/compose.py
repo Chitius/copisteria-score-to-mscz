@@ -58,8 +58,7 @@ def _draw_caption(draw, text: str, size: int, *, left: int, width: int, top: int
 def _badge(draw, text: str, box, colour, font, ink=None, image_size=None) -> None:
     """A filled badge above the measure, nudged until it covers no ink.
 
-    A filled badge with white text is what the previous skill drew, and it stays readable over
-    staff lines.  The nudge order matters: shift right first, then up, and stop at the bar's own
+    A filled badge with white text stays readable over staff lines.  The nudge order matters: shift right first, then up, and stop at the bar's own
     right edge -- a label that drifts onto the neighbouring bar is worse than one that overlaps.
     """
     left, upper, right, lower = draw.textbbox((0, 0), text, font=font)

@@ -1,6 +1,8 @@
 """Constrained notation patches: agent proposes symbols, the compiler writes MusicXML.
 
-``SUPPORTED_PATCH_OPS`` is the single source of truth for the 18 operations: ``tuplet`` rewrites an
+:data:`SUPPORTED_PATCH_OPS` is the single source of truth for which operations exist (and
+``schemas/notation-patches.schema.json`` for their JSON shape); this docstring says what each family
+does, not how many there are.  ``tuplet`` rewrites an
 explicitly evidenced, continuous note segment with one duration ratio and bracket;
 ``chord-normalize`` gives every member of one chord the same written type (``type``/dots) without
 retiming it; ``clef`` places a
@@ -8,9 +10,10 @@ staff clef at a musical anchor (and can retire the clef the OMR put elsewhere); 
 signature (``<fifths>``, optionally ``<mode>``) at a measure and retires the one the OMR put
 elsewhere; ``ottava``
 (8va/8vb/15ma/15mb) is emitted as standard MusicXML ``<octave-shift>`` directions.  The remaining
-ops -- ``pedal``, ``wedge``, ``dynamic``, ``repeat``, ``volta``, ``fermata``, ``navigation``,
-``ornament``, ``glissando``, ``arpeggio``, ``parentheses`` -- add their namesake direction or
-notation, and ``replace``/``remove`` modes retract existing marks.  ``tie`` and ``slur`` support
+ops -- for example ``pedal``, ``wedge``, ``dynamic``, ``repeat``, ``volta``, ``fermata``,
+``navigation``, ``ornament``, ``glissando``, ``arpeggio``, ``parentheses``, ``lyric`` and
+``harmony`` -- add their namesake direction or notation, and ``replace``/``remove`` modes retract
+existing marks.  ``tie`` and ``slur`` support
 add/replace/remove between exact note anchors (see ``apply_patches``'s ``trace``).
 Evidence-backed pitch/octave/duration
 ``corrections`` are a separate payload living in :mod:`scorepipe.corrections`.  The agent never has to serialize mscx ids or location fractions.
