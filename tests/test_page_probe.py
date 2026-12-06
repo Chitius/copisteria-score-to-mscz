@@ -297,6 +297,27 @@ class PageProbeAndBboxValidationTest(unittest.TestCase):
             sys_payload = json.loads(res_sys.stdout)
             self.assertEqual(sys_payload["system_count"], 2)
 
+            # 2b) every system carries its staves' five line positions, in px and in pt.
+            #     Reading a pitch needs these: the notehead's y is only meaningful against its
+            #     own staff's lines, and a barline box is a stroke box that runs past them.
+            first = sys_payload["systems"][0]
+            self.assertEqual([len(staff) for staff in first["staff_lines_pt"]], [5, 5])
+            for staff_px, staff_pt in zip(first["staff_lines_px"], first["staff_lines_pt"]):
+                self.assertEqual(staff_px, sorted(staff_px), "lines run top to bottom")
+                for px, pt in zip(staff_px, staff_pt):
+                    self.assertAlmostEqual(pt, px * 72.0 / 150.0, places=1)
+
+            lines = first["staff_lines_pt"]
+            self.assertAlmostEqual(lines[0][0], 60 * 72.0 / 150.0, delta=1.0)
+            # 9 px between neighbouring lines of one staff, 80 px from staff 1's top to staff 2's
+            self.assertAlmostEqual(lines[0][1] - lines[0][0], 9 * 72.0 / 150.0, delta=0.3)
+            self.assertAlmostEqual(lines[1][0] - lines[0][0], 80 * 72.0 / 150.0, delta=1.0)
+
+            # the text output prints the same numbers, so a reviewer does not need --json
+            res_text = run_probe("systems", "--image", str(img_path))
+            self.assertEqual(res_text.returncode, 0, res_text.stderr)
+            self.assertIn("staff 1 lines(pt, top->bottom):", res_text.stdout)
+
             # 3) crop --system & out-of-range
             crop_sys = work / "crop-sys2.png"
             res_c2 = run_probe("crop", "--image", str(img_path), "--system", "2", "-o", str(crop_sys))

@@ -514,6 +514,12 @@ def _cmd_systems(args: argparse.Namespace) -> int:
             f"  system {row['system']}: bbox_pt={row['bbox_pt']} crop_pt={row['crop_pt']} "
             f"measures~={row['measures_estimated']}"
         )
+        # Pitch arithmetic needs these, not the barline boxes: a staff spans its five lines, while
+        # a barline box runs a little past them at both ends.
+        for staff, lines in enumerate(row.get("staff_lines_pt") or [], start=1):
+            if lines:
+                printed = " ".join(f"{value:g}" for value in lines)
+                print(f"    staff {staff} lines(pt, top->bottom): {printed}")
     return 0
 
 

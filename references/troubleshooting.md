@@ -99,6 +99,28 @@ Once the bar needs a correction rather than a look, check it against the verifie
 [`facts.md`](facts.md#check-a-correction-before-spending-a-review-run). That loop is the MusicXML
 half only -- the display-layer verifiers need the `.mscz` import that `review.py` performs.
 
+## Read a printed pitch from the page
+
+`page_probe.py systems --json` reports, per system, the five staff-line y positions of every staff in
+PDF points (`staff_lines_pt`, top to bottom; the text output prints the same numbers). Together with
+a notehead's detected `cy` that is the whole arithmetic:
+
+- one step is half the line spacing -- on a 150 dpi A4 page the lines sit 5.2 pt apart, so a step is
+  about 2.6 pt;
+- the bottom line of a treble staff is E4 (bass staff: G2), so `steps = round((bottom_line_y - cy) / step)`
+  counted up from that line gives the diatonic degree, and the key signature in force gives the pitch.
+
+Two traps make this go wrong when it is done by eye instead:
+
+- **a barline box is not the staff.** The detection box around a barline is a stroke box and runs a
+  little past the staff at both ends (20.7 pt tall against the staff's 20.2 pt on one measured page),
+  so a pitch derived from it lands half a step out. `staff_lines_pt` or a `crop --staff-guides`
+  overlay (its colours are labelled `L5`..`L1` at the left edge) are the two sources that describe
+  the lines themselves.
+- **the line positions say nothing about accidentals.** They give the pitch under the key signature;
+  a printed sharp, flat or natural is a separate `accid_*` detection in the same band. A run that
+  reads D from the lines and ignores the sharp printed beside it writes D instead of D#.
+
 ## A tuplet bar will not verify and `--divisions` does not help
 
 `scorepipe` prints two different warnings after the merge; they mean different things:

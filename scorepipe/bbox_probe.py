@@ -831,7 +831,7 @@ def detect_page_systems(image_path: str | Path, *, dpi: float | None = None) -> 
     import numpy as np
     from PIL import Image
 
-    from .proof_sheet.geometry import detect_rows
+    from .proof_sheet.geometry import detect_rows, staff_line_positions
 
     with Image.open(image_path) as opened:
         im = opened.convert("RGB")
@@ -842,10 +842,20 @@ def detect_page_systems(image_path: str | Path, *, dpi: float | None = None) -> 
     ink = gray < SYSTEM_INK
     entries: list[dict] = []
     for idx, (top, bottom) in enumerate(systems):
-        band = ink[max(0, top) : min(im.height, bottom + 1), :]
+        slice_top = max(0, top)
+        band = ink[slice_top : min(im.height, bottom + 1), :]
         cols = np.nonzero(band.any(axis=0))[0]
         x0 = int(cols[0]) if len(cols) else 0
         x1 = int(cols[-1]) + 1 if len(cols) else im.width
+        # The five line positions of every staff in the band, in page pixels and in PDF points.
+        # A caller that wants to read a pitch needs these: a notehead's y is only meaningful
+        # against its staff's own lines, and the barline boxes are stroke boxes (they run a little
+        # past the staff at each end), so they are not a substitute.  A band whose lines do not fit
+        # the five-line model yields no entry rather than a guessed one.
+        staff_lines_px = [
+            [round(float(value) + slice_top, 2) for value in staff]
+            for staff in staff_line_positions(band, im.width)
+        ]
         h = max(1, bottom - top)
         cy0 = max(0, top - round(h * 0.45))
         cy1 = min(im.height, bottom + round(h * 0.35))
@@ -864,6 +874,10 @@ def detect_page_systems(image_path: str | Path, *, dpi: float | None = None) -> 
                 "crop_px": crop_px,
                 "bbox_pt": [round(v / scale, 2) for v in bbox_px],
                 "crop_pt": [round(v / scale, 2) for v in crop_px],
+                "staff_lines_px": staff_lines_px,
+                "staff_lines_pt": [
+                    [round(value / scale, 2) for value in staff] for staff in staff_lines_px
+                ],
                 "measures_estimated": len(rows[idx]) if idx < len(rows) else 0,
             }
         )
