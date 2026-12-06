@@ -17,6 +17,7 @@ repository only depends on upstream ``kobimusic/copisteria``, poppler, and Pillo
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import shutil
@@ -287,6 +288,51 @@ def _extract_page_parts(
     return parts
 
 
+def _write_vector_sidecar(
+    pdf: Path, number: int, page: Path, raster: tuple[float, float] | None
+) -> None:
+    """Record the printed brackets this page's vector layer carries, for the OMR octave hook.
+
+    The image reader cannot tell a printed ottava numeral from a printed ``cresc.`` word -- both are
+    "a dashed line off the staff" -- so it reads a text line as an 8va and transposes the notes under
+    it.  ``scorepipe.vector_spans`` can tell them apart (it pairs every dashed stroke with its
+    numeral or word), so its page report is handed to the OMR process as a sidecar the hook reads.
+    A page with no text layer (a scan) or a host without poppler gets no sidecar at all, and the hook
+    then leaves the reading exactly as upstream produced it.
+
+    Nothing host specific goes into the sidecar: a page number, the raster's points-to-pixels factor
+    and the anchors, so a work directory can be kept or shipped as evidence.
+    """
+    from .omr_hooks.octaves import printed_ottavas, sidecar_path
+
+    sidecar = sidecar_path(page)
+    try:
+        from . import vector_spans
+
+        report = vector_spans.probe_pdf(pdf, number)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        sidecar.unlink(missing_ok=True)  # a missing poppler, an unreadable page: no evidence
+        return
+    if not report.get("vector_layer"):
+        sidecar.unlink(missing_ok=True)
+        return
+    if raster is None:
+        from .bbox_probe import image_dpi
+
+        dpi_value = float(image_dpi(page))
+    else:
+        # ``raster_dpi`` returns (x, y) -- a square-pixel raster is the normal case, and the hook
+        # only needs one factor to turn PDF points into pixels.
+        dpi_value = float(raster[0])
+    payload = {
+        "page": number,
+        "dpi": dpi_value,
+        "bbox_space": "pdf-points",
+        "anchors": printed_ottavas(report),
+    }
+    sidecar.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
 def extract_pdf_pages(
     pdf: str | Path,
     out_dir: str | Path,
@@ -342,6 +388,12 @@ def extract_pdf_pages(
                 finally:
                     for part in parts:
                         part.unlink(missing_ok=True)
+                _write_vector_sidecar(safe_pdf, number, target, raster)
+            else:
+                from .omr_hooks.octaves import sidecar_path
+
+                if not sidecar_path(target).is_file():
+                    _write_vector_sidecar(safe_pdf, number, target, None)
             extracted.append(target)
     return extracted
 

@@ -48,18 +48,40 @@ from .triplets import (
     apply_incomplete_triplet_xml,
     normalize_beamed_triplets,
 )
+from .octaves import (
+    TEXT_LINE_CLASS,
+    fix_text_line_octaves,
+    load_printed_ottavas,
+    printed_ottavas,
+    reconcile_octaves_with_print,
+)
 from . import staves
 
 RUNNER_SCRIPT = Path(__file__).resolve().with_name("runner.py")
 
 _HOOKS_INSTALLED = False
 
+#: The page image copisteria is transcribing right now.  The writer hook needs it to find the
+#: per-page vector sidecar (the printed brackets), and copisteria only hands ``write`` the raster.
+_CURRENT_PAGE: list[str | None] = [None]
+
+
+def _page_image() -> str | None:
+    return _CURRENT_PAGE[0]
+
 
 def install_hooks() -> dict[str, bool]:
     """Patch upstream ``copisteria`` entry points in place; safe to call repeatedly."""
     global _HOOKS_INSTALLED
     if _HOOKS_INSTALLED:
-        return {"assign": True, "fast_runs": True, "tremolos": True, "triplets": True, "staves": True}
+        return {
+            "assign": True,
+            "fast_runs": True,
+            "tremolos": True,
+            "triplets": True,
+            "staves": True,
+            "octaves": True,
+        }
 
     from copisteria import front, pipeline, revise, write
 
@@ -69,6 +91,7 @@ def install_hooks() -> dict[str, bool]:
         "tremolos": False,
         "triplets": False,
         "staves": False,
+        "octaves": False,
     }
 
     if hasattr(front, "_assign") and hasattr(front, "_band"):
@@ -130,6 +153,16 @@ def install_hooks() -> dict[str, bool]:
         orig_write = write.write
 
         def _hooked_write(rd, *args, **kwargs):
+            # A printed "cresc. ----" / "dim. ----" line is not an ottava: re-type it before the
+            # writer reads the layout, or it draws a bracket and transposes the notes under it.
+            texts = kwargs.get("texts")
+            if texts is None and args:
+                texts = args[0]
+            fix_text_line_octaves(rd, texts)
+            page = _page_image()
+            if page:
+                anchors, dpi = load_printed_ottavas(page)
+                reconcile_octaves_with_print(rd, anchors, dpi)
             xml = orig_write(rd, *args, **kwargs)
             fast_run_measures = getattr(rd, "_omr_fast_run_measures", None)
             if fast_run_measures:
@@ -150,6 +183,28 @@ def install_hooks() -> dict[str, bool]:
         ):
             pipeline.write.write = _hooked_write
         installed["tremolos"] = True
+
+        # The per-page entry points are the only place the page image is named; remember it so the
+        # writer hook can read that page's vector sidecar.  Restored after the page so a caller that
+        # transcribes directly (no ``run_page``) never sees a stale path.
+        def _page_hook(original):
+            def hook(*args, **kwargs):
+                previous = _CURRENT_PAGE[0]
+                page = args[0] if args else (kwargs.get("png") or kwargs.get("page"))
+                if page is not None:
+                    _CURRENT_PAGE[0] = str(page)
+                try:
+                    return original(*args, **kwargs)
+                finally:
+                    _CURRENT_PAGE[0] = previous
+
+            return hook
+
+        for name in ("run_page", "transcribe"):
+            original = getattr(pipeline, name, None)
+            if callable(original):
+                setattr(pipeline, name, _page_hook(original))
+        installed["octaves"] = True
     else:
         print(
             "warning: copisteria.write.write not found; skipping XML post-hooks",
@@ -177,6 +232,10 @@ __all__ = [
     "fix_inside_staff_assignments",
     "fix_inside_staff_positions",
     "fix_ottava_staff_assignments",
+    "fix_text_line_octaves",
+    "load_printed_ottavas",
+    "printed_ottavas",
+    "reconcile_octaves_with_print",
     "has_adjacent_dot",
     "has_stem_to_beam",
     "install_hooks",

@@ -683,6 +683,7 @@ class OmrHooksTest(unittest.TestCase):
             "tremolos": True,
             "triplets": True,
             "staves": True,
+            "octaves": True,
         }
         with (
             patch.dict(sys.modules, fake_modules),
