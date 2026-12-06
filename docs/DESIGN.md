@@ -7,7 +7,8 @@ We borrow three ideas from an optimising compiler:
 1. **An IR with a stable hash.** Two states are equal iff their canonical serialisation is equal.
    When a pass reports `changed > 0`, the runner recomputes the hash; `changed == 0` is treated as
    "unmodified" by the pass contract and carries the previous hash forward.
-   `tests/test_pass_sanity.py` checks that every registered mechanical pass honours this contract.
+   `tests/test_pass_sanity.py` checks that every **structural and inject** mechanical pass honours
+   this contract; the display passes are held to idempotence separately by `tests/test_display.py`.
 2. **Passes with a declared ownership.** One property, one writer. If two passes can write voice
    order, the pipeline is non-confluent and will oscillate.
 3. **Fixed-point iteration plus a verifier.** Mechanical passes run until a full round leaves the
@@ -21,7 +22,7 @@ load ──► IR │ merge · restore · rebase · dedupe · sanitise │
                         facts (text layer / agent)  ── produces JSON, not edits
                                   ▼
            ┌──────────────────── inject fixpoint ─────────┐
-           │ apply marks · credits · parts · instruments  │
+           │ apply marks · meters · credits · parts       │
            └──────────────────────┬───────────────────────┘
                                   ▼
                         lower to .mscx (MuseScore import)
@@ -42,8 +43,9 @@ keeps the display invariants honest.
 ## Ownership table
 
 This table lists the properties that caused collisions in practice; it is not the full set. The
-registry has 62 passes and 61 of them declare `owns` tuples — run `scorepipe --list-passes` (or read
-`scorepipe/passes/__init__.py`) for the complete, executable list. What the table adds is the rule
+registry has 62 passes and 61 of them declare `owns` tuples — run
+`python -m scorepipe.cli --list-passes` (or read `scorepipe/passes/__init__.py`) for the complete,
+executable list. What the table adds is the rule
 below it: one writer per property per phase, which `core/registry.validate_all` enforces *by name*,
 so two passes that write the same XML element under different `owns` strings can still both pass it.
 
@@ -61,13 +63,14 @@ so two passes that write the same XML element under different `owns` strings can
 | tie elements | `dedupe_ties` |
 | slur endpoints | `sanitize_slurs` |
 
-Any pass not listed must not touch these fields. This is the rule that would have prevented the
-"reorder re-added the deleted voice" bug: `drop_padding_voices` removes; `canonical_voice_order`
-only reorders what is present.
+Any pass not listed must not touch these fields. This is why removal and reordering are separate
+writers: `drop_padding_voices` removes; `canonical_voice_order` only reorders what is present, so a
+reorder can never resurrect a voice that was removed.
 
 ## Monotone measures
 
-Each mechanical pass names the counter it must not increase:
+Each mechanical pass names the counter it must not increase (a sample only —
+`python -m scorepipe.cli --list-passes` prints the full set):
 
 | Pass | Measure |
 |---|---|
@@ -78,9 +81,12 @@ Each mechanical pass names the counter it must not increase:
 | `rebase_measures` | overflow beats beyond the barline |
 | `sanitize_slurs` | unmatched slur endpoints and >N-bar pairs |
 
-The runner can therefore stop safely: a full round without a hash change means every pass is at
-its local fixpoint, and because each pass is monotone over the same well-founded domain, the whole
-system is.
+The runner can therefore stop after a round that changed nothing: the hash answers "did the tree
+move", and each pass's counter only ever falls, so no single pass can spin. Monotonicity is *per
+pass*, not one shared domain — the counters measure different things (duplicate tie elements,
+overflow beats, hidden rests) — so a cross-pass cycle is still possible; the loop is bounded by
+`max_rounds` for exactly that reason, and a phase that hits the bound reports `stable=false` instead
+of pretending it converged.
 
 ## External facts
 
@@ -91,29 +97,34 @@ The text layer and the agent are *fact producers*:
             "text": "Allegro", "tempo": 110, "beat_unit": "quarter"}]}
 ```
 
-The inject passes are mechanical and idempotent: a fact already present is skipped. Facts never
-cause a rebuild that could undo a structural pass, because injection is part of the same fixpoint
-loop and structural passes must preserve injected elements or be re-run after them.
+The inject passes are mechanical and idempotent: a fact already present is skipped. Injection runs as
+its own fixpoint **after** the structural one (`run_pipeline` calls `run_phase` for `STRUCTURAL`,
+then again for `INJECT`), and structural passes only re-run in a bounded outer round, so the inject
+passes must preserve what the structural passes produced or be re-run after them.
 
 ## Verifier
 
 Read-only. Reports violations with a stable code, measure and detail. The runner treats a
 violation as:
 
-- repairable and a pass owns it → schedule another outer round (bounded);
-- unrepairable → hand to the agent with the trace.
+- its code is listed as repairable in `ctx.options["repairable"]` → schedule another outer round
+  over structural+inject (bounded by `max_outer_rounds`). The CLI fills that set with
+  `measure-length` only, and only under `--repair-measure-length`;
+- otherwise → hand to the agent with the trace.
 
 ## Pass lifecycle and failure policy
 
 Before a run the registry is validated: duplicate names, a pass registered under the wrong phase,
-a mechanical pass without a declared monotone measure, or two passes claiming one property abort
-the run with exit code 2. A broken registry is a programming error, not a score problem.
+a mechanical pass without a declared monotone measure, or two passes **in the same phase** claiming
+one property abort the run with exit code 2. The same property may be owned once per phase — that is
+how `unhide_rests` (structural) and `unhide_real_rests` (display) both write rest visibility. A
+broken registry is a programming error, not a score problem.
 
 During a run:
 
 | event | behaviour |
 |---|---|
-| mechanical pass throws | the run aborts; the trace shows the last pass that ran |
+| mechanical pass throws | the run aborts; `run_phase` does not catch a pass exception, so nothing is printed but the traceback (`ValueError` surfaces as `error: …` on stderr) and no report or trace is written |
 | analysis pass mutates | the report marks it `mutated`; this is a bug |
 | fixpoint not reached in `max_rounds` | the phase is reported `stable=false`; the verifier still runs |
 | verifier violation with a repairable code | one more outer round, bounded by `max_outer_rounds` |
@@ -126,8 +137,8 @@ score, so none of them can cause an oscillation.
 
 ## Global invariants
 
-`scorepipe.sanity.run_contract` holds every mechanical pass to invariants that no per-pass contract
-can switch off, so the pass sanity suite applies them uniformly:
+`scorepipe.sanity.run_contract` holds every structural and inject mechanical pass to invariants that
+no per-pass contract can switch off, so the pass sanity suite applies them uniformly:
 
 - **No sounding note may disappear.** Per measure, the set of `(staff, pitch)` of pitched notes is
   compared before and after. Removing one of two occurrences that sound at the same time and pitch
