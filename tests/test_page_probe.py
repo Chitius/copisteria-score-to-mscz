@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ from scorepipe.agent_facts import validate_agent_facts_bboxes
 from scorepipe.bbox_probe import discover_detections, ink_bbox, render_grid, scan_ink_columns
 from scorepipe.notation_patches import validate_patch_bboxes
 from scorepipe.review_excerpt import sha256_file
+from support import POPPLER_AVAILABLE as POPPLER
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_PROBE = ROOT / "scripts" / "page_probe.py"
@@ -620,10 +620,6 @@ class PlaceCellTrustTest(unittest.TestCase):
         self.assertEqual(point["measure"], 4)
         self.assertNotIn("unverified_measure", point)
         self.assertIsNone(payload["cell_warning"])
-
-
-#: pdftotext decides whether the CLI reaches its own checks or stops at "tool not found".
-POPPLER = shutil.which("pdftotext") is not None
 
 
 class PageProbeCommandLineContractTest(unittest.TestCase):

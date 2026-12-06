@@ -207,7 +207,9 @@ class SpanReplaceApplyTest(unittest.TestCase):
         divisions = doc.effective_divisions(measure, doc.part)
         self.assertEqual(divisions, 44, "the 11:8 grid needs eleven times the divisions")
         voice_one = [event for event in doc.events(measure, divisions) if event.voice == "1"]
-        self.assertEqual(sum(event.duration for event in voice_one), 4.0)
+        # Durations are floats (a 11:8 grid cannot be exact in binary), so this is a sum of
+        # rational times; compare it to the bar length the way the line above compares onsets.
+        self.assertAlmostEqual(sum(event.duration for event in voice_one), 4.0, places=9)
 
     def test_the_tuplet_is_written_with_its_time_modification(self):
         doc = document()

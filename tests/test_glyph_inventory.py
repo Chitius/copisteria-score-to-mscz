@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from support import POPPLER_AVAILABLE as POPPLER
 
 from scorepipe.glyph_inventory import (
     attach_baselines,
@@ -17,9 +18,6 @@ from scorepipe.glyph_inventory import (
     parse_words,
 )
 
-#: These two tests read a real PDF through the system pdftotext, like the MuseScore-dependent
-#: tests they skip when their tool is absent: a runner without poppler must not read as a bug.
-POPPLER = shutil.which("pdftotext") is not None
 
 BBOX = (
     "<html><body><page width=\"595\" height=\"842\">"

@@ -574,6 +574,10 @@ def test_review_triage_rescan_cli_and_runner_forwarding():
         root = Path(tmp)
         empty_env = root / "empty.json"
         empty_env.write_text("{}", encoding="utf-8")
+        # A stub MuseScore: this test is about the flag's own validation, which must not depend on
+        # whether the machine running the suite happens to have MuseScore installed.
+        stub_musescore = root / "musescore-stub"
+        stub_musescore.write_text("", encoding="utf-8")
         err_res = subprocess.run(
             [
                 sys.executable,
@@ -585,6 +589,8 @@ def test_review_triage_rescan_cli_and_runner_forwarding():
                 str(root / "out"),
                 "--env",
                 str(empty_env),
+                "--musescore",
+                str(stub_musescore),
                 "--triage-rescan",
             ],
             env={"COPISTERIA_REPO": "", "PATH": ""},

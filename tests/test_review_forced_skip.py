@@ -101,7 +101,9 @@ class ForcedTruncationSkipTest(unittest.TestCase):
         self.assertEqual(forced["source_verifier_count"], 0)
         self.assertTrue(forced["ready"])
         forced_dir = (self.outdir / "forced-truncation").resolve()
-        self.assertEqual(forced["dir"], str(forced_dir))
+        # Compare resolved paths: a Windows runner hands the test an 8.3 temp directory, and
+        # resolve() expands it on one side only if the other side is expanded too.
+        self.assertEqual(Path(forced["dir"]).resolve(), forced_dir)
         # The tree is not built and no report is written for it.
         self.assertFalse(forced_dir.exists())
         self.assertFalse((forced_dir / "truncation-report.json").exists())

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -49,6 +51,31 @@ class TempCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         return Path(tmp.name)
+
+
+def poppler_pdftotext() -> str | None:
+    """The system ``pdftotext`` **if it is poppler**, otherwise ``None``.
+
+    "The binary exists" is not the question the pipeline asks: this code passes poppler's
+    ``-bbox -enc UTF-8``, and a Windows runner also ships xpdf's ``pdftotext``, which answers ``-v``
+    with "Glyph & Cog" and rejects those flags.  A test that needs the real tool must check the
+    flavour, or it fails on such a runner instead of skipping.
+    """
+    binary = shutil.which("pdftotext")
+    if binary is None:
+        return None
+    try:
+        done = subprocess.run(
+            [binary, "-v"], capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    banner = (done.stdout or "") + (done.stderr or "")
+    return binary if "Poppler" in banner else None
+
+
+#: ``True`` when a poppler ``pdftotext`` is on PATH (the tool the text-layer probes need).
+POPPLER_AVAILABLE = poppler_pdftotext() is not None
 
 
 def write_at(command, flag: str, data: bytes | str) -> Path:
