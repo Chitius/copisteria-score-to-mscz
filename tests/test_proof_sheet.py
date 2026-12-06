@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from scorepipe import proof_sheet
+from scorepipe.proof_sheet.alignment import fit_cells_to_count
 
 pytest.importorskip("PIL")
 pytest.importorskip("numpy")
@@ -615,3 +616,36 @@ def test_page_with_only_short_system_is_detected():
     rows, systems, _ = proof_sheet.detect_rows(Image.open(path).convert("RGB"))
     assert len(systems) == 1, systems
     assert len(rows[0]) == 2, rows
+
+
+def test_a_double_barline_sliver_on_the_scan_side_is_folded_to_the_declared_count():
+    """A repeat sign or a section end prints two strokes, so the row gets a sliver cell.
+
+    Left alone it adds a bar to the page, the count check fails and the whole page stays untinted.
+    """
+    row = [(0, 0, 100, 10), (100, 0, 104, 10), (104, 0, 204, 10)]
+    rows, folded = fit_cells_to_count([row], 2)
+    assert folded == 1
+    assert rows == [[(0, 0, 104, 10), (104, 0, 204, 10)]]
+
+
+def test_a_page_that_already_matches_its_musicxml_is_left_alone():
+    row = [(0, 0, 100, 10), (100, 0, 200, 10)]
+    rows, folded = fit_cells_to_count([row], 2)
+    assert folded == 0
+    assert rows == [row]
+
+
+def test_no_fold_without_a_narrow_cell_so_the_mismatch_stands():
+    row = [(0, 0, 100, 10), (100, 0, 200, 10), (200, 0, 300, 10)]
+    rows, folded = fit_cells_to_count([row], 2)
+    assert folded == 0
+    assert len(rows[0]) == 3
+
+
+def test_the_first_and_last_cell_of_a_row_are_never_folded():
+    # a short pickup and a short final bar are real bars, not slivers
+    row = [(0, 0, 20, 10), (20, 0, 120, 10), (120, 0, 220, 10), (220, 0, 240, 10)]
+    rows, folded = fit_cells_to_count([row], 3)
+    assert folded == 0
+    assert len(rows[0]) == 4

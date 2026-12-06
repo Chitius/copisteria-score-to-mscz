@@ -90,6 +90,17 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
         except Exception as error:  # noqa: BLE001 - the ink fallback still works
             warnings.append(f"could not read the detection cache: {error}")
     rows, systems, _ = detect_rows(scan_crop, detections)
+    # A double barline is two strokes, and copisteria reports two boxes, so the row gets a sliver
+    # cell between them; a repeat sign or a section end is enough to add one bar to the page and
+    # fail the count check, which then leaves the whole page untinted.  Fold the narrowest interior
+    # cells until the page matches what its MusicXML declares -- the same repair the render side
+    # already applies to its ink-detected cells.
+    rows, scan_slivers = fit_cells_to_count(rows, expected)
+    if scan_slivers:
+        report["scan_slivers_folded"] = scan_slivers
+        warnings.append(
+            f"folded {scan_slivers} barline sliver(s) on the scan side into the bar on their left"
+        )
     numpy = _numpy()
     ink = numpy.asarray(scan_crop.convert("L")) < SYSTEM_INK
     right_edges = []
