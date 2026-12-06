@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from scorepipe.rescan_probe import (
     propose_rescan_patches,
 )
 from scorepipe.triage import build_triage_packets
+from support import isolated_environment
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PAGE_PROBE = REPO_ROOT / "scripts" / "page_probe.py"
@@ -578,6 +580,11 @@ def test_review_triage_rescan_cli_and_runner_forwarding():
         # whether the machine running the suite happens to have MuseScore installed.
         stub_musescore = root / "musescore-stub"
         stub_musescore.write_text("", encoding="utf-8")
+        # Keep the system environment and clear only the project variables: an empty env drops
+        # SYSTEMROOT, and CPython 3.10 on Windows then dies before reaching the CLI at all
+        # ("_Py_HashRandomization_Init: failed to get random numbers").
+        with isolated_environment(COPISTERIA_REPO=""):
+            child_env = dict(os.environ)
         err_res = subprocess.run(
             [
                 sys.executable,
@@ -593,7 +600,7 @@ def test_review_triage_rescan_cli_and_runner_forwarding():
                 str(stub_musescore),
                 "--triage-rescan",
             ],
-            env={"COPISTERIA_REPO": "", "PATH": ""},
+            env=child_env,
             capture_output=True,
             text=True,
             check=False,
