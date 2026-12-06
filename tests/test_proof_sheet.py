@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from scorepipe import proof_sheet
-from scorepipe.proof_sheet.alignment import fit_cells_to_count
+from scorepipe.proof_sheet.alignment import drop_empty_edge_cells, fit_cells_to_count
+from scorepipe.proof_sheet.svg import parse_svg_glyphs
 
 pytest.importorskip("PIL")
 pytest.importorskip("numpy")
@@ -649,3 +650,99 @@ def test_the_first_and_last_cell_of_a_row_are_never_folded():
     rows, folded = fit_cells_to_count([row], 3)
     assert folded == 0
     assert len(rows[0]) == 4
+
+
+# ---------------------------------------------------------------------------
+# a page's outer cell that is not a bar (clef/key indent, tail after a final bar)
+
+
+def _empty_when_first(cell):
+    return cell[0] != 0
+
+
+def test_an_empty_leading_cell_is_dropped_when_the_count_lands():
+    row = [(0, 0, 45, 10), (45, 0, 145, 10), (145, 0, 245, 10)]
+    rows, dropped = drop_empty_edge_cells([row], 2, _empty_when_first)
+    assert dropped == 1
+    assert rows == [[(45, 0, 145, 10), (145, 0, 245, 10)]]
+
+
+def test_a_leading_cell_that_holds_music_is_kept():
+    row = [(0, 0, 45, 10), (45, 0, 145, 10), (145, 0, 245, 10)]
+    rows, dropped = drop_empty_edge_cells([row], 2, lambda cell: True)
+    assert dropped == 0
+    assert rows == [row]
+
+
+def test_it_refuses_when_the_drops_cannot_land_on_the_declared_count():
+    # only the leading cell is empty, and one drop leaves the page one over: change nothing at all
+    row = [(0, 0, 45, 10), (45, 0, 145, 10), (145, 0, 245, 10), (245, 0, 345, 10)]
+    rows, dropped = drop_empty_edge_cells([row], 2, _empty_when_first)
+    assert dropped == 0
+    assert rows == [row]
+
+
+def test_a_row_that_matches_its_musicxml_is_left_alone():
+    row = [(0, 0, 100, 10), (100, 0, 200, 10)]
+    rows, dropped = drop_empty_edge_cells([row], 2, _empty_when_first)
+    assert dropped == 0
+    assert rows == [row]
+
+
+def test_an_empty_interior_cell_is_never_dropped():
+    # a stem read as a barline leaves a hole in the middle; only the page edges are this rule's job
+    row = [(0, 0, 100, 10), (100, 0, 104, 10), (104, 0, 204, 10)]
+    rows, dropped = drop_empty_edge_cells([row], 2, lambda cell: cell[0] != 100)
+    assert dropped == 0
+    assert rows == [row]
+
+
+def test_it_works_on_the_page_edges_only_across_several_systems():
+    rows = [
+        [(0, 0, 45, 10), (45, 0, 145, 10)],
+        [(0, 0, 100, 10), (100, 0, 200, 10)],
+        [(0, 0, 100, 10), (100, 0, 130, 10)],
+    ]
+    # over by two: the first cell of the first row and the last cell of the last row are empty
+    cleaned, dropped = drop_empty_edge_cells(
+        rows, 4, lambda cell: not (cell[0] == 0 or cell[2] == 130)
+    )
+    assert dropped == 2
+    assert [len(row) for row in cleaned] == [1, 2, 1]
+
+
+def test_a_text_layer_glyph_list_is_not_needed_to_run_the_rule():
+    # the render side passes one flat row; the same contract holds
+    cells = [(0, 0, 210, 10), (210, 0, 530, 10), (530, 0, 850, 10)]
+    rows, dropped = drop_empty_edge_cells([cells], 2, lambda cell: cell[0] != 0)
+    assert dropped == 1
+    assert rows == [[(210, 0, 530, 10), (530, 0, 850, 10)]]
+
+
+# ---------------------------------------------------------------------------
+# the render side's evidence: where the export draws its notes and rests
+
+
+def test_svg_glyphs_come_from_the_path_matrix():
+    svg = (
+        '<svg viewBox="0 0 1000 500">'
+        '<path class="BarLine" transform="matrix(1,0,0,1,40,10)" d="M0,0 L0,20"/>'
+        '<path class="Note" transform="matrix(0.765,0,0,0.765,120.5,300.2)" d="M0,4 C0,8 3,13 11,13"/>'
+        '<path class="Stem" transform="matrix(1,0,0,1,130,310)" d="M0,0 L0,20"/>'
+        '<path class="Rest" transform="matrix(1,0,0,1,10,20)" d="M0,0 L5,5"/>'
+        '<path class="Note" d="M0,0 L5,5"/>'
+        "</svg>"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "page-svg-1.svg"
+        path.write_text(svg, encoding="utf-8")
+        glyphs = parse_svg_glyphs(path)
+    assert glyphs == [(120.5, 300.2), (10.0, 20.0)]
+
+
+def test_an_export_with_unknown_class_names_yields_no_glyphs():
+    svg = '<svg viewBox="0 0 1000 500"><path class="notehead" transform="matrix(1,0,0,1,5,5)" d="M0,0"/></svg>'
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "page-svg-1.svg"
+        path.write_text(svg, encoding="utf-8")
+        assert parse_svg_glyphs(path) == []

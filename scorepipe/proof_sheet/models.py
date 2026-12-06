@@ -55,6 +55,17 @@ SVG_BARLINE = _SvgBarLine()
 SVG_VIEWBOX = re.compile(r'viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"')
 SVG_X_TOLERANCE = 8.0  # a double barline is two elements a few units apart
 SVG_MIN_CELL = 12.0  # narrower than this is a sliver, not a measure
+#: Every glyph the export draws, one ``<path>`` each.  ``class`` says which; the placement is in the
+#: element's own ``matrix(a,b,c,d,e,f)`` (MuseScore puts a uniform scale and the translation there,
+#: and writes the outline in local coordinates), so ``e``/``f`` are the glyph's position.
+SVG_PATH = re.compile(r"<path\b([^>]*)>")
+SVG_CLASS = re.compile(r'class="([^"]*)"')
+SVG_MATRIX = re.compile(
+    r"matrix\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*"
+    r"([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)"
+)
+#: The glyph classes that make a bar a bar for the purposes of "is this cell empty".
+SVG_MUSIC_CLASSES = frozenset({"Note", "Rest"})
 # The tiers are absolute: the same heads and weights everywhere, so a score means the same thing
 # on every page.  Red is "a class or position was rewritten, or existence plus something else";
 # yellow is "a routine context override, or a weak low-probability signal".

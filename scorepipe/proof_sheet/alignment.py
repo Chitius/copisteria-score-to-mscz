@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from .models import TRAILING_SLIVER_FRACTION
 
@@ -176,6 +176,64 @@ def _split_widest(row: list[tuple[int, int, int, int]]) -> int | None:
     row.insert(index + 1, (cut, cell[1], cell[2], cell[3]))
     row[index] = (cell[0], cell[1], cut, cell[3])
     return index + 1
+
+
+def drop_empty_edge_cells(
+    rows: Sequence[Sequence[tuple[int, int, int, int]]],
+    expected: int,
+    has_music: Callable[[tuple[int, int, int, int]], bool],
+) -> tuple[list[list[tuple[int, int, int, int]]], int]:
+    """Drop a cell at the edge of a system that holds no music, when the page is over ``expected``.
+
+    A page's outer cell is not always a bar.  The image reader reports the staff's leading stroke
+    as a barline, so a system that opens with a clef, a key signature and then a repeat bar gets a
+    phantom cell across the indentation; the same happens at the end of a system, where a final or
+    repeat barline is drawn as two strokes.  Either is far narrower than a bar and, decisively,
+    contains no note or rest -- a real first bar (a pickup) and a real last bar both do.
+
+    Two guards keep this from inventing an alignment:
+
+    * it only runs when the detector found **more** cells than the page declares;
+    * it refuses unless the drops land **exactly** on ``expected``, so a page whose MusicXML lost a
+      bar keeps its mismatch instead of being shifted by one.
+
+    ``has_music`` is the caller's evidence: the detection boxes on the scan side, the SVG glyphs on
+    the render side.  A caller with no evidence must pass a function that always says ``True``,
+    which disables the rule.  Narrowest first, so a barline sliver is always preferred to a short
+    real bar if both are somehow empty.
+    """
+    original = [list(row) for row in rows]
+    cleaned = [list(row) for row in rows]
+    total = sum(len(row) for row in cleaned)
+    if expected < 1 or total <= expected or not cleaned:
+        return original, 0
+
+    def candidates() -> list[tuple[float, int, int]]:
+        """Every row's first and last cell, narrowest first, with the rows that still have two."""
+        found: list[tuple[float, int, int]] = []
+        for row_index, row in enumerate(cleaned):
+            if len(row) < 2:
+                continue
+            for cell_index in (0, len(row) - 1):
+                found.append((float(row[cell_index][2] - row[cell_index][0]), row_index, cell_index))
+        return sorted(found)
+
+    dropped = 0
+    while total > expected:
+        chosen = None
+        for _width, row_index, cell_index in candidates():
+            if not has_music(cleaned[row_index][cell_index]):
+                chosen = (row_index, cell_index)
+                break
+        if chosen is None:
+            break
+        row_index, cell_index = chosen
+        del cleaned[row_index][cell_index]
+        total -= 1
+        dropped += 1
+    if total != expected:
+        return original, 0
+    return cleaned, dropped
 
 
 def fit_cells_to_count(

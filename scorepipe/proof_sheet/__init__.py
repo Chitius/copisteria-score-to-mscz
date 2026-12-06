@@ -31,6 +31,7 @@ from __future__ import annotations
 from ..core.page_order import page_sort_key as page_sort_key
 from .alignment import (
     common_prefix_measures,
+    drop_empty_edge_cells,
     fit_cells_to_count,
     fold_trailing_slivers,
     reconcile_scan_rows,
@@ -180,6 +181,7 @@ __all__ = [
     "detect_rows",
     "draw_legend",
     "fit_cells_to_count",
+    "drop_empty_edge_cells",
     "fold_trailing_slivers",
     "ink_crop_box",
     "ink_mask",

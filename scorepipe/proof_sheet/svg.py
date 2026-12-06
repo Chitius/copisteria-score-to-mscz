@@ -8,7 +8,40 @@ from typing import Sequence
 
 from PIL import Image
 
-from .models import SVG_BARLINE, SVG_MIN_CELL, SVG_VIEWBOX, SVG_X_TOLERANCE
+from .models import (
+    SVG_BARLINE,
+    SVG_CLASS,
+    SVG_MATRIX,
+    SVG_MIN_CELL,
+    SVG_MUSIC_CLASSES,
+    SVG_PATH,
+    SVG_VIEWBOX,
+    SVG_X_TOLERANCE,
+)
+
+
+def parse_svg_glyphs(svg_path: Path) -> list[tuple[float, float]]:
+    """Where the export draws its notes and rests, in SVG units.
+
+    MuseScore writes each glyph as ``<path class="Note" transform="matrix(a,b,c,d,e,f)">`` with the
+    outline in local coordinates, so ``e``/``f`` place it.  An empty list means the file carries no
+    glyph this reader recognises -- another renderer's class names -- and callers fall back to
+    ignoring the evidence rather than treating every cell as empty.
+    """
+    text = Path(svg_path).read_text(encoding="utf-8", errors="replace")
+    glyphs: list[tuple[float, float]] = []
+    for attributes in SVG_PATH.findall(text):
+        classes = SVG_CLASS.search(attributes)
+        if classes is None or not (SVG_MUSIC_CLASSES & set(classes.group(1).split())):
+            continue
+        matrix = SVG_MATRIX.search(attributes)
+        if matrix is None:
+            continue
+        try:
+            glyphs.append((float(matrix.group(5)), float(matrix.group(6))))
+        except ValueError:
+            continue
+    return glyphs
 
 
 def parse_svg_measures(svg_path: Path) -> dict:
@@ -50,7 +83,12 @@ def parse_svg_measures(svg_path: Path) -> dict:
         cells = _merge_svg_slivers(cells)
         if cells:
             systems.append({"top": top, "bottom": bottom, "cells": cells})
-    return {"width": width, "height": height, "systems": systems}
+    return {
+        "width": width,
+        "height": height,
+        "systems": systems,
+        "glyphs": parse_svg_glyphs(svg_path),
+    }
 
 
 def _merge_svg_slivers(
@@ -207,6 +245,33 @@ def _collapsed_y(y: float, removed: Sequence[tuple[int, int]], margin: int = 12)
     return y - shift
 
 
+def svg_rows_to_panel(
+    geometry: dict,
+    image_size: tuple[int, int],
+    crop_box: tuple[int, int, int, int],
+    removed: Sequence[tuple[int, int]],
+) -> list[list[tuple[float, float, float, float]]]:
+    """Scale SVG measure cells into the panel, keeping one list per system."""
+    width, height = image_size
+    scale_x = width / geometry["width"] if geometry.get("width") else 1.0
+    scale_y = height / geometry["height"] if geometry.get("height") else 1.0
+    origin_x, origin_y = crop_box[0], crop_box[1]
+    rows: list[list[tuple[float, float, float, float]]] = []
+    for system in geometry["systems"]:
+        rows.append(
+            [
+                (
+                    x0 * scale_x - origin_x,
+                    _collapsed_y(y0 * scale_y - origin_y, removed),
+                    x1 * scale_x - origin_x,
+                    _collapsed_y(y1 * scale_y - origin_y, removed),
+                )
+                for x0, y0, x1, y1 in system["cells"]
+            ]
+        )
+    return rows
+
+
 def svg_cells_to_panel(
     geometry: dict,
     image_size: tuple[int, int],
@@ -214,19 +279,25 @@ def svg_cells_to_panel(
     removed: Sequence[tuple[int, int]],
 ) -> list[tuple[float, float, float, float]]:
     """Scale SVG measure cells into the cropped, band-collapsed PNG of the same page."""
+    return [
+        cell
+        for row in svg_rows_to_panel(geometry, image_size, crop_box, removed)
+        for cell in row
+    ]
+
+
+def svg_glyphs_to_panel(
+    geometry: dict,
+    image_size: tuple[int, int],
+    crop_box: tuple[int, int, int, int],
+    removed: Sequence[tuple[int, int]],
+) -> list[tuple[float, float]]:
+    """Every note/rest glyph in the panel's pixel space, so a cell can be asked whether it holds one."""
     width, height = image_size
     scale_x = width / geometry["width"] if geometry.get("width") else 1.0
     scale_y = height / geometry["height"] if geometry.get("height") else 1.0
     origin_x, origin_y = crop_box[0], crop_box[1]
-    cells = []
-    for system in geometry["systems"]:
-        for x0, y0, x1, y1 in system["cells"]:
-            cells.append(
-                (
-                    x0 * scale_x - origin_x,
-                    _collapsed_y(y0 * scale_y - origin_y, removed),
-                    x1 * scale_x - origin_x,
-                    _collapsed_y(y1 * scale_y - origin_y, removed),
-                )
-            )
-    return cells
+    return [
+        (x * scale_x - origin_x, _collapsed_y(y * scale_y - origin_y, removed))
+        for x, y in geometry.get("glyphs") or ()
+    ]

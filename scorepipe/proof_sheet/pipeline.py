@@ -11,6 +11,7 @@ from typing import Sequence
 from ..core.ink import SYSTEM_INK
 from .alignment import (
     common_prefix_measures,
+    drop_empty_edge_cells,
     fit_cells_to_count,
     fold_trailing_slivers,
     reconcile_scan_rows,
@@ -26,7 +27,7 @@ from .scoring import (
     reconcile_page_measure_counts,
     score_measure_count,
 )
-from .svg import parse_svg_measures, svg_cells_to_panel
+from .svg import parse_svg_measures, svg_cells_to_panel, svg_glyphs_to_panel, svg_rows_to_panel
 
 
 def _pkg():
@@ -101,6 +102,27 @@ def analyze_page(page: SheetPage, report_path: Path | None = None) -> dict:
         warnings.append(
             f"folded {scan_slivers} barline sliver(s) on the scan side into the bar on their left"
         )
+    # A page's outer cell can be the clef/key indentation or the tail after the final barline
+    # rather than a bar.  Only the detections can say so: a real first bar (a pickup) and a real
+    # last bar both carry notes or rests, those two carry neither.
+    if detections:
+        def _scan_cell_has_music(cell) -> bool:
+            for item in detections:
+                centre_x = (item["xyxy"][0] + item["xyxy"][2]) / 2
+                centre_y = (item["xyxy"][1] + item["xyxy"][3]) / 2
+                if not (cell[0] <= centre_x <= cell[2] and cell[1] <= centre_y <= cell[3]):
+                    continue
+                if str(item.get("cls", "")).lower().startswith(("note", "rest")):
+                    return True
+            return False
+
+        rows, scan_edges = drop_empty_edge_cells(rows, expected, _scan_cell_has_music)
+        if scan_edges:
+            report["scan_edge_cells_dropped"] = scan_edges
+            warnings.append(
+                f"dropped {scan_edges} empty edge cell(s) on the scan side (clef/key indent or "
+                "the tail after the final barline, not a bar)"
+            )
     numpy = _numpy()
     ink = numpy.asarray(scan_crop.convert("L")) < SYSTEM_INK
     right_edges = []
@@ -221,6 +243,8 @@ def _render_left_column(
                 )
                 svg_pages = []
         svg_cells_by_panel: list[list[tuple[float, float, float, float]]] = []
+        svg_rows_by_panel: list[list[list[tuple[float, float, float, float]]]] = []
+        render_glyphs: list[list[tuple[float, float]]] = []
         svg_systems_total = 0
         svg_ok = bool(svg_pages)
         for index, path in enumerate(png_pages):
@@ -242,6 +266,8 @@ def _render_left_column(
                 geometry = parse_svg_measures(svg_pages[index])
                 svg_systems_total += len(geometry["systems"])
                 svg_cells_by_panel.append(svg_cells_to_panel(geometry, raw.size, box, removed))
+                svg_rows_by_panel.append(svg_rows_to_panel(geometry, raw.size, box, removed))
+                render_glyphs.append(svg_glyphs_to_panel(geometry, raw.size, box, removed))
             except Exception as error:  # noqa: BLE001 - fall back to the ink detector
                 warnings.append(
                     f"SVG geometry unreadable ({error}); using ink barline detection"
@@ -254,6 +280,26 @@ def _render_left_column(
         if svg_ok:
             cells_by_panel = svg_cells_by_panel
             plain_total = sum(len(cells) for cells in cells_by_panel)
+            # Same edge rule as the scan side, with the export's note/rest glyphs as the evidence.
+            # A page that rendered as several panels is left alone: the expected count is per page.
+            if len(svg_rows_by_panel) == 1 and render_glyphs:
+                def _render_cell_has_music(cell) -> bool:
+                    margin = 0.6 * max(1.0, cell[3] - cell[1])
+                    return any(
+                        cell[0] <= x <= cell[2] and cell[1] - margin <= y <= cell[3] + margin
+                        for x, y in render_glyphs[0]
+                    )
+
+                rows, render_edges = drop_empty_edge_cells(
+                    svg_rows_by_panel[0], expected_render, _render_cell_has_music
+                )
+                if render_edges:
+                    report["render_edge_cells_dropped"] = render_edges
+                    warnings.append(
+                        f"dropped {render_edges} empty edge cell(s) on the render side (clef/key "
+                        "indent or a final barline sliver, not a bar)"
+                    )
+                    cells_by_panel = [[cell for row in rows for cell in row]]
         else:
             # Fallback: measure the barlines from the raster and fold sliver cells down.
             plain_by_panel = []
