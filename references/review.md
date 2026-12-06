@@ -312,8 +312,10 @@ non-deliverable.
 ## Confidence heat map (review aid, never a gate)
 
 `scripts/review_confidence.py` reads copisteria's `<page>.reading.json` and paints each scan by
-how much the reader doubted each symbol: red where the context rewrote the detector's choice,
-orange where the symbol's existence was uncertain, amber where an attribute probability is low.
+how much the reader doubted each symbol: red where the reader was unsure the symbol exists at all,
+amber-orange where the context rewrote the detector's choice, yellow where an attribute probability
+is low.  The rank is the point: an uncertain detection is the shape of a missing or invented mark,
+while a routine voice/dot reassignment is usually the context transformer doing its job.
 The page is numbered in review order; the JSON keeps every symbol that scored above zero,
 including the ones without a box.
 

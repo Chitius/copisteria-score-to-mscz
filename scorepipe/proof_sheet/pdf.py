@@ -78,8 +78,8 @@ def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -
     yellows = sum(len(report["yellow"]) for report in reports)
     lines.append(f"{len(reports)} page(s), {total} measure(s); red {reds}, yellow {yellows}.")
     lines.append(
-        "Tiers are absolute (red = a class/position was rewritten or existence is ambiguous; "
-        "yellow = an accidental, tuplet or position was rewritten), so they compare across pages. "
+        "Tiers are absolute (red = the reader doubted a symbol exists, or a rewrite on top of "
+        "that; yellow = a routine context rewrite), so they compare across pages. "
         "Routine voice/dot/onset fixes stay in the symbol heat map but do not tint a bar."
     )
     lines.append("The order below is by content score, across the whole score.")

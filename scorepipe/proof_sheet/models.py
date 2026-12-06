@@ -67,8 +67,8 @@ SVG_MATRIX = re.compile(
 #: The glyph classes that make a bar a bar for the purposes of "is this cell empty".
 SVG_MUSIC_CLASSES = frozenset({"Note", "Rest"})
 # The tiers are absolute: the same heads and weights everywhere, so a score means the same thing
-# on every page.  Red is "a class or position was rewritten, or existence plus something else";
-# yellow is "a routine context override, or a weak low-probability signal".
+# on every page.  Red is "the reader doubted the symbol exists, or a class/position was rewritten
+# on top of that"; yellow is "a routine context override, or a weak low-probability signal".
 RED_MIN = 3.0
 YELLOW_MIN = 1.5
 # Column width in output pixels; DESIGN_WIDTH is the layout the type sizes were tuned at, so
@@ -107,8 +107,8 @@ A4_HEIGHT = 2970
 TRAILING_SLIVER_FRACTION = 0.20
 
 ROW_LABELS = (
-    "confidence lowest: check for a wrong class/position or a missing/extra symbol",
-    "confidence medium: an accidental, tuplet or position was rewritten",
+    "confidence lowest: check whether a symbol is missing, extra or misread",
+    "confidence medium: the context rewrote a class, position or accidental",
 )
 LIST_LABELS = ("red", "yellow")
 FOOTNOTE = (

@@ -205,8 +205,8 @@ python scripts/review.py "score.pdf" --pages path/to/omr-pages \
 
 review 自动生成两类辅助图：
 
-- `review/confidence/`：符号级热图。红色表示上下文改写，橙色表示存在性不确定，琥珀表示属性概率偏低；
-  编号只是建议查看顺序。
+- `review/confidence/`：符号级热图。红色表示存在性不确定（最该先看：可能是漏读或凭空多出的记号），
+  琥珀色表示上下文改写了识别器的选择，黄色表示属性概率偏低；编号只是建议查看顺序。
 - `review/sheets/` + 根目录 `review-sheets.pdf`：左侧为**最终交付乐谱**（优先 `score.mscz`，无 `.mscz` 时用修复后的 `score.musicxml`）按扫描页边界分页渲染的结果，右侧为原始扫描，同一小节同色同号，`≠` 表示时值不符；`review_sheet.md` 给出跨页核对顺序。验收时检查 `review/sheets/review_sheet_summary.json` 的 `render_mode` 应为 `score-mscz` 或 `score-musicxml`（若退回 `raw-pages` 或出现 `score_measure_count_mismatch` 需明确报告，不要当成正常对齐；`--raw-pages` 仅用于调试原始 OMR）。
 
 两者都是审查辅助，失败记录为 finding，不代替 verifier，也不证明未标色内容正确。对齐与分档细节见
