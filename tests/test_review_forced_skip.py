@@ -143,7 +143,7 @@ class ForcedTruncationSkipTest(unittest.TestCase):
 
         hook.assert_called_once()
 
-    def test_a_stale_tree_from_an_earlier_run_is_reported_not_silently_reused(self):
+    def test_a_stale_tree_from_an_earlier_run_is_moved_aside_never_deleted(self):
         stale = self.outdir / "forced-truncation"
         stale.mkdir(parents=True)
         (stale / "truncation-report.json").write_text("{}", encoding="utf-8")
@@ -154,10 +154,13 @@ class ForcedTruncationSkipTest(unittest.TestCase):
         self.assertEqual(forced["status"], "not-needed")
         self.assertFalse(forced["ready"] is False)
         self.assertTrue(
-            any("from an earlier run is still present" in finding for finding in report["findings"]),
+            any("from an earlier run was moved to" in finding for finding in report["findings"]),
             report["findings"],
         )
-        self.assertTrue(stale.is_dir(), "the stale tree is reported, never deleted")
+        moved = Path(forced["stale_dir"])
+        self.assertFalse(stale.exists(), "the delivery name must not keep another run's tree")
+        self.assertTrue(moved.is_dir(), "the evidence is renamed, never deleted")
+        self.assertTrue((moved / "truncation-report.json").is_file())
 
 
 if __name__ == "__main__":

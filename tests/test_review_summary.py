@@ -16,7 +16,7 @@ import contextlib
 import io
 import unittest
 
-from scorepipe.review.runner import _print_findings, _print_ready_state
+from scorepipe.review.runner import _gate_line, _print_findings, _print_ready_state
 
 
 def capture() -> tuple[io.StringIO, contextlib.redirect_stdout]:
@@ -50,6 +50,28 @@ class ReadyStateTest(unittest.TestCase):
         with redirect:
             _print_ready_state({"ready": True, "interim": False, "overrides": ["accepted correction"]})
         self.assertIn("overrides: accepted correction", sink.getvalue())
+
+
+class GateLineTest(unittest.TestCase):
+    """``review ready`` has to say which tree the verdict is about.
+
+    A run can print ``forced truncation: 3 operations`` and ``review ready: False`` in the same
+    breath: the first belongs to the tree that lost, the second to the one that shipped, and
+    without a gate line neither says which files the verdict is about.
+    """
+
+    def test_the_reviewed_tree_is_named_when_nothing_was_truncated(self):
+        line = _gate_line({"forced_truncation": {"status": "not-needed"}})
+        self.assertIn("reviewed tree", line)
+        self.assertIn("not-needed", line)
+
+    def test_the_truncated_copy_is_named_when_it_shipped(self):
+        line = _gate_line({"forced_truncation": {"status": "applied"}})
+        self.assertIn("forced-truncation copy", line)
+        self.assertIn("score.musicxml", line, "the untruncated music must be pointed at")
+
+    def test_a_run_without_the_tree_still_says_something(self):
+        self.assertIn("reviewed tree", _gate_line({}))
 
 
 class FindingsTest(unittest.TestCase):

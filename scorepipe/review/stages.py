@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import time
 from pathlib import Path
 
 from ..agent_facts import (
@@ -650,6 +651,25 @@ def _file_hash(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def _set_aside_stale_tree(directory: Path) -> Path:
+    """Rename an earlier run's ``forced-truncation/`` tree out of the delivery path.
+
+    It is evidence of a different run, so it is never deleted -- but leaving it under the delivery
+    name is worse than moving it: ``review-report.json`` then lists a tree that is not this run's
+    snapshot, and the next reader has to work out which files belong to which attempt.  A finding
+    that only asks the operator to delete it leaves that ambiguity in place until someone acts.
+    Suffixed siblings accumulate instead of overwriting, so no attempt is lost.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = directory.with_name(f"{directory.name}.stale-{stamp}")
+    suffix = 1
+    while target.exists():
+        suffix += 1
+        target = directory.with_name(f"{directory.name}.stale-{stamp}-{suffix}")
+    directory.rename(target)
+    return target
+
+
 def run_forced_truncation(
     args,
     *,
@@ -709,11 +729,14 @@ def run_forced_truncation(
         if forced_dir.exists():
             # An earlier run may have left a tree here; it was built from another (or the same)
             # reviewed tree and is not part of *this* delivery.  Deleting reviewer evidence is not
-            # this stage's job, but a reader must not mistake it for the current snapshot.
+            # this stage's job, but leaving it under the delivery name is worse: the report then
+            # names a snapshot that is not this run's.  Rename it aside once, and say where it went.
+            stale = _set_aside_stale_tree(forced_dir)
+            forced["stale_dir"] = str(stale)
             report["findings"].append(
-                "a forced-truncation/ tree from an earlier run is still present at "
-                f"{forced_dir}; it is not part of this delivery (delete it or re-run with "
-                "--always-forced-truncation)"
+                "a forced-truncation/ tree from an earlier run was moved to "
+                f"{stale}; it is not part of this delivery (re-run with "
+                "--always-forced-truncation to rebuild it here)"
             )
         print("forced truncation: not needed (the reviewed run has no measure-length finding)")
         return forced

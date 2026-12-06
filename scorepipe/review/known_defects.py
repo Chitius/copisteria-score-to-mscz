@@ -26,6 +26,20 @@ def _claim_key(item: dict) -> tuple:
     return (item.get("page"), item.get("measure"), str(item.get("reason") or item.get("note") or ""))
 
 
+#: A correction's ``evidence`` is a paragraph -- a retyped bar argues from its crops -- so the
+#: table keeps the gist plus a pointer, not the whole argument.
+_EVIDENCE_LIMIT = 160
+
+
+def _short(value, limit: int = _EVIDENCE_LIMIT) -> str:
+    """One line of evidence, clipped on a word boundary with an ellipsis."""
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text or "-"
+    clipped = text[:limit].rsplit(" ", 1)[0] or text[:limit]
+    return clipped + " …"
+
+
 def _rows(report: dict) -> list[tuple[str, str, str, str]]:
     """``(measure, kind, detail, where)`` for every defect the report records."""
     rows: list[tuple[str, str, str, str]] = []
@@ -68,6 +82,26 @@ def _rows(report: dict) -> list[tuple[str, str, str, str]]:
                 "trimmed duration",
                 "the delivered .mscz trims an overfull voice; the untruncated music is in semantic/",
                 "review-report.json › content_loss",
+            )
+        )
+
+    # Accepted corrections are not defects of the OMR reading -- they are the places where a human
+    # replaced it.  A hand-off note that lists what the *scan* got wrong, but not what the
+    # *delivery* rewrote, invites the next reader to trust a bar nobody read: the retyped bar was
+    # explained in a paragraph someone had to remember to write, and a regenerated
+    # known-defects.md silently dropped it.
+    for item in report.get("corrections") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "pitch").strip() or "pitch"
+        staff = item.get("staff")
+        scope = f"{kind} staff {staff}" if staff else kind
+        rows.append(
+            (
+                f"m{item.get('measure')}" if item.get("measure") else f"p{item.get('page', '?')}",
+                "hand-correction",
+                f"{scope}: {_short(item.get('evidence'))}",
+                "review-report.json › corrections",
             )
         )
 
@@ -136,6 +170,7 @@ def build_known_defects(report: dict) -> str:
         f"- reviewed verifier codes: {', '.join(report.get('reviewed_verifier_codes') or []) or 'none'}",
         f"- accepted verifier findings: {len(accepted)}",
         f"- accepted unresolved claims: {len(report.get('accepted_unresolved') or [])}",
+        f"- hand corrections applied: {len(report.get('corrections') or [])}",
         f"- overrides: {'; '.join(str(item) for item in overrides) or 'none'}",
         "",
     ]

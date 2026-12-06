@@ -662,6 +662,7 @@ def run_review(
         for retraction in inferred_ties.get("retractions") or []:
             print(f"inferred tie retraction: {retraction}")
         if report["ready"]:
+            print(_gate_line(report))
             print("delivery (open these):")
             for label, key in (
                 ("musicxml", "musicxml"),
@@ -1027,6 +1028,28 @@ def _format_elements(elements: dict | None) -> str:
         if key not in order and value
     )
     return ", ".join(listed)
+
+
+def _gate_line(report: dict) -> str:
+    """Name the tree the acceptance verdict applies to, in one line.
+
+    ``review ready: True`` next to a ``forced truncation: 3 operations`` line leaves the reader to
+    work out which files the verdict is about: the root ``.mscz`` is either the reviewed copy or
+    the trimmed display copy promoted over it, and that changes what "the delivered score" means.
+    """
+    forced = report.get("forced_truncation") or {}
+    status = str(forced.get("status") or "").strip()
+    if status == "applied":
+        return (
+            "gate: delivered .mscz is the forced-truncation copy; the untruncated music is the "
+            "root score.musicxml"
+        )
+    if not forced:
+        return "gate: delivered .mscz is the reviewed tree (no forced-truncation tree was built)"
+    return (
+        f"gate: delivered .mscz is the reviewed tree "
+        f"(forced truncation: {status or 'unknown'})"
+    )
 
 
 def _print_ready_state(report: dict) -> None:

@@ -97,6 +97,34 @@ class KnownDefectsTest(unittest.TestCase):
         row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
         self.assertEqual(row.count("|"), 6, "a pipe in the text must not add a column")
 
+    def test_hand_corrections_are_listed_with_their_scope_and_evidence(self):
+        text = build_known_defects(
+            report(
+                corrections=[
+                    {
+                        "kind": "measure-replace",
+                        "measure": 30,
+                        "staff": 1,
+                        "status": "accepted",
+                        "evidence": "the run under the printed 8vb was retyped from a crop",
+                    }
+                ]
+            )
+        )
+        self.assertIn("hand corrections applied: 1", text)
+        self.assertIn("| m30 | hand-correction |", text)
+        self.assertIn("measure-replace staff 1", text)
+        self.assertIn("retyped from a crop", text)
+        self.assertIn("review-report.json › corrections", text)
+
+    def test_a_long_correction_evidence_is_clipped_not_dumped_in_the_table(self):
+        text = build_known_defects(
+            report(corrections=[{"kind": "measure-replace", "measure": 30, "evidence": "word " * 200}])
+        )
+        row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+        self.assertLess(len(row), 400, "a paragraph-long evidence must not become a table row")
+        self.assertIn("…", row)
+
     def test_an_unready_run_shows_its_blockers(self):
         text = build_known_defects(report(ready=False, blockers=["missing page 3"]))
         self.assertIn("## Blockers", text)
