@@ -59,11 +59,13 @@ from scorepipe.bbox_probe import (  # noqa: E402
     discover_detection_paths,
     discover_page_images,
     ink_bbox,
+    ink_bbox_many,
     px_per_pt,
     query_detections,
     render_grid,
     render_ruler,
     scan_ink_columns,
+    scan_ink_columns_many,
     stack_crops,
     system_crop_box,
 )
@@ -208,6 +210,49 @@ def _parse_bbox(
             raise ValueError(f"{flag}: non-finite value {token!r}")
         values.append(val)
     return (values[0], values[1], values[2], values[3])
+
+
+def _add_box_args(parser: argparse.ArgumentParser) -> None:
+    """One window on the command line, or a JSON list measured in one page decode.
+
+    A per-page review measures a dozen windows; one process and one image decode per window was
+    most of that time.  Both spellings feed the same measurement code, so the numbers cannot
+    drift between them.
+    """
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--bbox", nargs="+", metavar="COORD", help="X0 Y0 X1 Y1 or 'X0,Y0,X1,Y1'")
+    group.add_argument(
+        "--bboxes",
+        metavar="FILE",
+        help="JSON list of windows measured in one run: [[x0,y0,x1,y1], ...] or "
+        '[{"name": "m12 dim.", "bbox": [x0,y0,x1,y1]}, ...]',
+    )
+
+
+def _parse_windows(path: str) -> list[dict]:
+    """The windows of a ``--bboxes`` file, each with a label for the report."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if isinstance(payload, dict):
+        payload = payload.get("boxes") or payload.get("windows") or []
+    if not isinstance(payload, list) or not payload:
+        raise ValueError(f"--bboxes: expected a non-empty JSON list of windows in {path}")
+    windows: list[dict] = []
+    for index, item in enumerate(payload, start=1):
+        name = None
+        raw = item
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("label") or item.get("id")
+            raw = item.get("bbox") or item.get("window")
+        if isinstance(raw, str):
+            raw = [token for token in re.split(r"[\s,]+", raw.strip().strip("[]()")) if token]
+        if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+            raise ValueError(f"--bboxes: window {index} is not 4 numbers: {item!r}")
+        box = tuple(float(value) for value in raw)
+        if not all(math.isfinite(value) for value in box):
+            raise ValueError(f"--bboxes: window {index} has a non-finite coordinate: {item!r}")
+        windows.append({"name": str(name) if name not in (None, "") else f"window {index}", "window": box})
+    return windows
+
 
 
 def _output_path(path: str) -> Path:
@@ -409,6 +454,34 @@ def _cmd_grid(args: argparse.Namespace) -> int:
 
 def _cmd_columns(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    if getattr(args, "bboxes", None):
+        windows = _parse_windows(args.bboxes)
+        runs_per_window = scan_ink_columns_many(
+            image,
+            [window["window"] for window in windows],
+            bbox_space=args.bbox_space,
+            dpi=args.dpi,
+            threshold=args.threshold,
+            min_gap=args.min_gap,
+        )
+        rows = [
+            {"name": window["name"], "window": list(window["window"]), "runs": runs}
+            for window, runs in zip(windows, runs_per_window)
+        ]
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['name']}: {row['window']}")
+                for run in row["runs"]:
+                    print(
+                        f"  x {run['x0']:7.1f} .. {run['x1']:7.1f}  "
+                        f"(width {run['width']:5.1f})  center {run['center']:7.1f}  "
+                        f"ink={run['ink_pixels']}"
+                    )
+                if not row["runs"]:
+                    print("  no ink")
+        return 0
     bbox = _parse_bbox(args.bbox, flag="--bbox")
     runs = scan_ink_columns(
         image,
@@ -431,6 +504,46 @@ def _cmd_columns(args: argparse.Namespace) -> int:
 
 def _cmd_ink_bbox(args: argparse.Namespace) -> int:
     image = _resolve_page_image(args)
+    if getattr(args, "bboxes", None):
+        windows = _parse_windows(args.bboxes)
+        results = ink_bbox_many(
+            image,
+            [window["window"] for window in windows],
+            bbox_space=args.bbox_space,
+            dpi=args.dpi,
+            threshold=args.threshold,
+        )
+        rows = []
+        for window, found in zip(windows, results):
+            row = {
+                "name": window["name"],
+                "window": list(window["window"]),
+                "bbox": None,
+                "ink_pixels": 0,
+                "ink_ratio": 0.0,
+                "clipped": False,
+            }
+            if found is not None:
+                row.update(found)
+            rows.append(row)
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for row in rows:
+                if row["bbox"] is None:
+                    print(f"{row['name']}: no ink  (window {row['window']})")
+                    continue
+                flag = "  [clipped]" if row["clipped"] else ""
+                print(
+                    f"{row['name']}: ink bbox {args.bbox_space} {row['bbox']} "
+                    f"(ink_ratio={row['ink_ratio']}){flag}"
+                )
+            if any(row["clipped"] for row in rows):
+                print(
+                    "  note: a clipped window is the window, not the mark; widen it before "
+                    "using the box as evidence"
+                )
+        return 0
     bbox = _parse_bbox(args.bbox, flag="--bbox")
     found = ink_bbox(
         image,
@@ -1781,7 +1894,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_cols = sub.add_parser("columns", help="scan horizontal ink runs inside a band")
     _add_page_source_args(p_cols)
-    p_cols.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
+    _add_box_args(p_cols)
     p_cols.add_argument("--threshold", type=int, default=PROBE_INK)
     p_cols.add_argument("--min-gap", type=float, default=8.0)
     p_cols.add_argument("--json", action="store_true")
@@ -1789,7 +1902,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ink = sub.add_parser("ink-bbox", help="report tight ink bbox inside a window")
     _add_page_source_args(p_ink)
-    p_ink.add_argument("--bbox", nargs="+", required=True, metavar="COORD")
+    _add_box_args(p_ink)
     p_ink.add_argument("--threshold", type=int, default=PROBE_INK)
     p_ink.add_argument("--json", action="store_true")
     p_ink.set_defaults(func=_cmd_ink_bbox)

@@ -297,21 +297,24 @@ def render_grid(
     return canvas
 
 
-def scan_ink_columns(
-    image_path: str | Path,
-    bbox: Sequence[float],
-    *,
-    bbox_space: str = "pdf-points",
-    dpi: float | None = None,
-    threshold: int = PROBE_INK,
-    min_gap: float = 8.0,
-) -> list[dict]:
-    import numpy as np
+def _open_gray(image_path: str | Path):
     from PIL import Image
 
     with Image.open(image_path) as opened:
-        im = opened.convert("L")
-    dpi = resolve_dpi(dpi, image_path, bbox_space)
+        return opened.convert("L")
+
+
+def _scan_columns_in(
+    im,
+    dpi: float,
+    bbox: Sequence[float],
+    *,
+    bbox_space: str,
+    threshold: int,
+    min_gap: float,
+) -> list[dict]:
+    import numpy as np
+
     px_box = clamp_box(to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi), im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
         return []
@@ -353,28 +356,57 @@ def scan_ink_columns(
     return out
 
 
-def ink_bbox(
+def scan_ink_columns(
     image_path: str | Path,
     bbox: Sequence[float],
     *,
     bbox_space: str = "pdf-points",
     dpi: float | None = None,
     threshold: int = PROBE_INK,
-) -> dict | None:
-    """The tight ink box inside ``bbox``, or ``None`` when the window holds no ink.
+    min_gap: float = 8.0,
+) -> list[dict]:
+    im = _open_gray(image_path)
+    resolved = resolve_dpi(dpi, image_path, bbox_space)
+    return _scan_columns_in(
+        im, resolved, bbox, bbox_space=bbox_space, threshold=threshold, min_gap=min_gap
+    )
 
-    ``clipped`` reports that the ink reaches an edge of the *requested* window, so the returned
-    box is the window rather than the mark inside it.  Without that flag a window whose border
-    runs through a staff line returns the window itself and looks like a successful measurement
-    (the ink ratio stays plausible), which is exactly the number an evidence ``bbox`` must not be.
-    A window edge that falls outside the image is the page edge and does not count as clipped.
+
+def scan_ink_columns_many(
+    image_path: str | Path,
+    boxes: Sequence[Sequence[float]],
+    *,
+    bbox_space: str = "pdf-points",
+    dpi: float | None = None,
+    threshold: int = PROBE_INK,
+    min_gap: float = 8.0,
+) -> list[list[dict]]:
+    """``scan_ink_columns`` for many windows, decoding the page once.
+
+    A review pass measures a dozen windows per page; opening and converting a 150 dpi A4 page for
+    each of them cost more than the measurements themselves.  The numbers are identical to the
+    single-window call (there is one implementation), only the decode is shared.
     """
-    import numpy as np
-    from PIL import Image
+    im = _open_gray(image_path)
+    resolved = resolve_dpi(dpi, image_path, bbox_space)
+    return [
+        _scan_columns_in(
+            im, resolved, bbox, bbox_space=bbox_space, threshold=threshold, min_gap=min_gap
+        )
+        for bbox in boxes
+    ]
 
-    with Image.open(image_path) as opened:
-        im = opened.convert("L")
-    dpi = resolve_dpi(dpi, image_path, bbox_space)
+
+def _ink_bbox_in(
+    im,
+    dpi: float,
+    bbox: Sequence[float],
+    *,
+    bbox_space: str,
+    threshold: int,
+) -> dict | None:
+    import numpy as np
+
     requested = to_pixel_box(bbox, bbox_space=bbox_space, dpi=dpi)
     px_box = clamp_box(requested, im.width, im.height)
     if px_box[2] <= px_box[0] or px_box[3] <= px_box[1]:
@@ -404,6 +436,44 @@ def ink_bbox(
         "ink_ratio": round(ink_pixels / area, 4),
         "clipped": clipped,
     }
+
+
+def ink_bbox(
+    image_path: str | Path,
+    bbox: Sequence[float],
+    *,
+    bbox_space: str = "pdf-points",
+    dpi: float | None = None,
+    threshold: int = PROBE_INK,
+) -> dict | None:
+    """The tight ink box inside ``bbox``, or ``None`` when the window holds no ink.
+
+    ``clipped`` reports that the ink reaches an edge of the *requested* window, so the returned
+    box is the window rather than the mark inside it.  Without that flag a window whose border
+    runs through a staff line returns the window itself and looks like a successful measurement
+    (the ink ratio stays plausible), which is exactly the number an evidence ``bbox`` must not be.
+    A window edge that falls outside the image is the page edge and does not count as clipped.
+    """
+    im = _open_gray(image_path)
+    resolved = resolve_dpi(dpi, image_path, bbox_space)
+    return _ink_bbox_in(im, resolved, bbox, bbox_space=bbox_space, threshold=threshold)
+
+
+def ink_bbox_many(
+    image_path: str | Path,
+    boxes: Sequence[Sequence[float]],
+    *,
+    bbox_space: str = "pdf-points",
+    dpi: float | None = None,
+    threshold: int = PROBE_INK,
+) -> list[dict | None]:
+    """``ink_bbox`` for many windows, decoding the page once (see ``scan_ink_columns_many``)."""
+    im = _open_gray(image_path)
+    resolved = resolve_dpi(dpi, image_path, bbox_space)
+    return [
+        _ink_bbox_in(im, resolved, bbox, bbox_space=bbox_space, threshold=threshold)
+        for bbox in boxes
+    ]
 
 
 def load_detections(dets_path: str | Path) -> list[dict]:
