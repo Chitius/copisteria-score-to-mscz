@@ -224,6 +224,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run upstream copisteria.pipeline directly without scorepipe runtime hooks",
     )
     parser.add_argument(
+        "--no-deskew",
+        action="store_true",
+        help="disable automatic pre-OMR skew correction on tilted scanned pages",
+    )
+    parser.add_argument(
+        "--jobs",
+        default="1",
+        help="parallel OMR worker processes for multi-page PDFs (integer >= 1 or 'auto', default: 1)",
+    )
+    parser.add_argument(
         "--converter",
         help="optional legacy external converter script (deprecated; built-in copisteria adapter is used by default)",
     )
@@ -248,6 +258,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--export-midi", action="store_true", help="also export score.mid via MuseScore")
     parser.add_argument("--export-parts", action="store_true", help="split multi-part MusicXML into parts/ (with .mscz when MuseScore is available)")
     parser.add_argument("--concert-score", action="store_true", help="also export a concert-pitch C-score MusicXML copy")
+    parser.add_argument(
+        "--review",
+        action="store_true",
+        help="run scripts/review.py --skip-facts after conversion and print an executive delivery summary",
+    )
+    parser.add_argument(
+        "--review-outdir",
+        help="review output directory when --review is enabled (default: <outdir>/review)",
+    )
     parser.add_argument("--max-rounds", type=int, default=32)
     parser.add_argument(
         "--divisions",
@@ -373,6 +392,8 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             page_range=args.page_range,
             force=args.force,
             hooks=not args.no_omr_hooks,
+            deskew=not args.no_deskew,
+            jobs=args.jobs,
         )
 
     expected_pages = _pdf_pages(pdf)
@@ -530,6 +551,67 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             **extra_artifacts,
         },
     }
+    review_exit = None
+    if getattr(args, "review", False):
+        review_out = Path(args.review_outdir or (outdir / "review")).resolve()
+        review_script = Path(__file__).resolve().with_name("review.py")
+        review_cmd = [
+            pipeline_python,
+            str(review_script),
+            str(pdf),
+            "--pages",
+            str(page_dir),
+            "--skip-facts",
+            "--outdir",
+            str(review_out),
+        ]
+        if args.env:
+            review_cmd.extend(["--env", str(args.env)])
+        if musescore:
+            review_cmd.extend(["--musescore", str(musescore)])
+        if args.title:
+            review_cmd.extend(["--title", str(args.title)])
+        if args.subtitle:
+            review_cmd.extend(["--subtitle", str(args.subtitle)])
+        if args.composer:
+            review_cmd.extend(["--composer", str(args.composer)])
+        if args.arranger:
+            review_cmd.extend(["--arranger", str(args.arranger)])
+        if getattr(args, "divisions", None):
+            review_cmd.extend(["--divisions", str(args.divisions)])
+        if args.no_mscz:
+            review_cmd.append("--no-mscz")
+        if args.no_pdf:
+            review_cmd.append("--no-pdf")
+        if args.export_midi:
+            review_cmd.append("--export-midi")
+        if args.export_parts:
+            review_cmd.append("--export-parts")
+        if args.concert_score:
+            review_cmd.append("--concert-score")
+        review_exit, _ = _run(review_cmd, cwd=Path(__file__).resolve().parents[1], tolerate=True)
+        manifest["review_outdir"] = str(review_out)
+        manifest["review_exit"] = review_exit
+        rep_json = review_out / "review-report.json"
+        if rep_json.is_file():
+            try:
+                rev_rep = json.loads(rep_json.read_text(encoding="utf-8"))
+                ver_cnt = len(rev_rep.get("verifier") or [])
+                print("=== Delivery Summary ===")
+                print(f"review_ready: {rev_rep.get('ready')} | verifiers: {ver_cnt} | out: {review_out}")
+                for label, fname in (
+                    ("score.mscz", "score.mscz"),
+                    ("score.musicxml", "score.musicxml"),
+                    ("score.pdf", "score.pdf"),
+                    ("review-viewer.html", "review-viewer.html"),
+                    ("review-sheets.pdf", "review-sheets.pdf"),
+                    ("known-defects.md", "known-defects.md"),
+                ):
+                    fpath = review_out / fname
+                    if fpath.exists():
+                        print(f"  {label:20s}: {fpath}")
+            except Exception:
+                pass
     (outdir / "delivery.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -540,7 +622,7 @@ def _execute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         print(f"pdf:      {pdf_out}")
     print(f"report:   {report}")
     print(f"manifest: {outdir / 'delivery.json'}")
-    return pipeline_exit or render_exit or 0
+    return pipeline_exit or render_exit or review_exit or 0
 
 
 if __name__ == "__main__":

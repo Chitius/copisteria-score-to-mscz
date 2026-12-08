@@ -19,9 +19,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import queue
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 from .core.process import (
@@ -288,24 +292,115 @@ def _extract_page_parts(
     return parts
 
 
+def _deskew_sidecar_path(page: Path) -> Path:
+    return page.with_name(page.stem + ".deskew.json")
+
+
+def _texts_sidecar_path(page: Path) -> Path:
+    return page.with_name(page.stem + ".texts.json")
+
+
+def deskew_scan_image(image):
+    """Level a tilted greyscale scan using ``proof_sheet.geometry``; return ``(image, angle_deg)``.
+
+    Uses :func:`scorepipe.proof_sheet.geometry.level_mask` so deskewing is a no-op on level
+    pages or whenever levelling does not uncover additional staff bands.
+    """
+    from PIL import Image
+
+    from .proof_sheet.geometry import ink_mask, level_mask
+
+    ink, _ = ink_mask(image)
+    _, shear, _ = level_mask(ink)
+    if not shear:
+        return image, 0.0
+    angle_deg = math.degrees(math.atan(shear))
+    if abs(angle_deg) < 1e-4:
+        return image, 0.0
+    rotated = image.rotate(angle_deg, resample=Image.BICUBIC, expand=False, fillcolor=255)
+    return rotated, angle_deg
+
+
+def _write_vector_texts_sidecar(
+    pdf: Path,
+    number: int,
+    page: Path,
+    dpi_value: float,
+) -> None:
+    """Write a safe ``<stem>.texts.json`` sidecar for vector PDFs (numbers & left-margin labels only).
+
+    Only emits:
+    - ``role: "number"`` for 1-3 digit standalone numbers (multi-measure rest counts), and
+    - ``role: "label"`` for words left of the music margin (part alignment).
+    Direction/tempo/expression words are intentionally omitted so raw StaffText never bypasses
+    evidence-backed facts.
+    """
+    texts_path = _texts_sidecar_path(page)
+    try:
+        from PIL import Image
+
+        from .producers.pdf import extract_words
+        from .proof_sheet.geometry import detect_rows
+    except Exception:
+        texts_path.unlink(missing_ok=True)
+        return
+
+    try:
+        words = extract_words(pdf, page=number)
+    except Exception:
+        texts_path.unlink(missing_ok=True)
+        return
+    if not words:
+        texts_path.unlink(missing_ok=True)
+        return
+
+    scale = dpi_value / 72.0 if dpi_value > 0 else (300.0 / 72.0)
+    margin_x_px: float | None = None
+    try:
+        with Image.open(page) as opened:
+            cells_by_system, _bands, _mask_scale = detect_rows(opened)
+        first_xs = [float(cell[0]) for row in cells_by_system for cell in row]
+        if first_xs:
+            margin_x_px = min(first_xs)
+    except Exception:
+        margin_x_px = None
+
+    tokens: list[dict] = []
+    for word in words:
+        text = str(word.get("text") or "").strip()
+        if not text:
+            continue
+        x0 = round(float(word["x0"]) * scale, 1)
+        y0 = round(float(word["y0"]) * scale, 1)
+        x1 = round(float(word["x1"]) * scale, 1)
+        y1 = round(float(word["y1"]) * scale, 1)
+        if re.fullmatch(r"\d{1,3}", text):
+            tokens.append({"text": text, "xyxy": [x0, y0, x1, y1], "role": "number"})
+            continue
+        if (
+            margin_x_px is not None
+            and x1 <= margin_x_px + 4.0
+            and any(ch.isalpha() for ch in text)
+        ):
+            tokens.append({"text": text, "xyxy": [x0, y0, x1, y1], "role": "label"})
+
+    if tokens:
+        texts_path.write_text(json.dumps(tokens, ensure_ascii=False), encoding="utf-8")
+    else:
+        texts_path.unlink(missing_ok=True)
+
+
 def _write_vector_sidecar(
     pdf: Path, number: int, page: Path, raster: tuple[float, float] | None
-) -> None:
+) -> bool:
     """Record the printed brackets this page's vector layer carries, for the OMR octave hook.
 
-    The image reader cannot tell a printed ottava numeral from a printed ``cresc.`` word -- both are
-    "a dashed line off the staff" -- so it reads a text line as an 8va and transposes the notes under
-    it.  ``scorepipe.vector_spans`` can tell them apart (it pairs every dashed stroke with its
-    numeral or word), so its page report is handed to the OMR process as a sidecar the hook reads.
-    A page with no text layer (a scan) or a host without poppler gets no sidecar at all, and the hook
-    then leaves the reading exactly as upstream produced it.
-
-    Nothing host specific goes into the sidecar: a page number, the raster's points-to-pixels factor
-    and the anchors, so a work directory can be kept or shipped as evidence.
+    Returns ``True`` when the page has a vector layer, ``False`` otherwise (scanned pages).
     """
     from .omr_hooks.octaves import printed_ottavas, sidecar_path
 
     sidecar = sidecar_path(page)
+    texts_path = _texts_sidecar_path(page)
     try:
         from . import vector_spans
 
@@ -315,10 +410,12 @@ def _write_vector_sidecar(
         # that breaks the shared reader must never fail the conversion itself.  The hook then runs
         # without anchors, which is the upstream behaviour.
         sidecar.unlink(missing_ok=True)
-        return
+        texts_path.unlink(missing_ok=True)
+        return False
     if not report.get("vector_layer"):
         sidecar.unlink(missing_ok=True)
-        return
+        texts_path.unlink(missing_ok=True)
+        return False
     if raster is None:
         from .bbox_probe import image_dpi
 
@@ -334,6 +431,8 @@ def _write_vector_sidecar(
         "anchors": printed_ottavas(report),
     }
     sidecar.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    _write_vector_texts_sidecar(pdf, number, page, dpi_value)
+    return True
 
 
 def extract_pdf_pages(
@@ -343,6 +442,7 @@ def extract_pdf_pages(
     page_range: str | None = None,
     dpi: int = RENDER_DPI,
     force: bool = False,
+    deskew: bool = True,
 ) -> list[Path]:
     """Write requested PDF pages as greyscale PNGs inside ``out_dir``.
 
@@ -368,6 +468,7 @@ def extract_pdf_pages(
             turn = rotations.get(number, 0)
             stem = f"{prefix_stem}_p{number:0{width}d}" + (f"_r{turn}" if turn else "")
             target = target_dir / f"{stem}.png"
+            deskew_sidecar = _deskew_sidecar_path(target)
             if force or not target.is_file():
                 page_width, page_height = sizes.get(number, (0.0, 0.0))
                 page_dpi = page_render_dpi(page_width, page_height, dpi)
@@ -391,7 +492,29 @@ def extract_pdf_pages(
                 finally:
                     for part in parts:
                         part.unlink(missing_ok=True)
-                _write_vector_sidecar(safe_pdf, number, target, raster)
+                is_vector = _write_vector_sidecar(safe_pdf, number, target, raster)
+                if deskew and not is_vector:
+                    with Image.open(target) as written_im:
+                        leveled, angle_deg = deskew_scan_image(written_im)
+                        if angle_deg != 0.0:
+                            if raster is None:
+                                leveled.save(target)
+                            else:
+                                leveled.save(target, dpi=raster)
+                            deskew_sidecar.write_text(
+                                json.dumps(
+                                    {
+                                        "page": number,
+                                        "angle_deg": round(angle_deg, 3),
+                                        "applied": True,
+                                    }
+                                ),
+                                encoding="utf-8",
+                            )
+                        else:
+                            deskew_sidecar.unlink(missing_ok=True)
+                else:
+                    deskew_sidecar.unlink(missing_ok=True)
             else:
                 from .omr_hooks.octaves import sidecar_path
 
@@ -441,6 +564,146 @@ def build_copisteria_command(
     return command
 
 
+def resolve_omr_jobs(jobs: int | str | None, page_count: int) -> int:
+    """Resolve ``--jobs`` (integer or ``'auto'``) into a safe worker process count."""
+    if page_count <= 1 or jobs is None:
+        return 1
+    if isinstance(jobs, str):
+        token = jobs.strip().lower()
+        if token == "auto":
+            cores = os.cpu_count() or 2
+            return max(1, min(page_count, max(1, cores // 2), 6))
+        try:
+            parsed = int(token)
+        except ValueError as exc:
+            raise ValueError(f"invalid --jobs value: {jobs!r}") from exc
+    else:
+        parsed = int(jobs)
+    if parsed < 1:
+        raise ValueError(f"--jobs must be >= 1, got {parsed}")
+    return max(1, min(parsed, page_count))
+
+
+def partition_page_shards(page_paths: list[Path], workers: int) -> list[list[Path]]:
+    """Round-robin partition of ``page_paths`` across ``workers`` shards."""
+    if workers <= 1 or len(page_paths) <= 1:
+        return [list(page_paths)]
+    count = min(workers, len(page_paths))
+    shards: list[list[Path]] = [[] for _ in range(count)]
+    for idx, path in enumerate(page_paths):
+        shards[idx % count].append(path)
+    return [shard for shard in shards if shard]
+
+
+def _format_progress_line(completed_count: int, total: int, payload: dict, elapsed_s: float) -> str:
+    page = payload.get("page", "?")
+    syms = payload.get("symbols", "?")
+    changes = payload.get("changes", "?")
+    eta = (elapsed_s / completed_count) * (total - completed_count) if completed_count > 0 else 0.0
+    return (
+        f"[{completed_count}/{total}] {page}: {syms} syms, {changes} changes "
+        f"({elapsed_s:.1f}s elapsed, ~{eta:.0f}s ETA)"
+    )
+
+
+def _run_parallel_copisteria(
+    *,
+    omr_python: str,
+    repo_path: Path,
+    page_paths: list[Path],
+    raw_dir: Path,
+    detector: str,
+    device: str | None,
+    hooks: bool,
+    workers: int,
+) -> list[str]:
+    shards = partition_page_shards(page_paths, workers)
+    total = len(page_paths)
+    started = time.monotonic()
+    progress_q: queue.Queue[tuple[int, str]] = queue.Queue()
+    shard_outputs: list[list[str]] = [[] for _ in shards]
+    shard_rcs: list[int] = [0] * len(shards)
+
+    base_env = dict(os.environ)
+    base_env.update(
+        {
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "TORCH_NUM_THREADS": "1",
+            "SCOREPIPE_OMR_THREADS": "1",
+            "SCOREPIPE_OMR_SHARD": "1",
+        }
+    )
+
+    first_cmd = build_copisteria_command(
+        omr_python, page_paths, raw_dir, detector=detector, device=device, hooks=hooks
+    )
+    print(f"+ ({len(shards)} parallel shards) " + " ".join(first_cmd))
+
+    def _run_shard(shard_idx: int, shard_pages: list[Path]) -> None:
+        cmd = build_copisteria_command(
+            omr_python, shard_pages, raw_dir, detector=detector, device=device, hooks=hooks
+        )
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(repo_path),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=base_env,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            text = line.rstrip("\r\n")
+            shard_outputs[shard_idx].append(text)
+            progress_q.put((shard_idx, text))
+        shard_rcs[shard_idx] = proc.wait()
+
+    threads = [
+        threading.Thread(target=_run_shard, args=(idx, shard), daemon=True)
+        for idx, shard in enumerate(shards)
+    ]
+    for t in threads:
+        t.start()
+
+    done_pages = 0
+    while any(t.is_alive() for t in threads) or not progress_q.empty():
+        try:
+            _idx, line = progress_q.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                payload = json.loads(stripped)
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and "page" in payload:
+                done_pages += 1
+                print(_format_progress_line(done_pages, total, payload, time.monotonic() - started), flush=True)
+                continue
+        if stripped:
+            print(stripped)
+
+    for t in threads:
+        t.join(timeout=OMR_TIMEOUT)
+
+    failed = [(idx, rc) for idx, rc in enumerate(shard_rcs) if rc != 0]
+    if failed:
+        idx, rc = failed[0]
+        tail = "\n".join(shard_outputs[idx][-10:])
+        raise RuntimeError(
+            f"copisteria.pipeline shard {idx + 1}/{len(shards)} failed ({rc}); "
+            f"verify --repo ({repo_path}) and --omr-python ({omr_python})\n{tail}"
+        )
+    return first_cmd
+
+
 def run_copisteria(
     pdf: str | Path,
     work_dir: str | Path,
@@ -453,6 +716,8 @@ def run_copisteria(
     dpi: int = RENDER_DPI,
     force: bool = False,
     hooks: bool = True,
+    deskew: bool = True,
+    jobs: int | str = 1,
 ) -> tuple[Path, list[str]]:
     """Extract PDF pages and run upstream ``copisteria.pipeline`` into ``<work_dir>/copisteria``."""
     repo_path = Path(repo).resolve()
@@ -465,25 +730,40 @@ def run_copisteria(
     raw_dir = work / "copisteria"
     raw_dir.mkdir(parents=True, exist_ok=True)
 
-    page_paths = extract_pdf_pages(pdf, pages_dir, page_range=page_range, dpi=dpi, force=force)
-    command = build_copisteria_command(
-        omr_python, page_paths, raw_dir, detector=detector, device=device, hooks=hooks
+    page_paths = extract_pdf_pages(
+        pdf, pages_dir, page_range=page_range, dpi=dpi, force=force, deskew=deskew
     )
-    print("+ " + " ".join(command))
-    completed = run_tool(
-        command,
-        timeout=OMR_TIMEOUT,
-        what="copisteria.pipeline",
-        cwd=repo_path,
-    )
-    output = (completed.stdout or "") + (completed.stderr or "")
-    if output.strip():
-        print(output.rstrip())
-    if completed.returncode != 0:
-        raise RuntimeError(
-            f"copisteria.pipeline failed ({completed.returncode}); "
-            f"verify --repo ({repo_path}) and --omr-python ({omr_python})"
+    workers = resolve_omr_jobs(jobs, len(page_paths))
+    if workers > 1 and len(page_paths) > 1:
+        command = _run_parallel_copisteria(
+            omr_python=omr_python,
+            repo_path=repo_path,
+            page_paths=page_paths,
+            raw_dir=raw_dir,
+            detector=detector,
+            device=device,
+            hooks=hooks,
+            workers=workers,
         )
+    else:
+        command = build_copisteria_command(
+            omr_python, page_paths, raw_dir, detector=detector, device=device, hooks=hooks
+        )
+        print("+ " + " ".join(command))
+        completed = run_tool(
+            command,
+            timeout=OMR_TIMEOUT,
+            what="copisteria.pipeline",
+            cwd=repo_path,
+        )
+        output = (completed.stdout or "") + (completed.stderr or "")
+        if output.strip():
+            print(output.rstrip())
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"copisteria.pipeline failed ({completed.returncode}); "
+                f"verify --repo ({repo_path}) and --omr-python ({omr_python})"
+            )
     xmls = sorted(raw_dir.glob("*.musicxml"))
     if not xmls:
         raise RuntimeError(f"copisteria.pipeline produced no page MusicXML in {raw_dir}")

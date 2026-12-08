@@ -24,11 +24,23 @@ def _ensure_repo_on_sys_path() -> None:
 def main(argv: list[str] | None = None) -> int:
     """Install runtime hooks (unless disabled via ``SCOREPIPE_NO_OMR_HOOKS``) and run pipeline."""
     _ensure_repo_on_sys_path()
+    threads_raw = os.environ.get("SCOREPIPE_OMR_THREADS", "").strip()
+    if threads_raw.isdigit() and int(threads_raw) >= 1:
+        try:
+            import torch
+
+            torch.set_num_threads(int(threads_raw))
+        except Exception:
+            pass
+
     from copisteria import pipeline
     from scorepipe.omr_hooks import install_hooks
 
     if os.environ.get("SCOREPIPE_NO_OMR_HOOKS", "").strip().lower() not in ("1", "true", "yes"):
         install_hooks()
+    if os.environ.get("SCOREPIPE_OMR_SHARD", "").strip().lower() in ("1", "true", "yes"):
+        if hasattr(pipeline, "index"):
+            pipeline.index = lambda *_args, **_kwargs: None
     result = pipeline.main(argv)
     return 0 if result is None else int(result)
 

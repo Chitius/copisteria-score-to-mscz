@@ -374,5 +374,112 @@ class VectorSidecarTest(unittest.TestCase):
         self.assertNotIn("source", payload)  # a work directory must not carry a host path
 
 
+class DeskewAndParallelTest(unittest.TestCase):
+    def test_deskew_scan_image_levels_tilted_staves_and_leaves_flat_untouched(self):
+        import math
+        from PIL import ImageDraw
+        from scorepipe.proof_sheet.geometry import estimate_skew, ink_mask
+
+        flat = Image.new("L", (1000, 400), 255)
+        d_flat = ImageDraw.Draw(flat)
+        for i in range(5):
+            d_flat.line((50, 150 + i * 15, 950, 150 + i * 15), fill=0, width=2)
+        out_flat, angle_flat = copisteria.deskew_scan_image(flat)
+        self.assertEqual(angle_flat, 0.0)
+        self.assertIs(out_flat, flat)
+
+        tilted = Image.new("L", (1000, 400), 255)
+        d_tilt = ImageDraw.Draw(tilted)
+        shear = math.tan(math.radians(1.5))
+        for i in range(5):
+            y0 = 150 + i * 15
+            d_tilt.line((50, y0, 950, y0 + 900 * shear), fill=0, width=2)
+        leveled, angle = copisteria.deskew_scan_image(tilted)
+        self.assertGreater(abs(angle), 1.0)
+        ink_after, _ = ink_mask(leveled)
+        self.assertEqual(estimate_skew(ink_after), 0.0)
+
+    def test_resolve_omr_jobs_and_partition_shards(self):
+        self.assertEqual(copisteria.resolve_omr_jobs(1, 10), 1)
+        self.assertEqual(copisteria.resolve_omr_jobs(8, 3), 3)
+        self.assertGreaterEqual(copisteria.resolve_omr_jobs("auto", 10), 1)
+        self.assertLessEqual(copisteria.resolve_omr_jobs("auto", 10), 6)
+        with self.assertRaises(ValueError):
+            copisteria.resolve_omr_jobs("0", 5)
+
+        pages = [Path(f"p{i}.png") for i in range(1, 6)]
+        shards = copisteria.partition_page_shards(pages, 2)
+        self.assertEqual(len(shards), 2)
+        self.assertEqual([p.name for p in shards[0]], ["p1.png", "p3.png", "p5.png"])
+        self.assertEqual([p.name for p in shards[1]], ["p2.png", "p4.png"])
+
+    def test_vector_texts_sidecar_keeps_numbers_and_margin_labels_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "score_p01.png"
+            from PIL import ImageDraw
+
+            im = Image.new("L", (1000, 400), 255)
+            d = ImageDraw.Draw(im)
+            for i in range(5):
+                d.line((200, 120 + i * 15, 900, 120 + i * 15), fill=0, width=2)
+            d.line((200, 120, 200, 180), fill=0, width=3)
+            d.line((900, 120, 900, 180), fill=0, width=3)
+            im.save(page)
+            words = [
+                {"text": "Violin", "x0": 10.0, "y0": 30.0, "x1": 40.0, "y1": 40.0},
+                {"text": "8", "x0": 100.0, "y0": 25.0, "x1": 108.0, "y1": 35.0},
+                {"text": "Allegro", "x0": 60.0, "y0": 10.0, "x1": 95.0, "y1": 20.0},
+            ]
+            with patch("scorepipe.producers.pdf.extract_words", return_value=words):
+                copisteria._write_vector_texts_sidecar(Path("score.pdf"), 1, page, 300.0)
+            payload = json.loads(copisteria._texts_sidecar_path(page).read_text(encoding="utf-8"))
+            roles = {(item["text"], item["role"]) for item in payload}
+            self.assertEqual(roles, {("Violin", "label"), ("8", "number")})
+
+    def test_convert_review_flag_runs_review_script_and_records_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = root / "score.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+            pages = root / "pages"
+            pages.mkdir()
+            (pages / "score_p01.musicxml").write_text("<score-partwise/>", encoding="utf-8")
+            outdir = root / "out"
+            recorded: list[list[str]] = []
+
+            def fake_run(cmd, cwd=None, tolerate=False):
+                recorded.append([str(c) for c in cmd])
+                if "scorepipe.cli" in cmd:
+                    out_xml = Path(cmd[cmd.index("-o") + 1])
+                    out_xml.parent.mkdir(parents=True, exist_ok=True)
+                    out_xml.write_text("<score-partwise/>", encoding="utf-8")
+                    rep = Path(cmd[cmd.index("--report") + 1])
+                    rep.write_text("{}", encoding="utf-8")
+                elif any(str(c).endswith("review.py") for c in cmd):
+                    rev_dir = Path(cmd[cmd.index("--outdir") + 1])
+                    rev_dir.mkdir(parents=True, exist_ok=True)
+                    (rev_dir / "review-report.json").write_text(
+                        json.dumps({"ready": True, "verifier": []}),
+                        encoding="utf-8",
+                    )
+                return 0, ""
+
+            with (
+                patch.object(convert_script, "_run", side_effect=fake_run),
+                patch.object(convert_script, "_pdf_pages", return_value=1),
+                patch.object(convert_script, "_find_musescore", return_value=None),
+            ):
+                rc = convert_script.main(
+                    [str(pdf), "--pages", str(pages), "--outdir", str(outdir), "--no-mscz", "--no-pdf", "--review"]
+                )
+            self.assertEqual(rc, 0)
+            manifest = json.loads((outdir / "delivery.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["review_exit"], 0)
+            self.assertEqual(manifest["review_outdir"], str((outdir / "review").resolve()))
+            review_cmds = [c for c in recorded if any(str(part).endswith("review.py") for part in c)]
+            self.assertEqual(len(review_cmds), 1)
+            self.assertIn("--skip-facts", review_cmds[0])
+
+
 if __name__ == "__main__":
     unittest.main()
