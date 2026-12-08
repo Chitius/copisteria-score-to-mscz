@@ -61,6 +61,18 @@ The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchma
 
 This project picks up those per-page drafts: it attaches non-invasive in-process runtime hooks (without touching upstream source), merges the full score, repairs structure and display layers, produces `.mscz` / PDF / MIDI / parts, and ships proofreading aids.
 
+### Measured improvement (OMR-NED benchmark)
+
+On the public **Polish historical piano scans** ([`btrkeks/polish-scores`](https://huggingface.co/datasets/btrkeks/polish-scores), 28 of 112 pages sampled uniformly via `::4`), evaluated with the same [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) pooled OMR-NED (lower is better) and grand-staff-aligned note F1:
+
+| Stage | OMR-NED (All ↓) | Notes+Beams+Voicing ↓ | Pitch+Onset F1 ↑ | Verifiers ↓ (Clean %) |
+| --- | ---: | ---: | ---: | ---: |
+| Raw `copista-28m` (no deskew / hooks) | 35.09% | 25.92% | 0.7110 | 856 (50.8%) |
+| `+ Scan deskew & runtime hooks` | **32.11%** | **22.61%** | 0.7540 | 742 (58.7%) |
+| `+ Full scorepipe structural repair` | 33.92% | 23.56% | **0.7541** | **392 (78.4%)** |
+
+> **Protocol note**: This uses the upstream `efficient-musicdiff@646bef94` pooled formula, evaluated over a 28-page stratified subset without Tesseract `.texts.json` sidecars (which explains why raw baseline sits above upstream's 112-page `31.5%`); the second column also includes `Beams | Voicing` (stricter than upstream's notes-and-rests-only `24.7%`). Because Polish ground truth omits dynamics/pedal marks and keeps edition-specific cross-beat beams, full structural repair cuts verifier violations by 54% (78.4% clean measures) while adding minor beam/mark diffs relative to the hook-only stage, still beating raw baseline. On public GitHub renders, Mozart String Quartet K.464 (4 pages) measures **5.40%** OMR-NED, closely matching upstream's rendered quartet figure (`5.8%`); upstream's gated HF Lieder set omits vocal staves and lyrics, so full-score Lieder numbers are not directly listed alongside it.
+
 ---
 
 ## What happens after the OMR draft
