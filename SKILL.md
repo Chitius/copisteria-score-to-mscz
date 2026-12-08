@@ -6,7 +6,7 @@ description: >
   校对 OMR 输出时使用。覆盖环境配置、逐页 OMR、scorepipe 修复、facts 注入、
   视觉复核和交付。
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Copisteria to MSCZ
