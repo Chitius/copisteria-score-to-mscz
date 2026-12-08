@@ -77,11 +77,11 @@ On the public **Polish historical piano scans** ([`btrkeks/polish-scores`](https
 
 ## What happens after the OMR draft
 
-Below is the demo score, m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML. Both XML files are rendered directly by MuseScore.
+Below is the demo score, `m23–24`, showing the original score, raw upstream `copisteria` MusicXML, and the MusicXML repaired by `scorepipe`. Both XML files are rendered directly by MuseScore.
 
-![Single-system comparison of the original score, the raw OMR MusicXML, and the repaired MusicXML](docs/images/demo-omr-xml.png)
+![Single-system comparison of the original score, raw upstream OMR MusicXML, and repaired MusicXML](docs/images/demo-omr-xml.png)
 
-The repair above is produced entirely by the mechanical pipeline. This excerpt mainly demonstrates **beam grouping and local layout cleanup** — for example the bass line in m16/m18 is re-beamed by beat, the redundant page-boundary clef at the end of m17 is removed, and the slur over m18 is restored.
+The repair above is produced entirely by runtime hooks and the mechanical pipeline. This excerpt highlights **cross-staff fast-beam normalization and voice cleanup**: in the raw draft, the ascending cross-staff 32nd-note arpeggio at the end of m24 shatters into detached flags and fragments left-hand 16th-note beaming; after repair, it becomes a clean three-beam cross-staff arpeggio with clear LH/RH voice separation.
 
 It **never changes pitches on a guess**. Titles, tempo, and supplementary score information can be injected by the agent through evidence-backed facts or constrained patches.
 
