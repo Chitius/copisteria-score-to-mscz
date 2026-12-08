@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-import numpy as np
 from PIL import Image, ImageDraw
 
 from scorepipe.omr_hooks import octaves, spanners, staves, triplets

@@ -68,7 +68,6 @@ def extract_viewer_score_data(
 
     if musicxml_path is not None and Path(musicxml_path).is_file():
         try:
-            from xml.etree import ElementTree
             from ..core.document import Document
 
             doc = Document.load(musicxml_path)
