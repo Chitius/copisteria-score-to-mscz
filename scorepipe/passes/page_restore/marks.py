@@ -97,6 +97,23 @@ def _restore_page_directions(doc: Document, model, direction_tag: str) -> PassRe
                             **entry,
                         }
                     )
+    if direction_tag == "pedal":
+        from ..xml_pedals import normalize_pedal_entries
+
+        normalized_desired: list[dict] = []
+        by_part: dict[str, list[dict]] = {}
+        for entry in desired:
+            by_part.setdefault(entry["part_id"], []).append(entry)
+        for part_entries in by_part.values():
+            part_entries.sort(
+                key=lambda entry: (
+                    entry["measure"],
+                    round(entry["onset"], 4),
+                    0 if entry["type"] in _RELEASE_TYPES else 1,
+                )
+            )
+            normalized_desired.extend(normalize_pedal_entries(part_entries))
+        desired = normalized_desired
     changed = 0
     by_measure: dict[tuple[str, int], list[dict]] = {}
     for entry in desired:

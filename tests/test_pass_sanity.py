@@ -571,6 +571,47 @@ def anchor_octave_shifts():
 STRUCTURAL = {pass_obj.spec.name: pass_obj for pass_obj in STRUCTURAL_PASSES}
 INJECT = {pass_obj.spec.name: pass_obj for pass_obj in INJECT_PASSES}
 
+def tuplet_forwards():
+    # Shape 1: triplet eighth + forward(1/3 beat) + triplet eighth inside tuplet bracket
+    # divisions = 6 -> quarter = 6 ticks, triplet eighth = 2 ticks
+    body = (
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration>'
+        '<voice>1</voice><type>eighth</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+        '<notations><tuplet type="start"/></notations></note>'
+        '<forward><duration>2</duration><voice>1</voice></forward>'
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration>'
+        '<voice>1</voice><type>eighth</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>'
+        '<notations><tuplet type="stop"/></notations></note>'
+        '<note><rest/><duration>18</duration><voice>1</voice><type>half</type><dot/></note>'
+    )
+    return Document(
+        ElementTree.fromstring(
+            PART.format(
+                measures=f'<measure number="1"><attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>{body}</measure>'
+            )
+        )
+    )
+
+
+def pedal_conflicts():
+    # Overlapping pedal starts + unpaired trailing stop on staff 2
+    m1 = (
+        '<direction placement="below"><direction-type><pedal type="start" line="yes"/></direction-type><staff>2</staff></direction>'
+        + note("C", duration=8, staff="2")
+        + '<direction placement="below"><direction-type><pedal type="start" line="yes"/></direction-type><staff>2</staff></direction>'
+        + note("D", duration=8, staff="2")
+        + '<direction placement="below"><direction-type><pedal type="stop" line="yes"/></direction-type><staff>2</staff></direction>'
+        + '<direction placement="below"><direction-type><pedal type="stop" line="yes"/></direction-type><staff>2</staff></direction>'
+    )
+    m2 = (
+        note("E", duration=16, staff="2")
+        + '<direction placement="below"><direction-type><pedal type="stop" line="yes"/></direction-type><staff>2</staff></direction>'
+    )
+    return build(measure(1, m1) + measure(2, m2, time=False))
+
+
 FACTORIES = {
     "dedupe_ties": duplicate_ties,
     "reconcile_tie_slurs": tie_slur_pair,
@@ -587,7 +628,9 @@ FACTORIES = {
     "drop_overflow_duplicates": overflow_duplicate,
     "drop_overflow_rests": overflow_rest,
     "normalize_forward_durations": forward_crash,
+    "convert_tuplet_forwards": tuplet_forwards,
     "normalize_tuplet_rests": tuplet_rest,
+    "dedupe_pedal_directions": pedal_conflicts,
     "normalize_grace_notes": grace_notes,
     "mark_pickup": pickup,
     "pad_empty_staves": empty_staff,
@@ -653,7 +696,9 @@ CONTRACTS = {
     ),
     "drop_overflow_rests": PassContract("drop_overflow_rests", allows_remove_notes=True),
     "normalize_forward_durations": PassContract("normalize_forward_durations", allows_retime=True),
+    "convert_tuplet_forwards": PassContract("convert_tuplet_forwards", allows_add_notes=True),
     "normalize_tuplet_rests": PassContract("normalize_tuplet_rests", allows_retime=True),
+    "dedupe_pedal_directions": PassContract("dedupe_pedal_directions"),
     "normalize_grace_notes": PassContract("normalize_grace_notes"),
     "mark_pickup": PassContract("mark_pickup"),
     "pad_empty_staves": PassContract("pad_empty_staves", allows_add_notes=True, allows_voice_changes=True),

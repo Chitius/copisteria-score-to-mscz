@@ -85,6 +85,7 @@ def _number_part(doc: Document, part, notes: list[str], counters: dict[str, int]
                 continue
             items.append((index, onsets.get(id(direction), 0), order, direction, shift))
 
+    items.sort(key=lambda item: (item[0], item[1], 0 if item[4].get("type") == "stop" else 1, item[2]))
     spans, unpaired = _pair_spans(items, counters)
     counters["spans"] += len(spans)
 

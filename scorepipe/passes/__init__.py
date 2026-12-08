@@ -42,7 +42,15 @@ from .xml_duplicates import DROP_DUPLICATE_NOTES, DropDuplicateNotes
 from .xml_credits import INJECT_CREDITS, ApplyCreditsFacts
 from .xml_empty_staves import PAD_EMPTY_STAVES, PadEmptyStaves
 from .xml_facts import ApplyMarksFacts, INJECT_PASSES, ApplyMetersFacts
-from .xml_forwards import NORMALIZE_FORWARDS, NORMALIZE_TUPLET_RESTS, NormalizeForwardDurations, NormalizeTupletRests
+from .xml_forwards import (
+    CONVERT_TUPLET_FORWARDS,
+    NORMALIZE_FORWARDS,
+    NORMALIZE_TUPLET_RESTS,
+    ConvertTupletForwards,
+    NormalizeForwardDurations,
+    NormalizeTupletRests,
+)
+from .xml_pedals import DEDUPE_PEDAL_DIRECTIONS, DedupePedalDirections
 from .xml_graces import NORMALIZE_GRACES, NormalizeGraceNotes
 from .xml_junk_voices import (
     DROP_JUNK_VOICES,
@@ -92,11 +100,13 @@ STRUCTURAL_PASSES = (
         SLUR_PASS,
         FILL_PASS,
         NORMALIZE_FORWARDS,
+        CONVERT_TUPLET_FORWARDS,
         NORMALIZE_TUPLET_RESTS,
         NORMALIZE_GRACES,
         RESTORE_PAGE_TIES,
         RESTORE_PAGE_SLURS,
         RESTORE_PAGE_PEDALS,
+        DEDUPE_PEDAL_DIRECTIONS,
         RESTORE_PAGE_ARPEGGIOS,
         RESTORE_PAGE_ARTICULATIONS,
         RESTORE_PAGE_WEDGES,
@@ -148,7 +158,11 @@ __all__ = [
     "ReconcileTieSlurs",
     "RestoreBeams",
     "NormalizeForwardDurations",
+    "ConvertTupletForwards",
+    "CONVERT_TUPLET_FORWARDS",
     "NormalizeTupletRests",
+    "DedupePedalDirections",
+    "DEDUPE_PEDAL_DIRECTIONS",
     "RestorePageTies",
     "RestorePageSlurs",
     "RestorePagePedals",
