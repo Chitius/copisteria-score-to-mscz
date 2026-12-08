@@ -724,6 +724,15 @@ def review_sheets(
         }
     pkg.write_priority_list(reports, out_dir, summary)
     if write_html and reports:
+        viewer_xml = None
+        for cand in (title_source, score_path):
+            if cand is not None and Path(cand).suffix.lower() in (".musicxml", ".xml") and Path(cand).is_file():
+                viewer_xml = Path(cand)
+                break
+        if viewer_xml is None and score_path is not None:
+            sibling = Path(score_path).with_suffix(".musicxml")
+            if sibling.is_file():
+                viewer_xml = sibling
         html_path = pkg.write_html_viewer(
             reports,
             out_dir,
@@ -732,6 +741,8 @@ def review_sheets(
             render_mode=active_render_mode,
             printed_offset=printed_offset,
             embed_images=embed_images,
+            musicxml_path=viewer_xml,
+            report_path=report_path,
         )
         if html_path is not None:
             summary["outputs"]["html"] = str(html_path)

@@ -410,7 +410,37 @@ def merge(args: argparse.Namespace) -> int:
 
 
 def draft_marks(args: argparse.Namespace) -> int:
-    """List the printed marks of a vector PDF and what the OMR did with each (a draft, never applied)."""
+    """List the printed marks of a vector PDF (or scan dets under ``--scan``) against ``score.musicxml``."""
+    if getattr(args, "scan", False):
+        if not args.dets_dir:
+            raise ValueError("--scan requires --dets-dir")
+        from scorepipe.scan_draft import draft_scan_symbols
+
+        result = draft_scan_symbols(
+            pdf=Path(args.pdf) if args.pdf else None,
+            pages_dir=Path(args.pages_dir),
+            dets_dir=Path(args.dets_dir),
+            musicxml=Path(args.musicxml),
+            musicxml_dir=args.musicxml_dir,
+            pages=sorted(set(args.page)) if args.page else None,
+            printed_offset=args.printed_offset,
+            min_conf=float(getattr(args, "min_conf", 0.30)),
+            symbols_outdir=getattr(args, "symbols_out", None),
+            patches_out=getattr(args, "patches_out", None),
+        )
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        summary = result["summary"]
+        print(
+            f"scan draft: {summary['total']} symbol(s); verdict {summary['by_verdict']}; "
+            f"kind {summary['by_kind']}; {summary['proposed_patches']} proposed patch(es)"
+        )
+        print(f"report: {output}")
+        if args.patches_out:
+            print(f"patches: {args.patches_out}")
+        return 0
+
     from scorepipe.marks_draft import UNASSIGNED_CREDIT, draft_pages
 
     pdf = Path(args.pdf)
@@ -735,6 +765,25 @@ def main(argv: list[str] | None = None) -> int:
             "never overwritten, and a page with no suggestion gets an empty file so `merge --pages N` "
             "still covers it"
         ),
+    )
+    draft.add_argument(
+        "--scan",
+        action="store_true",
+        help="scan mode: reconcile OMR detections (dets) against score.musicxml instead of a PDF text layer",
+    )
+    draft.add_argument(
+        "--patches-out",
+        help="with --scan: also write proposed patches JSON (dynamic/pedal/wedge/fermata)",
+    )
+    draft.add_argument(
+        "--symbols-out",
+        help="with --scan: directory to write per-page draft-symbols/page-NN.json audit files",
+    )
+    draft.add_argument(
+        "--min-conf",
+        type=float,
+        default=0.30,
+        help="with --scan: minimum detection confidence before marking doubtful (default 0.30)",
     )
     draft.add_argument(
         "--fail-on-low-confidence",

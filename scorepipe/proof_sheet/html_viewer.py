@@ -53,6 +53,125 @@ def _image_ref(path: Path | None, base_dir: Path, *, embed: bool, asset_prefix: 
     return f"{prefix}/{rel}" if prefix else rel
 
 
+_STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def extract_viewer_score_data(
+    musicxml_path: str | Path | None,
+    report_path: str | Path | None = None,
+) -> dict:
+    """Extract compact per-measure notes/meta for WebAudio playback and report diagnostics."""
+    notes_by_measure: dict[str, list[list[float | int]]] = {}
+    tempo_by_measure: dict[str, float] = {}
+    meta_by_measure: dict[str, dict] = {}
+    diagnostics_by_measure: dict[str, list[dict]] = {}
+
+    if musicxml_path is not None and Path(musicxml_path).is_file():
+        try:
+            from xml.etree import ElementTree
+            from ..core.document import Document
+
+            doc = Document.load(musicxml_path)
+            part = next(iter(doc.iter_parts()), (None, None))[1]
+            if part is not None:
+                cur_meter = "4/4"
+                cur_key = 0
+                cur_clefs: dict[str, str] = {}
+                cur_tempo = 100.0
+                for number, measure in enumerate(doc.part_measures(part), start=1):
+                    ts = doc.time_signature(measure)
+                    if ts is not None:
+                        cur_meter = f"{int(round(ts[0]))}/{int(round(ts[1]))}"
+                    fifths_txt = measure.findtext("attributes/key/fifths")
+                    if fifths_txt is not None:
+                        try:
+                            cur_key = int(fifths_txt)
+                        except ValueError:
+                            pass
+                    for clef_el in measure.findall("attributes/clef"):
+                        st_no = clef_el.get("number") or "1"
+                        sign = clef_el.findtext("sign") or "G"
+                        line = clef_el.findtext("line") or ""
+                        cur_clefs[st_no] = f"{sign}{line}"
+                    for sound_el in measure.findall(".//sound"):
+                        t_attr = sound_el.get("tempo")
+                        if t_attr:
+                            try:
+                                val = float(t_attr)
+                                if 20.0 <= val <= 360.0:
+                                    cur_tempo = val
+                            except ValueError:
+                                pass
+                    divisions = doc.effective_divisions(measure, part) or 1.0
+                    events = doc.events(measure, divisions)
+                    m_notes: list[list[float | int]] = []
+                    for ev in events:
+                        if ev.rest:
+                            continue
+                        step = ev.element.findtext("pitch/step")
+                        oct_txt = ev.element.findtext("pitch/octave")
+                        if not step or not oct_txt or step not in _STEP_SEMITONES:
+                            continue
+                        try:
+                            octave = int(oct_txt)
+                            alter = int(float(ev.element.findtext("pitch/alter") or 0))
+                        except ValueError:
+                            continue
+                        midi = (octave + 1) * 12 + _STEP_SEMITONES[step] + alter
+                        if not (21 <= midi <= 108):
+                            continue
+                        staff_num = int(ev.staff) if str(ev.staff).isdigit() else 1
+                        dur_q = max(0.0625, round(float(ev.duration), 3))
+                        m_notes.append([round(float(ev.onset), 3), dur_q, midi, staff_num])
+                    m_key = str(number)
+                    if m_notes:
+                        notes_by_measure[m_key] = m_notes
+                    tempo_by_measure[m_key] = round(cur_tempo, 1)
+                    meta_by_measure[m_key] = {
+                        "meter": cur_meter,
+                        "key": cur_key,
+                        "clefs": dict(sorted(cur_clefs.items())),
+                        "note_count": len(m_notes),
+                    }
+        except Exception:
+            pass
+
+    if report_path is not None and Path(report_path).is_file():
+        try:
+            rep = json.loads(Path(report_path).read_text(encoding="utf-8"))
+            for kind, key in (("verifier", "verifier"), ("advisory", "advisories")):
+                for item in rep.get(key) or []:
+                    if not isinstance(item, dict) or item.get("measure") is None:
+                        continue
+                    m_key = str(int(item["measure"]))
+                    diagnostics_by_measure.setdefault(m_key, []).append(
+                        {
+                            "kind": kind,
+                            "code": str(item.get("code") or kind),
+                            "detail": str(item.get("detail") or ""),
+                        }
+                    )
+            for item in rep.get("inferred_ties") or []:
+                if isinstance(item, dict) and item.get("measure") is not None:
+                    m_key = str(int(item["measure"]))
+                    diagnostics_by_measure.setdefault(m_key, []).append(
+                        {
+                            "kind": "inferred-tie",
+                            "code": "inferred-tie",
+                            "detail": str(item.get("detail") or item.get("note") or ""),
+                        }
+                    )
+        except Exception:
+            pass
+
+    return {
+        "notes_by_measure": notes_by_measure,
+        "tempo_by_measure": tempo_by_measure,
+        "meta_by_measure": meta_by_measure,
+        "diagnostics_by_measure": diagnostics_by_measure,
+    }
+
+
 def _build_viewer_payload(
     reports: Sequence[dict],
     out_dir: Path,
@@ -63,6 +182,8 @@ def _build_viewer_payload(
     printed_offset: int = 0,
     embed_images: bool = False,
     asset_prefix: str = "",
+    musicxml_path: str | Path | None = None,
+    report_path: str | Path | None = None,
 ) -> dict:
     pages_payload: list[dict] = []
     issues_payload: list[dict] = []
@@ -164,6 +285,7 @@ def _build_viewer_payload(
         )
     )
 
+    score_data = extract_viewer_score_data(musicxml_path, report_path)
     return {
         "schema": "scorepipe-review-viewer/v1",
         "title": title or source_name or "Score Proof Viewer",
@@ -177,6 +299,7 @@ def _build_viewer_payload(
         "length_count": sum(1 for item in issues_payload if item["length_issue"]),
         "pages": pages_payload,
         "issues": issues_payload,
+        **score_data,
     }
 
 
@@ -202,6 +325,24 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     --blue: #2563eb;
     --blue-soft: #e8f0fe;
   }
+  html.dark {
+    --bg: #14171c;
+    --panel: #1c2128;
+    --ink: #e6edf3;
+    --muted: #9aa4b2;
+    --border: #30363d;
+    --accent: #14b8a6;
+    --accent-soft: #123331;
+    --red: #f87171;
+    --red-soft: #3b1c1c;
+    --yellow: #fbbf24;
+    --yellow-soft: #3b2f13;
+    --blue: #60a5fa;
+    --blue-soft: #1a2842;
+  }
+  html.dark .issue-row, html.dark .pane, html.dark .wipe-card, html.dark .wipe-box { background: var(--panel); }
+  html.dark .side-foot, html.dark .subbar, html.dark .wipe-labels { background: #181c23; }
+  html.dark .inspector-card { background: #181c23; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 13px; }
   .shell { display: grid; grid-template-rows: 52px 1fr; height: 100vh; overflow: hidden; }
@@ -260,7 +401,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .badge.plain { background: #e5e7eb; color: var(--ink); }
   .issue-meta { color: var(--muted); font-size: 11px; }
   .side-foot { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; background: #faf9f6; }
-  .note-input { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+  .inspector-card { padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; font-size: 11px; display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow-y: auto; }
+  .diag-item { color: var(--muted); line-height: 1.3; }
+  .diag-item strong { color: var(--red); }
+  .note-input { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; background: var(--panel); color: var(--ink); }
   .stage-wrap { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .subbar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -317,6 +461,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <button class="btn" id="btn-prev" title="Previous page (Left)">&larr; Prev</button>
       <button class="btn" id="btn-next" title="Next page (Right)">Next &rarr;</button>
+      <button class="btn" id="btn-play" title="Play active bar (Space)">&#9654; Play Bar</button>
+      <button class="btn" id="btn-play4" title="Play 4 bars (Shift+Space)">&#9654; 4 Bars</button>
+      <button class="btn" id="btn-theme" title="Toggle Dark/Light (D)">Theme</button>
+      <button class="btn" id="btn-copy-cli" title="Copy page_probe triage CLI">Copy CLI</button>
       <button class="btn primary" id="btn-export">Export Triage (0)</button>
     </div>
   </header>
@@ -337,7 +485,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <input type="checkbox" id="mark-active-cb" /> Mark (M)
           </label>
         </div>
-        <input type="text" class="note-input" id="active-bar-note" placeholder="Optional note for this measure..." />
+        <div class="inspector-card" id="inspector-card"></div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" class="note-input" id="active-bar-note" placeholder="Optional note for this measure..." />
+          <button class="btn" id="btn-clear-marks" title="Clear saved marks">Clear</button>
+        </div>
       </div>
     </aside>
 
@@ -346,6 +498,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="subbar">
         <div class="ctrl-group">
           <label><input type="checkbox" id="chk-boxes" checked /> Measure boxes</label>
+          <label>Zoom <input type="range" id="zoom-slider" min="50" max="300" value="100" /><span id="zoom-val">100%</span></label>
+          <label><input type="checkbox" id="chk-loop" /> Loop</label>
+          <label>Tempo <input type="range" id="tempo-slider" min="50" max="150" value="100" /><span id="tempo-val">100%</span></label>
+          <label><input type="checkbox" id="chk-rh" checked /> RH</label>
+          <label><input type="checkbox" id="chk-lh" checked /> LH</label>
           <label id="wipe-ctrl-wrap" style="display:none;">
             Wipe <input type="range" id="wipe-slider" min="0" max="100" value="50" />
             <span id="wipe-val">50%</span>
@@ -356,6 +513,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
               <option value="curtain">Curtain Split</option>
               <option value="opacity">Opacity Blend</option>
               <option value="diff">Red / Cyan Overlay</option>
+              <option value="blink">Blink (550ms)</option>
             </select>
           </label>
           <label id="pad-ctrl-wrap" style="display:none;">
@@ -364,7 +522,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           </label>
         </div>
         <div class="ctrl-group" style="color:var(--muted); font-size:11px;">
-          Keys: 1/2/3 mode &middot; &larr;/&rarr; page &middot; [/] next issue &middot; M mark bar
+          Keys: 1/2/3 mode &middot; Space play &middot; B blink &middot; +/- zoom &middot; D theme &middot; [/] next issue &middot; M mark
         </div>
       </div>
       <div class="stage" id="stage"></div>
@@ -385,9 +543,40 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     wipePct: 50,
     wipeStyle: "curtain",
     measurePad: 44,
+    zoomPct: 100,
+    tempoPct: 100,
+    loopBar: false,
+    playRH: true,
+    playLH: true,
+    blinkTimer: null,
+    audioCtx: null,
+    isPlaying: false,
+    playTimers: [],
     marked: new Map(), // measure -> {measure, page, reasons, note}
     imgCache: new Map(),
   };
+
+  const STORAGE_KEY = `scorepipe_viewer_${DATA.title || ""}_${DATA.page_count || 0}_${DATA.source || ""}`;
+
+  function saveMarksToStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(state.marked.values())));
+    } catch (_e) {}
+  }
+
+  function loadMarksFromStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        arr.forEach((m) => {
+          if (m && typeof m.measure === "number") state.marked.set(m.measure, m);
+        });
+      }
+    } catch (_e) {}
+  }
+  loadMarksFromStorage();
 
   const els = {
     title: document.getElementById("doc-title"),
@@ -399,8 +588,21 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     warnBanner: document.getElementById("warn-banner"),
     btnPrev: document.getElementById("btn-prev"),
     btnNext: document.getElementById("btn-next"),
+    btnPlay: document.getElementById("btn-play"),
+    btnPlay4: document.getElementById("btn-play4"),
+    btnTheme: document.getElementById("btn-theme"),
+    btnCopyCli: document.getElementById("btn-copy-cli"),
+    btnClearMarks: document.getElementById("btn-clear-marks"),
     btnExport: document.getElementById("btn-export"),
     chkBoxes: document.getElementById("chk-boxes"),
+    zoomSlider: document.getElementById("zoom-slider"),
+    zoomVal: document.getElementById("zoom-val"),
+    chkLoop: document.getElementById("chk-loop"),
+    tempoSlider: document.getElementById("tempo-slider"),
+    tempoVal: document.getElementById("tempo-val"),
+    chkRH: document.getElementById("chk-rh"),
+    chkLH: document.getElementById("chk-lh"),
+    inspectorCard: document.getElementById("inspector-card"),
     wipeCtrl: document.getElementById("wipe-ctrl-wrap"),
     blendCtrl: document.getElementById("blend-ctrl-wrap"),
     padCtrl: document.getElementById("pad-ctrl-wrap"),
@@ -465,6 +667,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     } else {
       state.marked.delete(measure);
     }
+    saveMarksToStorage();
     updateExportButton();
     renderFilters();
     renderIssueList();
@@ -592,6 +795,22 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     els.markActiveCb.checked = Boolean(entry);
     els.activeBarNote.disabled = false;
     els.activeBarNote.value = entry ? entry.note : "";
+    const mKey = String(state.activeMeasure);
+    const meta = (DATA.meta_by_measure || {})[mKey];
+    const diags = (DATA.diagnostics_by_measure || {})[mKey] || [];
+    let htmlParts = [];
+    if (meta) {
+      const clefs = Object.entries(meta.clefs || {}).map(([s, c]) => `S${s}:${c}`).join(" ");
+      htmlParts.push(`<div><strong>${meta.meter || "4/4"}</strong> &middot; key ${meta.key} &middot; ${clefs || "G2"} &middot; ${meta.note_count} note(s)</div>`);
+    }
+    if (diags.length) {
+      diags.forEach((d) => {
+        htmlParts.push(`<div class="diag-item"><strong>[${d.kind}:${d.code}]</strong> ${d.detail}</div>`);
+      });
+    } else {
+      htmlParts.push(`<div class="diag-item">No verifier/advisory alerts for this measure.</div>`);
+    }
+    els.inspectorCard.innerHTML = htmlParts.join("");
   }
 
   function selectMeasure(measure) {
@@ -665,6 +884,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   function applyWipeVisual(topWrap, handle, pct) {
     els.wipeSlider.value = String(pct);
     els.wipeVal.textContent = `${pct}%`;
+    if (state.blinkTimer) {
+      clearInterval(state.blinkTimer);
+      state.blinkTimer = null;
+    }
     if (state.wipeStyle === "curtain") {
       topWrap.style.width = `${pct}%`;
       topWrap.style.opacity = "1";
@@ -678,6 +901,17 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       topWrap.style.mixBlendMode = "normal";
       topWrap.style.filter = "none";
       handle.style.display = "none";
+    } else if (state.wipeStyle === "blink") {
+      topWrap.style.width = "100%";
+      topWrap.style.mixBlendMode = "normal";
+      topWrap.style.filter = "none";
+      handle.style.display = "none";
+      let showTop = true;
+      topWrap.style.opacity = "1";
+      state.blinkTimer = setInterval(() => {
+        showTop = !showTop;
+        topWrap.style.opacity = showTop ? "1" : "0";
+      }, 550);
     } else {
       topWrap.style.width = "100%";
       topWrap.style.opacity = String(Math.max(0.15, pct / 100));
@@ -831,7 +1065,97 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     );
   }
 
+  function applyZoom() {
+    els.zoomSlider.value = String(state.zoomPct);
+    els.zoomVal.textContent = `${state.zoomPct}%`;
+    const scale = state.zoomPct / 100.0;
+    const child = els.stage.firstElementChild;
+    if (child) {
+      child.style.transform = scale === 1.0 ? "" : `scale(${scale})`;
+      child.style.transformOrigin = "top center";
+    }
+  }
+
+  function stopPlayback() {
+    state.isPlaying = false;
+    state.playTimers.forEach((id) => clearTimeout(id));
+    state.playTimers = [];
+    if (els.btnPlay) els.btnPlay.textContent = "\u25b6 Play Bar";
+    if (els.btnPlay4) els.btnPlay4.textContent = "\u25b6 4 Bars";
+  }
+
+  function playPianoNote(ctx, midi, when, durSec) {
+    const freq = 440.0 * Math.pow(2.0, (midi - 69) / 12.0);
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, when);
+    master.gain.linearRampToValueAtTime(0.16, when + 0.012);
+    master.gain.exponentialRampToValueAtTime(0.03, when + Math.min(durSec, 0.45));
+    master.gain.exponentialRampToValueAtTime(0.0001, when + durSec + 0.08);
+    master.connect(ctx.destination);
+
+    [1, 2, 3].forEach((mult, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq * mult, when);
+      g.gain.value = idx === 0 ? 0.72 : (idx === 1 ? 0.22 : 0.08);
+      osc.connect(g);
+      g.connect(master);
+      osc.start(when);
+      osc.stop(when + durSec + 0.1);
+    });
+  }
+
+  function playMeasures(count) {
+    if (state.isPlaying) {
+      stopPlayback();
+      return;
+    }
+    if (state.activeMeasure == null) return;
+    const notesMap = DATA.notes_by_measure || {};
+    const tempoMap = DATA.tempo_by_measure || {};
+    const metaMap = DATA.meta_by_measure || {};
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!state.audioCtx) state.audioCtx = new AudioCtx();
+    if (state.audioCtx.state === "suspended") state.audioCtx.resume();
+
+    const ctx = state.audioCtx;
+    state.isPlaying = true;
+    if (count === 1 && els.btnPlay) els.btnPlay.textContent = "\u25a0 Stop";
+    if (count > 1 && els.btnPlay4) els.btnPlay4.textContent = "\u25a0 Stop";
+
+    let t = ctx.currentTime + 0.05;
+    const startM = state.activeMeasure;
+    for (let offset = 0; offset < count; offset++) {
+      const mKey = String(startM + offset);
+      const bpm = (tempoMap[mKey] || 100.0) * (state.tempoPct / 100.0);
+      const secPerQ = 60.0 / Math.max(20.0, bpm);
+      const meta = metaMap[mKey] || {};
+      const parts = String(meta.meter || "4/4").split("/");
+      const barQ = parts.length === 2 ? (Number(parts[0]) * 4.0) / (Number(parts[1]) || 4) : 4.0;
+      const mNotes = notesMap[mKey] || [];
+      mNotes.forEach(([onQ, durQ, midi, staff]) => {
+        if (staff === 1 && !state.playRH) return;
+        if (staff === 2 && !state.playLH) return;
+        playPianoNote(ctx, midi, t + onQ * secPerQ, Math.max(0.08, durQ * secPerQ));
+      });
+      t += barQ * secPerQ;
+    }
+    const totalMs = Math.max(150, (t - ctx.currentTime) * 1000);
+    const tid = setTimeout(() => {
+      const shouldLoop = state.isPlaying && state.loopBar && count === 1;
+      stopPlayback();
+      if (shouldLoop) playMeasures(1);
+    }, totalMs);
+    state.playTimers.push(tid);
+  }
+
   function renderStage() {
+    if (state.blinkTimer) {
+      clearInterval(state.blinkTimer);
+      state.blinkTimer = null;
+    }
     const page = DATA.pages[state.pageIndex];
     els.stage.innerHTML = "";
     const isWipe = state.mode === "wipe" || state.mode === "measure";
@@ -852,6 +1176,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     if (state.mode === "side") renderSideMode(page);
     else if (state.mode === "wipe") renderWipeMode(page);
     else renderMeasureMode(page);
+    applyZoom();
   }
 
   function setMode(mode) {
@@ -877,6 +1202,32 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     if (state.pageIndex < DATA.pages.length - 1) { state.pageIndex++; els.pageSelect.value = String(state.pageIndex); renderIssueList(); renderStage(); }
   };
   els.chkBoxes.onchange = () => { state.showBoxes = els.chkBoxes.checked; renderStage(); };
+  els.zoomSlider.oninput = () => { state.zoomPct = Number(els.zoomSlider.value); applyZoom(); };
+  els.chkLoop.onchange = () => { state.loopBar = els.chkLoop.checked; };
+  els.tempoSlider.oninput = () => { state.tempoPct = Number(els.tempoSlider.value); els.tempoVal.textContent = `${state.tempoPct}%`; };
+  els.chkRH.onchange = () => { state.playRH = els.chkRH.checked; };
+  els.chkLH.onchange = () => { state.playLH = els.chkLH.checked; };
+  els.btnPlay.onclick = () => playMeasures(1);
+  els.btnPlay4.onclick = () => playMeasures(4);
+  els.btnTheme.onclick = () => document.documentElement.classList.toggle("dark");
+  els.btnClearMarks.onclick = () => {
+    state.marked.clear();
+    saveMarksToStorage();
+    updateExportButton();
+    renderFilters();
+    renderIssueList();
+    syncActiveInspector();
+  };
+  els.btnCopyCli.onclick = () => {
+    const list = Array.from(state.marked.keys()).sort((a, b) => a - b);
+    const arg = list.length ? list.join(",") : (state.activeMeasure != null ? String(state.activeMeasure) : "1");
+    const cmd = `python scripts/page_probe.py triage --measures ${arg} -o review/triage`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cmd);
+      els.btnCopyCli.textContent = "Copied!";
+      setTimeout(() => { els.btnCopyCli.textContent = "Copy CLI"; }, 1200);
+    }
+  };
   els.wipeStyle.onchange = () => { state.wipeStyle = els.wipeStyle.value; renderStage(); };
   els.padSlider.oninput = () => { state.measurePad = Number(els.padSlider.value); if (state.mode === "measure") renderStage(); };
   els.markActiveCb.onchange = () => { if (state.activeMeasure != null) toggleMark(state.activeMeasure, els.markActiveCb.checked); };
@@ -884,6 +1235,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     if (state.activeMeasure == null) return;
     if (!state.marked.has(state.activeMeasure)) toggleMark(state.activeMeasure, true);
     state.marked.get(state.activeMeasure).note = els.activeBarNote.value;
+    saveMarksToStorage();
   };
   els.btnExport.onclick = () => {
     const payload = {
@@ -906,6 +1258,17 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     if (e.key === "1") setMode("side");
     else if (e.key === "2") setMode("wipe");
     else if (e.key === "3") setMode("measure");
+    else if (e.key === " ") { e.preventDefault(); playMeasures(e.shiftKey ? 4 : 1); }
+    else if (e.key.toLowerCase() === "b") {
+      state.wipeStyle = state.wipeStyle === "blink" ? "curtain" : "blink";
+      els.wipeStyle.value = state.wipeStyle;
+      if (state.mode === "side") setMode("wipe");
+      else renderStage();
+    }
+    else if (e.key.toLowerCase() === "d") document.documentElement.classList.toggle("dark");
+    else if (e.key === "=" || e.key === "+") { state.zoomPct = Math.min(300, state.zoomPct + 25); applyZoom(); }
+    else if (e.key === "-") { state.zoomPct = Math.max(50, state.zoomPct - 25); applyZoom(); }
+    else if (e.key === "0") { state.zoomPct = 100; applyZoom(); }
     else if (e.key === "ArrowLeft") els.btnPrev.click();
     else if (e.key === "ArrowRight") els.btnNext.click();
     else if (e.key.toLowerCase() === "m" && state.activeMeasure != null) toggleMark(state.activeMeasure);
@@ -941,6 +1304,8 @@ def write_html_viewer(
     printed_offset: int = 0,
     embed_images: bool = False,
     asset_prefix: str = "",
+    musicxml_path: str | Path | None = None,
+    report_path: str | Path | None = None,
 ) -> Path | None:
     """Write an offline interactive HTML proof viewer for ``reports``."""
     if not reports:
@@ -957,6 +1322,8 @@ def write_html_viewer(
         printed_offset=printed_offset,
         embed_images=embed_images,
         asset_prefix=asset_prefix,
+        musicxml_path=musicxml_path,
+        report_path=report_path,
     )
     safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     safe_title = html.escape(str(payload["title"]))

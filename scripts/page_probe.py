@@ -90,6 +90,7 @@ from scorepipe.notation_probe import (  # noqa: E402
 from scorepipe.page_layout import dump, place_word  # noqa: E402
 from scorepipe.producers.pdf import extract_words  # noqa: E402
 from scorepipe.review_excerpt import extract_review_excerpt, page_measure_ranges, sha256_file  # noqa: E402
+from scorepipe.text_strips import render_text_strips  # noqa: E402
 from scorepipe.notehead_audit import audit_pdf_noteheads  # noqa: E402
 from scorepipe.triage import build_triage_packets, parse_measure_list  # noqa: E402
 from scorepipe.vector_spans import probe_pdf  # noqa: E402
@@ -1801,6 +1802,22 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_text_strips(args: argparse.Namespace) -> int:
+    image_path = _resolve_page_image(args)
+    result = render_text_strips(
+        image_path,
+        args.output,
+        dpi=args.dpi,
+        zoom=args.zoom,
+        json_out=args.json_out,
+    )
+    print(
+        f"wrote {result['out']} ({result['strip_count']} strip(s), "
+        f"{result['systems']} system(s), aligned={result['aligned_to_staves']})"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = NoAbbrevArgumentParser(
         description=(
@@ -2361,6 +2378,16 @@ def main(argv: list[str] | None = None) -> int:
     p_rescan.add_argument("--json", action="store_true", help="print report as JSON")
     p_rescan.add_argument("-o", "--output", help="write output to file instead of stdout")
     p_rescan.set_defaults(func=_cmd_rescan)
+
+    p_strips = sub.add_parser(
+        "text-strips",
+        help="build a zoomed contact sheet of candidate text bands (above/between/below staves)",
+    )
+    _add_page_source_args(p_strips)
+    p_strips.add_argument("--zoom", type=float, default=2.5, help="zoom factor for strips (default 2.5)")
+    p_strips.add_argument("-o", "--output", required=True, help="output contact-sheet PNG path")
+    p_strips.add_argument("--json", dest="json_out", help="optional JSON metadata output path")
+    p_strips.set_defaults(func=_cmd_text_strips)
 
     argv = list(sys.argv[1:] if argv is None else argv)
     run_dir = _take_run_argument(argv)

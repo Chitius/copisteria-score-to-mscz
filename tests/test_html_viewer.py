@@ -159,3 +159,54 @@ def test_write_html_viewer_embed_images_and_script_escape():
 def test_write_html_viewer_handles_empty_reports():
     with tempfile.TemporaryDirectory() as tmp:
         assert write_html_viewer([], Path(tmp)) is None
+
+
+def test_write_html_viewer_embeds_playback_notes_and_diagnostics():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out_dir = root / "review" / "sheets"
+        out_dir.mkdir(parents=True)
+        report = _sample_report(out_dir)
+
+        xml_path = root / "score.musicxml"
+        xml_path.write_text(
+            """<score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>P1</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+                  <sound tempo="120"/>
+                  <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+                  <note><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+                </measure>
+              </part>
+            </score-partwise>""",
+            encoding="utf-8",
+        )
+        rep_path = root / "review-report.json"
+        rep_path.write_text(
+            json.dumps(
+                {
+                    "verifier": [{"code": "tuplet-structure", "measure": 1, "detail": "sample detail"}],
+                    "advisories": [],
+                    "inferred_ties": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        html_path = write_html_viewer(
+            [report],
+            out_dir,
+            musicxml_path=xml_path,
+            report_path=rep_path,
+        )
+        assert html_path is not None
+        text = html_path.read_text(encoding="utf-8")
+        assert "playPianoNote" in text
+        assert "btn-play" in text
+        assert "zoom-slider" in text
+        assert 'value="blink"' in text
+        payload = _extract_embedded_json(text)
+        assert payload["tempo_by_measure"]["1"] == 120.0
+        assert payload["notes_by_measure"]["1"] == [[0.0, 2.0, 60, 1], [2.0, 2.0, 64, 1]]
+        assert payload["diagnostics_by_measure"]["1"][0]["code"] == "tuplet-structure"
