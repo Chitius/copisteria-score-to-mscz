@@ -170,7 +170,13 @@ def printed_ottavas(report: dict) -> list[dict]:
             continue
         line = span.get("line")
         if isinstance(line, (list, tuple)) and len(line) == 3:
-            anchors.append({"line": [float(v) for v in line], "side": (span.get("extra") or {}).get("side")})
+            anchors.append(
+                {
+                    "line": [float(v) for v in line],
+                    "side": (span.get("extra") or {}).get("side"),
+                    "label": span.get("label"),
+                }
+            )
     for cand in report.get("ottava_candidates") or ():
         if not isinstance(cand, dict):
             continue
@@ -256,6 +262,139 @@ def reconcile_octaves_with_print(
             extended += 1
     _debug("print rule: %d anchor(s), dropped %d, extended %d", len(anchors), dropped, extended)
     return dropped, extended
+
+
+_SYNTHETIC_OTTAVA_CLASS = {
+    ("8", "above"): "octave_8a",
+    ("8", "below"): "octave_8b",
+    ("15", "above"): "octave_15a",
+    ("15", "below"): "octave_15b",
+}
+
+
+class _SyntheticSymbol:
+    """Minimal symbol node compatible with ``copisteria.front.Sym`` and ``write._attach``."""
+
+    def __init__(
+        self,
+        *,
+        i: int,
+        cls: str,
+        fam: str,
+        staff: int,
+        bar: int,
+        box: tuple[float, float, float, float],
+        p: float = 0.99,
+    ) -> None:
+        self.i = i
+        self.cls = cls
+        self.fam = fam
+        self.staff = staff
+        self.bar = bar
+        self.box = box
+        self.cx = 0.5 * (box[0] + box[2])
+        self.cy = 0.5 * (box[1] + box[3])
+        self.p = p
+        self.attrs: dict[str, str] = {}
+        self.attr_p: dict[str, float] = {}
+
+
+def synthesize_printed_ottavas(
+    rd: Any,
+    anchors: list[dict] | None,
+    dpi: float,
+    *,
+    x_tolerance: float = ANCHOR_X_TOLERANCE,
+    y_tolerance: float = ANCHOR_Y_TOLERANCE,
+) -> int:
+    """Synthesize ``octave_*`` symbols for decoded vector brackets missed by the image detector.
+
+    Only anchors with an explicit decoded numeral (``label`` in ``"8"`` / ``"15"``) and known
+    staff side (``"above"`` / ``"below"``) are synthesized, so undecodable candidates never guess
+    a transposition direction.
+    """
+    if not anchors or not dpi or dpi <= 0:
+        return 0
+    lay = getattr(rd, "layout", None)
+    tok = getattr(rd, "tok", None)
+    if lay is None or not isinstance(tok, dict):
+        return 0
+    staves = getattr(lay, "staves", None) or []
+    syms = getattr(lay, "syms", None)
+    if not staves or syms is None:
+        return 0
+
+    existing_boxes = [
+        getattr(symbol, "box", None)
+        for symbol, _ in _octave_records(rd)
+        if isinstance(getattr(symbol, "box", None), (list, tuple)) and len(symbol.box) == 4
+    ]
+    next_id = max(
+        [int(getattr(s, "i", -1)) for s in syms] + [int(k) for k in tok if isinstance(k, int)] + [-1]
+    ) + 1
+    px_scale = dpi / 72.0
+    added = 0
+
+    for anchor in anchors:
+        label = str(anchor.get("label") or "").strip()
+        side = str(anchor.get("side") or "").strip().lower()
+        cls_name = _SYNTHETIC_OTTAVA_CLASS.get((label, side))
+        line = anchor.get("line") or ()
+        if cls_name is None or len(line) != 3:
+            continue
+        ax0, ax1, ay = (float(v) for v in line)
+        if ax1 <= ax0:
+            continue
+        if any(
+            _printed_bracket(box, dpi, [anchor], x_tolerance, y_tolerance) is not None
+            for box in existing_boxes
+        ):
+            continue
+
+        x0_px = ax0 * px_scale
+        x1_px = ax1 * px_scale
+        ay_px = ay * px_scale
+        best_staff = -1
+        best_gap = float("inf")
+        for k, staff in enumerate(staves):
+            sp = max(1.0, float(getattr(staff, "sp", 10.0)))
+            st_x0 = float(getattr(staff, "x0", 0.0))
+            st_x1 = float(getattr(staff, "x1", 0.0))
+            if x1_px < st_x0 - 2.0 * sp or x0_px > st_x1 + 2.0 * sp:
+                continue
+            st_y0 = float(getattr(staff, "y0", 0.0))
+            st_y1 = float(getattr(staff, "y1", 0.0))
+            if side == "above" and st_y0 >= ay_px - 0.5 * sp:
+                gap = (st_y0 - ay_px) / sp
+            elif side == "below" and st_y1 <= ay_px + 0.5 * sp:
+                gap = (ay_px - st_y1) / sp
+            else:
+                continue
+            if gap <= 8.0 and gap < best_gap:
+                best_gap = gap
+                best_staff = k
+
+        if best_staff < 0:
+            continue
+        sp = max(1.0, float(getattr(staves[best_staff], "sp", 10.0)))
+        box = (x0_px, ay_px - 0.35 * sp, x1_px, ay_px + 0.35 * sp)
+        sym = _SyntheticSymbol(
+            i=next_id,
+            cls=cls_name,
+            fam="octave",
+            staff=best_staff,
+            bar=0,
+            box=box,
+            p=0.99,
+        )
+        syms.append(sym)
+        tok[next_id] = {"real": {"v": 1, "p": 0.99}, "cls": {"v": cls_name, "p": 0.99}}
+        existing_boxes.append(box)
+        next_id += 1
+        added += 1
+
+    _debug("print rule: synthesized %d missed vector ottava(s)", added)
+    return added
 
 
 def sidecar_path(page: str | Path) -> Path:

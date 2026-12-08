@@ -53,6 +53,12 @@ from .octaves import (
     load_printed_ottavas,
     printed_ottavas,
     reconcile_octaves_with_print,
+    synthesize_printed_ottavas,
+)
+from .spanners import (
+    dedupe_octave_spanners,
+    dedupe_pedal_spanners,
+    wrap_chop_preserve_spanners,
 )
 from . import staves
 
@@ -149,6 +155,8 @@ def install_hooks() -> dict[str, bool]:
         )
 
     if hasattr(write, "write"):
+        if hasattr(write, "_chop"):
+            write._chop = wrap_chop_preserve_spanners(write._chop)
         orig_write = write.write
 
         def _hooked_write(rd, *args, **kwargs):
@@ -157,11 +165,18 @@ def install_hooks() -> dict[str, bool]:
             texts = kwargs.get("texts")
             if texts is None and args:
                 texts = args[0]
+            image = kwargs.get("image")
+            if image is None and len(args) >= 3:
+                image = args[2]
+            staves.recover_missing_grand_staff_braces(rd, image)
             fix_text_line_octaves(rd, texts)
             page = _page_image()
             if page:
                 anchors, dpi = load_printed_ottavas(page)
                 reconcile_octaves_with_print(rd, anchors, dpi)
+                synthesize_printed_ottavas(rd, anchors, dpi)
+            dedupe_octave_spanners(rd)
+            dedupe_pedal_spanners(rd)
             xml = orig_write(rd, *args, **kwargs)
             fast_run_measures = getattr(rd, "_omr_fast_run_measures", None)
             if fast_run_measures:

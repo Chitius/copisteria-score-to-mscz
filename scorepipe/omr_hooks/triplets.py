@@ -54,8 +54,15 @@ def _pick_free_voice(
     return 2 if busy_v1 else 1
 
 
-def _already_clean_triplet(rd: Any, clusters: list[list[Any]]) -> bool:
-    if len(clusters) != 3:
+_BEAM_TRIPLET_PARAMS: dict[int, tuple[str, float, float]] = {
+    1: ("note_eighth", 1.0, 1.0 / 3.0),
+    2: ("note_16th", 0.5, 1.0 / 6.0),
+    3: ("note_32nd", 0.25, 1.0 / 12.0),
+}
+
+
+def _already_clean_triplet(rd: Any, clusters: list[list[Any]], note_cls: str, step: float) -> bool:
+    if len(clusters) not in (3, 6):
         return False
     staves = {s.staff for cl in clusters for s in cl}
     if len(staves) != 1:
@@ -73,18 +80,18 @@ def _already_clean_triplet(rd: Any, clusters: list[list[Any]]) -> bool:
     for cl in clusters:
         for s in cl:
             rec = rd.tok[s.i]
-            if (rec.get("cls") or {}).get("v") != "note_eighth":
+            if (rec.get("cls") or {}).get("v") != note_cls:
                 return False
             if (rec.get("tup") or {}).get("v") != "3/2":
                 return False
-    return (
-        abs((float(onsets[1]) - float(onsets[0])) - 1.0 / 3.0) < 0.02
-        and abs((float(onsets[2]) - float(onsets[1])) - 1.0 / 3.0) < 0.02
+    return all(
+        abs((float(onsets[idx + 1]) - float(onsets[idx])) - step) < 0.02
+        for idx in range(len(onsets) - 1)
     )
 
 
 def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec]:
-    """Repair broken 1-bar beamed eighth-note triplets paired with a ``tupletNum``."""
+    """Repair broken 1-, 2-, or 3-bar beamed triplets paired with a ``tupletNum``."""
     if image is None or getattr(rd, "layout", None) is None or getattr(rd, "tok", None) is None:
         return []
     gray = np.asarray(image.convert("L") if hasattr(image, "convert") else image)
@@ -105,8 +112,10 @@ def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec
         if b.cls != "beam" or b.staff < 0 or b.bar < 0:
             continue
         sp = float(lay.staves[b.staff].sp)
-        if count_beam_bars(gray, b.box, sp) != 1:
+        beam_bars = count_beam_bars(gray, b.box, sp)
+        if beam_bars not in _BEAM_TRIPLET_PARAMS:
             continue
+        note_cls, base_span, step = _BEAM_TRIPLET_PARAMS[beam_bars]
         bsys = sys_of_staff.get(b.staff, -1)
         if bsys < 0:
             continue
@@ -143,13 +152,14 @@ def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec
                 clusters[-1].append(s)
             else:
                 clusters.append([s])
-        if len(clusters) not in (2, 3):
+        allowed_counts = (2, 3) if beam_bars == 1 else (3, 6)
+        if len(clusters) not in allowed_counts:
             continue
 
         if not any(((rd.tok[s.i].get("tup") or {}).get("v") or "") == "3/2" for s in attached):
             continue
 
-        if len(clusters) == 3 and _already_clean_triplet(rd, clusters):
+        if len(clusters) in (3, 6) and _already_clean_triplet(rd, clusters, note_cls, step):
             continue
 
         bar_beats = active_bar_beats(rd, b.staff, b.bar)
@@ -161,15 +171,23 @@ def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec
         if not raw_onsets:
             continue
         raw_min = min(raw_onsets)
-        nearest_int = float(int(round(raw_min)))
-        if abs(raw_min - nearest_int) <= 0.2:
-            t_beat = nearest_int
+        group_span = base_span * (2.0 if len(clusters) == 6 else 1.0)
+        if beam_bars == 1:
+            floor_int = float(int(raw_min))
+            if 0.25 <= raw_min - floor_int <= 0.42 and max(raw_onsets) < floor_int + 1.05:
+                t_beat = floor_int
+            else:
+                nearest_int = float(int(round(raw_min)))
+                if abs(raw_min - nearest_int) <= 0.2:
+                    t_beat = nearest_int
+                else:
+                    t_beat = round(raw_min * 2.0) / 2.0
         else:
-            t_beat = round(raw_min * 2.0) / 2.0
-        t_beat = max(0.0, min(t_beat, max(0.0, bar_beats - 1.0)))
+            t_beat = round(raw_min / group_span) * group_span
+        t_beat = max(0.0, min(t_beat, max(0.0, bar_beats - group_span)))
 
-        if len(clusters) == 3:
-            slot_indices = [0, 1, 2]
+        if len(clusters) in (3, 6):
+            slot_indices = list(range(len(clusters)))
         else:
             s0_on = rd.tok[clusters[0][0].i].get("onset")
             s1_on = rd.tok[clusters[1][0].i].get("onset")
@@ -228,14 +246,30 @@ def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec
             and s.i in rd.tok
             and ((rd.tok[s.i].get("grace") or {}).get("v") or "none") == "none"
         ]
-        voice_num = _pick_free_voice(rd, other_notes, target_staff, t_beat, t_beat + 1.0)
+        if len(clusters) == 2:
+            # A complete 3-note triplet whose outer stem missed the beam bbox already has a 3/2
+            # note (or another note under/adjacent to the beam) on the same beat; leave it intact.
+            already_complete = False
+            for s in other_notes:
+                on = rd.tok[s.i].get("onset")
+                if on is None:
+                    continue
+                on_f = float(on)
+                if t_beat - 0.05 <= on_f < t_beat + group_span - 0.05:
+                    tup_v = (rd.tok[s.i].get("tup") or {}).get("v") or "none"
+                    if tup_v == "3/2" or (bx0 - 2.5 * sp <= s.cx <= bx1 + 2.5 * sp):
+                        already_complete = True
+                        break
+            if already_complete:
+                continue
+        voice_num = _pick_free_voice(rd, other_notes, target_staff, t_beat, t_beat + group_span)
 
         for cl, slot in zip(clusters, slot_indices):
-            onset_val = round(t_beat + slot / 3.0, 4)
+            onset_val = round(t_beat + slot * step, 4)
             cl.sort(key=lambda s: s.cy)
             for j, s in enumerate(cl):
                 tok = rd.tok[s.i]
-                tok["cls"] = {**(tok.get("cls") or {}), "v": "note_eighth", "p": 0.99}
+                tok["cls"] = {**(tok.get("cls") or {}), "v": note_cls, "p": 0.99}
                 tok["grace"] = {**(tok.get("grace") or {}), "v": "none", "p": 0.99}
                 tok["tup"] = {**(tok.get("tup") or {}), "v": "3/2", "p": 0.99}
                 if isinstance(tok.get("dots"), dict):
@@ -249,7 +283,7 @@ def normalize_beamed_triplets(rd: Any, image: Any) -> list[IncompleteTripletSpec
                 tok.pop("onset_frac_p", None)
                 tok.pop("tup_p", None)
 
-        if len(clusters) == 2:
+        if len(clusters) == 2 and beam_bars == 1:
             loc = measure_number_for(lay, target_staff, b.bar)
             if loc is not None:
                 incomplete_specs.append(

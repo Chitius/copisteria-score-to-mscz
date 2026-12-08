@@ -183,6 +183,24 @@ def normalize_fast_beamed_runs(
         )
         if len(staves_hit) < 2 and not has_grace and not has_bad_onsets:
             continue
+        if len(staves_hit) < 2 and not has_grace:
+            # Do not flatten mixed-rhythm beams (e.g. tied eighth + 32nd turn) where a slower
+            # note is already read with confident rhythm before faster notes.
+            has_confident_slower = False
+            for idx, cl in enumerate(clusters):
+                rec0 = rd.tok[cl[0].i]
+                cls_d = rec0.get("cls") or {}
+                c_val = cls_d.get("v")
+                c_p = float(cls_d.get("p") or 0.0)
+                if c_val in ("note_eighth", "note_16th") and c_p >= 0.75:
+                    on_cur = rec0.get("onset")
+                    on_nxt = rd.tok[clusters[idx + 1][0].i].get("onset") if idx + 1 < len(clusters) else None
+                    min_gap = 0.24 if c_val == "note_eighth" else 0.12
+                    if on_cur is not None and (on_nxt is None or float(on_nxt) - float(on_cur) >= min_gap):
+                        has_confident_slower = True
+                        break
+            if has_confident_slower:
+                continue
 
         attached_ids = {s.i for s in attached}
         x_first = clusters[0][0].cx
@@ -234,6 +252,8 @@ def normalize_fast_beamed_runs(
         if chosen is None:
             continue
         cls_name, step = chosen
+        if len(staves_hit) < 2 and not has_grace and bars == 3 and len(clusters) <= 8 and cls_name == "note_64th":
+            continue
         total_dur = len(clusters) * step
         origin = t_start if t_start <= 1e-6 else round((t_end - total_dur) * 16) / 16
 
@@ -343,9 +363,12 @@ def split_untyped_rests_xml(xml_text: str, measure_numbers: set[int]) -> str:
                 )
                 if not rests or len(rests) <= 1:
                     continue
+                print_obj = child.get("print-object")
                 pos_idx = list(measure).index(child)
                 measure.remove(child)
                 for offset, piece in enumerate(rests):
+                    if print_obj is not None:
+                        piece.set("print-object", print_obj)
                     measure.insert(pos_idx + offset, piece)
                 changed = True
 

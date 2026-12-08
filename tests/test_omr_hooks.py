@@ -581,6 +581,86 @@ class OmrHooksTest(unittest.TestCase):
         self.assertIn("<type>eighth</type>", split)
         self.assertIn("<dot />", split)
 
+    def test_split_untyped_rests_xml_preserves_print_object_no(self):
+        sample_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part id="P1"><measure number="1"><attributes><divisions>48</divisions></attributes>'
+            '<note print-object="no"><rest/><duration>120</duration><voice>1</voice><staff>1</staff></note>'
+            "</measure></part></score-partwise>"
+        )
+        split = fast_runs.split_untyped_rests_xml(sample_xml, {1})
+        self.assertIn('print-object="no"', split)
+        self.assertEqual(split.count('print-object="no"'), 2)
+
+    def test_fast_runs_preserves_single_staff_32nd_and_mixed_eighth_turn(self):
+        # Single-staff 6-note 32nd arpeggio in 9/16 where raw neighbor onset leaves 0.625 avail beats
+        # must stay note_32nd (not downgrade to note_64th).
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
+        beam_box = (40, 150, 200, 174)
+        beam = _make_sym(1, "beam", "beam", list(beam_box), staff=0, bar=0)
+        note_boxes = [(45 + idx * 24, 96, 57 + idx * 24, 108) for idx in range(6)]
+        notes = [
+            _make_sym(10 + idx, "note_32nd", "note", list(box), staff=0, bar=0)
+            for idx, box in enumerate(note_boxes)
+        ]
+        anchor = _make_sym(20, "note_32nd", "note", [230, 96, 242, 108], staff=0, bar=0)
+        gray = _draw_beam_and_stems(520, 240, beam_box, n_bars=3, note_boxes=note_boxes)
+        tok = {
+            0: {"time": {"v": "9/16", "p": 0.99}},
+            20: {"cls": {"v": "note_32nd", "p": 0.95}, "grace": {"v": "none", "p": 1.0}, "onset": 0.625},
+        }
+        for idx, n in enumerate(notes):
+            tok[n.i] = {
+                "cls": {"v": "note_32nd", "p": 0.95},
+                "grace": {"v": "none", "p": 1.0},
+                "tup": {"v": "none", "p": 1.0},
+                "dots": {"v": 0, "p": 1.0},
+                "voice": {"v": 1, "p": 0.99},
+                "onset": 0.0 if idx < 2 else idx * 0.125,
+            }
+        layout = SimpleNamespace(
+            syms=[bar0, beam, *notes, anchor],
+            staves=[SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(fast_runs.normalize_fast_beamed_runs(rd, gray), 0)
+        self.assertEqual(tok[10]["cls"]["v"], "note_32nd")
+
+        # Single-staff mixed eighth + four 32nd notes sharing a top beam must not flatten the eighth.
+        tok[10]["cls"] = {"v": "note_eighth", "p": 0.96}
+        tok[10]["onset"] = 0.0
+        for idx in range(1, 5):
+            tok[10 + idx]["onset"] = 0.5 + (idx - 1) * 0.125
+        tok[15]["onset"] = 0.5  # noisy onset forces has_bad_onsets=True
+        self.assertEqual(fast_runs.normalize_fast_beamed_runs(rd, gray), 0)
+        self.assertEqual(tok[10]["cls"]["v"], "note_eighth")
+
+    def test_triplets_skips_complete_triplet_with_detached_third_note(self):
+        bar0 = _make_sym(0, "measure", "measure", [0, 60, 400, 124], staff=0, bar=0)
+        beam_box = (80, 140, 180, 150)
+        beam = _make_sym(1, "beam", "beam", list(beam_box), staff=0, bar=0)
+        tnum = _make_sym(2, "tupletNum", "tuplet", [120, 155, 134, 170], staff=0, bar=0)
+        # First note missed stem-to-beam check (no stem drawn), remaining 2 attached.
+        n0 = _make_sym(10, "note_eighth", "note", [50, 96, 62, 108], staff=0, bar=0)
+        n1 = _make_sym(11, "note_eighth", "note", [100, 96, 112, 108], staff=0, bar=0)
+        n2 = _make_sym(12, "note_eighth", "note", [150, 96, 162, 108], staff=0, bar=0)
+        gray = _draw_beam_and_stems(420, 200, beam_box, n_bars=1, note_boxes=[(100, 96, 112, 108), (150, 96, 162, 108)])
+        tok = {
+            0: {"time": {"v": "3/4", "p": 0.99}},
+            10: {"cls": {"v": "note_eighth", "p": 0.99}, "grace": {"v": "none"}, "tup": {"v": "3/2"}, "voice": {"v": 1}, "onset": 0.0},
+            11: {"cls": {"v": "note_eighth", "p": 0.99}, "grace": {"v": "none"}, "tup": {"v": "3/2"}, "voice": {"v": 1}, "onset": 0.3333},
+            12: {"cls": {"v": "note_eighth", "p": 0.99}, "grace": {"v": "none"}, "tup": {"v": "3/2"}, "voice": {"v": 1}, "onset": 0.6667},
+        }
+        layout = SimpleNamespace(
+            syms=[bar0, beam, tnum, n0, n1, n2],
+            staves=[SimpleNamespace(bars=[0], y0=60.0, y1=124.0, sp=16.0)],
+            systems=[SimpleNamespace(staves=[0])],
+        )
+        rd = SimpleNamespace(layout=layout, tok=tok)
+        self.assertEqual(triplets.normalize_beamed_triplets(rd, gray), [])
+        self.assertEqual(tok[11]["voice"]["v"], 1)
+
     def test_adaptive_thresholds_work_on_tinted_scan(self):
         # Simulated yellowed scan: paper background=195, ink=60.
         gray = np.full((140, 200), 195, dtype=np.uint8)

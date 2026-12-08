@@ -186,6 +186,146 @@ def install(front) -> bool:
     return True
 
 
+def _has_inter_staff_barline_ink(mask, st0, st1, syms: list, sp: float) -> bool:
+    """True when interior barlines of ``st0``/``st1`` show vertical ink spanning the inter-staff gap."""
+    import numpy as np
+
+    gap_top = int(round(float(st0.y1)))
+    gap_bot = int(round(float(st1.y0)))
+    if gap_bot <= gap_top + 2:
+        return True
+    height, width = mask.shape
+    y0 = max(0, gap_top + 1)
+    y1 = min(height, gap_bot - 1)
+    if y1 <= y0:
+        return False
+
+    # Use measure boxes / barLine detections on st0/st1 to locate interior barline x columns.
+    cand_xs: list[float] = []
+    for s in syms:
+        fam = getattr(s, "fam", "")
+        cls = str(getattr(s, "cls", ""))
+        if fam == "barLine" or cls == "measure":
+            box = getattr(s, "box", None)
+            if isinstance(box, (list, tuple)) and len(box) == 4:
+                if fam == "barLine":
+                    cand_xs.append(0.5 * (float(box[0]) + float(box[2])))
+                else:
+                    cand_xs.append(float(box[2]))
+    if not cand_xs:
+        return False
+    # Deduplicate nearby x columns within 1 staff space
+    cand_xs.sort()
+    unique_xs: list[float] = []
+    for x in cand_xs:
+        if not unique_xs or x - unique_xs[-1] > sp:
+            unique_xs.append(x)
+    # Exclude far-right margin if needed; check how many interior columns bridge the gap
+    hits = 0
+    checked = 0
+    reach = max(2, int(round(0.35 * sp)))
+    for x in unique_xs:
+        x0 = max(0, int(round(x)) - reach)
+        x1 = min(width, int(round(x)) + reach + 1)
+        if x1 <= x0:
+            continue
+        checked += 1
+        col_ink = np.asarray(mask[y0:y1, x0:x1]).any(axis=1)
+        if float(col_ink.mean()) >= 0.75:
+            hits += 1
+    return checked > 0 and (hits >= 2 or (hits / checked) >= 0.5)
+
+
+def recover_missing_grand_staff_braces(rd, image=None) -> int:
+    """Synthesize a missing ``grpSym_brace`` on 2-staff piano pages whose brace was missed.
+
+    Only fires when the fullest system has exactly 2 staves, zero real brace/bracket symbols exist
+    anywhere on the page, the two staves match keyboard clefs and spacing, and vertical barline ink
+    bridges the inter-staff gap.
+    """
+    lay = getattr(rd, "layout", None)
+    tok = getattr(rd, "tok", None)
+    if lay is None or not isinstance(tok, dict) or image is None:
+        return 0
+    systems = list(getattr(lay, "systems", ()) or ())
+    staves = list(getattr(lay, "staves", ()) or ())
+    syms = list(getattr(lay, "syms", ()) or ())
+    if not systems or not staves:
+        return 0
+    max_staves = max((len(getattr(sy, "staves", ())) for sy in systems), default=0)
+    if max_staves != 2:
+        return 0
+
+    for s in syms:
+        rec = tok.get(getattr(s, "i", -1))
+        if not isinstance(rec, dict):
+            continue
+        if float((rec.get("real") or {}).get("p", 0.0)) < 0.5:
+            continue
+        cls_val = str((rec.get("cls") or {}).get("v") or "")
+        if cls_val in ("grpSym_brace", "grpSym_bracket"):
+            return 0
+
+    tmpl = max(systems, key=lambda sy: len(getattr(sy, "staves", ())))
+    st0_idx, st1_idx = tmpl.staves[0], tmpl.staves[1]
+    if not (0 <= st0_idx < len(staves) and 0 <= st1_idx < len(staves)):
+        return 0
+    st0, st1 = staves[st0_idx], staves[st1_idx]
+    sp = max(1.0, 0.5 * (float(st0.sp) + float(st1.sp)))
+    if (float(st1.y0) - float(st0.y1)) > 14.0 * sp:
+        return 0
+
+    def _first_clef(st) -> str | None:
+        bars = getattr(st, "bars", ()) or ()
+        rec = tok.get(bars[0]) if bars else None
+        if isinstance(rec, dict) and isinstance(rec.get("clef"), dict):
+            return str(rec["clef"].get("v") or "")
+        return None
+
+    c0, c1 = _first_clef(st0), _first_clef(st1)
+    keyboard_clefs = {"G2", "F4", "G2_8a", "G2_8b", "F4_8b", "F4_8a"}
+    if (c0 and c0 not in keyboard_clefs) or (c1 and c1 not in keyboard_clefs):
+        return 0
+
+    try:
+        import numpy as np
+
+        gray = np.asarray(image.convert("L") if hasattr(image, "convert") else image)
+        try:
+            from copisteria import front
+
+            mask = front.ink_mask(gray)
+        except ImportError:
+            from ..core.ink import PAGE_INK
+
+            mask = gray < PAGE_INK
+    except Exception:
+        return 0
+
+    if not _has_inter_staff_barline_ink(mask, st0, st1, syms, sp):
+        return 0
+
+    from .octaves import _SyntheticSymbol
+
+    next_id = max(
+        [int(getattr(s, "i", -1)) for s in syms] + [int(k) for k in tok if isinstance(k, int)] + [-1]
+    ) + 1
+    x0 = max(0.0, float(st0.x0) - 2.0 * sp)
+    x1 = max(x0 + 2.0, float(st0.x0) - 0.5 * sp)
+    brace = _SyntheticSymbol(
+        i=next_id,
+        cls="grpSym_brace",
+        fam="grpSym",
+        staff=st0_idx,
+        bar=0,
+        box=(x0, float(st0.y0), x1, float(st1.y1)),
+        p=0.99,
+    )
+    lay.syms.append(brace)
+    tok[next_id] = {"real": {"v": 1, "p": 0.99}, "cls": {"v": "grpSym_brace", "p": 0.99}}
+    return 1
+
+
 __all__ = [
     "EXTENT_SPACES",
     "EDGE_GAPS",
@@ -195,5 +335,6 @@ __all__ = [
     "StaffLine",
     "install",
     "plan_grid_staves",
+    "recover_missing_grand_staff_braces",
     "restore_dropped_staves",
 ]
