@@ -32,6 +32,11 @@ RUN_DURATION_CANDIDATES: tuple[tuple[str, float], ...] = (
     ("note_64th", 0.0625),
 )
 
+RUN_DURATION_BY_BARS: dict[int, tuple[str, float]] = {
+    3: ("note_32nd", 0.125),
+    4: ("note_64th", 0.0625),
+}
+
 
 def _token_quarter_beats(tok: dict[str, Any]) -> float:
     cls_val = (tok.get("cls") or {}).get("v") or ""
@@ -46,13 +51,13 @@ def _token_quarter_beats(tok: dict[str, Any]) -> float:
 def pick_run_duration(
     cluster_count: int, bars: int, avail_beats: float
 ) -> tuple[str, float] | None:
-    """Choose the largest standard fast-note duration that fits ``cluster_count`` in ``avail_beats``."""
+    """Return the written duration matching ``bars`` when ``cluster_count`` fits ``avail_beats``."""
     if cluster_count <= 0 or bars < 3 or avail_beats <= 0:
         return None
-    nominal = 0.5 / (2 ** (bars - 1))
-    for cls_name, step in RUN_DURATION_CANDIDATES:
-        if step <= nominal + 1e-9 and cluster_count * step <= avail_beats + 1e-9:
-            return cls_name, step
+    candidate = RUN_DURATION_BY_BARS.get(bars, ("note_64th", 0.0625))
+    cls_name, step = candidate
+    if cluster_count * step <= avail_beats + 1e-9:
+        return cls_name, step
     return None
 
 
@@ -252,8 +257,6 @@ def normalize_fast_beamed_runs(
         if chosen is None:
             continue
         cls_name, step = chosen
-        if len(staves_hit) < 2 and not has_grace and bars == 3 and len(clusters) <= 8 and cls_name == "note_64th":
-            continue
         total_dur = len(clusters) * step
         origin = t_start if t_start <= 1e-6 else round((t_end - total_dur) * 16) / 16
 

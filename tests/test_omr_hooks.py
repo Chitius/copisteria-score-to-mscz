@@ -85,13 +85,16 @@ class OmrHooksTest(unittest.TestCase):
         self.assertEqual(
             fast_runs.pick_run_duration(8, bars=3, avail_beats=1.0), ("note_32nd", 0.125)
         )
-        self.assertEqual(
-            fast_runs.pick_run_duration(11, bars=3, avail_beats=1.0), ("note_64th", 0.0625)
-        )
+        # Never downgrade 3-beam notes to 64th when the window cannot hold them as 32nds.
+        self.assertIsNone(fast_runs.pick_run_duration(9, bars=3, avail_beats=1.0))
+        self.assertIsNone(fast_runs.pick_run_duration(11, bars=3, avail_beats=1.0))
         self.assertEqual(
             fast_runs.pick_run_duration(8, bars=4, avail_beats=1.0), ("note_64th", 0.0625)
         )
-        self.assertIsNone(fast_runs.pick_run_duration(20, bars=3, avail_beats=1.0))
+        self.assertEqual(
+            fast_runs.pick_run_duration(11, bars=4, avail_beats=1.0), ("note_64th", 0.0625)
+        )
+        self.assertIsNone(fast_runs.pick_run_duration(20, bars=4, avail_beats=1.0))
         self.assertIsNone(fast_runs.pick_run_duration(6, bars=2, avail_beats=2.0))
 
     def test_count_beam_bars_ignores_thin_staff_lines(self):
@@ -200,7 +203,7 @@ class OmrHooksTest(unittest.TestCase):
     def test_normalize_fast_beamed_runs_fixes_cross_staff_run(self):
         bar0 = _make_sym(0, "measure", "measure", [0, 60, 500, 124], staff=0, bar=0)
         bar1 = _make_sym(1, "measure", "measure", [0, 220, 500, 284], staff=1, bar=0)
-        beam_box = (120, 150, 360, 176)
+        beam_box = (120, 150, 360, 180)
         beam = _make_sym(2, "beam", "beam", list(beam_box), staff=0, bar=0)
 
         note_boxes = []
@@ -220,7 +223,8 @@ class OmrHooksTest(unittest.TestCase):
         prev_note = _make_sym(30, "note_eighth", "note", [60, 250, 74, 264], staff=1, bar=0)
         next_note = _make_sym(31, "note_eighth", "note", [410, 70, 424, 84], staff=0, bar=0)
 
-        gray = _draw_beam_and_stems(520, 320, beam_box, n_bars=3, note_boxes=note_boxes)
+        gray_3 = _draw_beam_and_stems(520, 320, (120, 150, 360, 174), n_bars=3, note_boxes=note_boxes)
+        gray = _draw_beam_and_stems(520, 320, beam_box, n_bars=4, note_boxes=note_boxes)
 
         syms = [bar0, bar1, beam, *notes, prev_note, next_note]
         tok = {
@@ -264,6 +268,9 @@ class OmrHooksTest(unittest.TestCase):
             systems=[SimpleNamespace(staves=[0, 1])],
         )
         rd = SimpleNamespace(layout=layout, tok=tok)
+
+        # A 3-beam 11-note group cannot fit in 1.0 beat as 32nds and must stay untouched.
+        self.assertEqual(fast_runs.normalize_fast_beamed_runs(rd, gray_3), 0)
 
         changed = fast_runs.normalize_fast_beamed_runs(rd, gray)
         self.assertEqual(changed, 1)
