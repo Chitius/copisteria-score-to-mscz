@@ -111,10 +111,75 @@ def dedupe_pedal_spanners(rd: Any) -> int:
 
 
 _CLOSABLE_POST_KINDS = frozenset({"dashes_stop", "octave", "pedal"})
+_STAFF_PRE_KINDS = frozenset({"octave", "pedal", "words_dashes"})
+_STAFF_POST_KINDS = frozenset({"octave", "pedal", "dashes_stop"})
+
+
+def anchor_staff_spanners_to_primary_voice(built: list) -> int:
+    """Move staff-level direction spanners from secondary voices onto the primary voice.
+
+    ``write._attach`` places staff-level spanners (``octave``, ``pedal``, ``words_dashes``) on
+    the first/last note across all voices.  When a spanner's start lands on voice 2 and its stop
+    lands on voice 1 in the same measure, MusicXML emits ``stop`` before ``start`` because voice 1
+    is serialized before ``<backup>``.  Re-anchoring those directions onto the nearest note of the
+    bar's primary voice keeps document order valid.
+    """
+    moved = 0
+    for measures in built or ():
+        for measure in measures:
+            for st in measure.get("staves") or ():
+                if st is None:
+                    continue
+                voices = sorted((st.get("voices") or {}).items())
+                if len(voices) < 2:
+                    continue
+                v0_notes = [e for e in voices[0][1] if getattr(e, "kind", None) == "note"]
+                if not v0_notes:
+                    continue
+                for _voice, evs in voices[1:]:
+                    for ev in evs:
+                        ex = float(getattr(ev, "x", 0.0))
+                        pre = getattr(ev, "pre", None)
+                        if pre:
+                            keep_pre = []
+                            for item in pre:
+                                if isinstance(item, tuple) and item and item[0] in _STAFF_PRE_KINDS:
+                                    tgt = min(v0_notes, key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex))
+                                    tgt.pre.append(item)
+                                    moved += 1
+                                else:
+                                    keep_pre.append(item)
+                            ev.pre = keep_pre
+                        post = getattr(ev, "post", None)
+                        if post:
+                            keep_post = []
+                            for item in post:
+                                if isinstance(item, tuple) and item and item[0] in _STAFF_POST_KINDS:
+                                    tgt = min(v0_notes, key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex))
+                                    tgt.post.append(item)
+                                    moved += 1
+                                else:
+                                    keep_post.append(item)
+                            ev.post = keep_post
+    return moved
+
+
+def wrap_attach_anchor_staff_spanners(orig_attach):
+    """Wrap ``copisteria.write._attach`` to anchor staff-level spanners on voice 1."""
+    if getattr(orig_attach, "_scorepipe_anchor_attach", False):
+        return orig_attach
+
+    def _hooked_attach(rd, built, *args, **kwargs):
+        res = orig_attach(rd, built, *args, **kwargs)
+        anchor_staff_spanners_to_primary_voice(built)
+        return res
+
+    _hooked_attach._scorepipe_anchor_attach = True
+    return _hooked_attach
 
 
 def wrap_chop_preserve_spanners(orig_chop):
-    """Wrap ``copisteria.write._chop`` so dropped trailing notes never orphan open spanner stops."""
+    """Wrap ``copisteria.write._chop`` so dropped trailing notes never orphan open spanner stops or starts."""
     if getattr(orig_chop, "_scorepipe_spanner_chop", False):
         return orig_chop
 
@@ -145,6 +210,22 @@ def wrap_chop_preserve_spanners(orig_chop):
                 if is_stop and item not in existing_post and kind in _CLOSABLE_POST_KINDS:
                     existing_post.append(item)
         last_note.post = existing_post
+
+        dropped_slur_stops = {
+            num
+            for d in dropped
+            for typ, num in (getattr(d, "slurs", ()) or ())
+            if typ == "stop"
+        }
+        if hasattr(last_note, "slurs"):
+            for d in dropped:
+                for typ, num in getattr(d, "slurs", ()) or ():
+                    if typ == "start" and num not in dropped_slur_stops:
+                        if ("stop", num) in last_note.slurs:
+                            last_note.slurs.remove(("stop", num))
+                        elif ("start", num) not in last_note.slurs:
+                            last_note.slurs.append(("start", num))
+
         _ = before_ids
         return kept
 
@@ -153,7 +234,9 @@ def wrap_chop_preserve_spanners(orig_chop):
 
 
 __all__ = [
+    "anchor_staff_spanners_to_primary_voice",
     "dedupe_octave_spanners",
     "dedupe_pedal_spanners",
+    "wrap_attach_anchor_staff_spanners",
     "wrap_chop_preserve_spanners",
 ]

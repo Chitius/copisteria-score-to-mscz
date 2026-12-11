@@ -58,6 +58,7 @@ from .octaves import (
 from .spanners import (
     dedupe_octave_spanners,
     dedupe_pedal_spanners,
+    wrap_attach_anchor_staff_spanners,
     wrap_chop_preserve_spanners,
 )
 from . import staves
@@ -155,6 +156,8 @@ def install_hooks() -> dict[str, bool]:
         )
 
     if hasattr(write, "write"):
+        if hasattr(write, "_attach"):
+            write._attach = wrap_attach_anchor_staff_spanners(write._attach)
         if hasattr(write, "_chop"):
             write._chop = wrap_chop_preserve_spanners(write._chop)
         orig_write = write.write
