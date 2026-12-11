@@ -300,25 +300,61 @@ def _texts_sidecar_path(page: Path) -> Path:
     return page.with_name(page.stem + ".texts.json")
 
 
-def deskew_scan_image(image):
-    """Level a tilted greyscale scan using ``proof_sheet.geometry``; return ``(image, angle_deg)``.
+DESKEW_MIN_ANGLE_DEG = 2.0
+DESKEW_MAX_ANGLE_DEG = 5.0
+DESKEW_MAX_RAW_BANDS = 1
+DESKEW_MIN_LEVELED_BANDS = 4
 
-    Uses :func:`scorepipe.proof_sheet.geometry.level_mask` so deskewing is a no-op on level
-    pages or whenever levelling does not uncover additional staff bands.
+
+def deskew_scan_image(image):
+    """Level a severely tilted greyscale scan; return ``(image, angle_deg)``.
+
+    Mild tilts (< :data:`DESKEW_MIN_ANGLE_DEG`) are left untouched because resampling blur hurts
+    OMR more than sub-2-degree skew, and levelling is only applied when horizontal staff bands
+    actually collapsed (``raw_bands <= 1``) and recover cleanly (``rot_bands >= 4``).  Rotation
+    uses bicubic interpolation with border replication (falling back to paper-median fill when
+    OpenCV is unavailable) and clamps to the source greyscale range so pure-white corners never
+    shift downstream Otsu thresholding on shaded paper.
     """
+    import numpy as np
     from PIL import Image
 
-    from .proof_sheet.geometry import ink_mask, level_mask
+    from .proof_sheet.geometry import estimate_skew, ink_mask, shear_mask, staff_bands
 
-    ink, _ = ink_mask(image)
-    _, shear, _ = level_mask(ink)
+    gray_im = image.convert("L")
+    ink, _ = ink_mask(gray_im)
+    shear = estimate_skew(ink, max_deg=DESKEW_MAX_ANGLE_DEG)
     if not shear:
         return image, 0.0
     angle_deg = math.degrees(math.atan(shear))
-    if abs(angle_deg) < 1e-4:
+    if abs(angle_deg) < DESKEW_MIN_ANGLE_DEG:
         return image, 0.0
-    rotated = image.rotate(angle_deg, resample=Image.BICUBIC, expand=False, fillcolor=255)
-    return rotated, angle_deg
+    raw_bands = len(staff_bands(ink, ink.shape[1]))
+    levelled_mask, _ = shear_mask(ink, shear)
+    rot_bands = len(staff_bands(levelled_mask, levelled_mask.shape[1]))
+    if (
+        raw_bands > DESKEW_MAX_RAW_BANDS
+        or rot_bands < DESKEW_MIN_LEVELED_BANDS
+        or rot_bands <= raw_bands
+    ):
+        return image, 0.0
+
+    gray = np.asarray(gray_im)
+    lo, hi = int(gray.min()), int(gray.max())
+    try:
+        import cv2
+    except ImportError:
+        fill = int(round(float(np.median(gray))))
+        rotated_pil = gray_im.rotate(angle_deg, resample=Image.BICUBIC, expand=False, fillcolor=fill)
+        out = np.clip(np.asarray(rotated_pil), lo, hi).astype(gray.dtype, copy=False)
+        return Image.fromarray(out), angle_deg
+
+    h, w = gray.shape
+    mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle_deg, 1.0)
+    out = cv2.warpAffine(gray, mat, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    if int(out.min()) < lo or int(out.max()) > hi:
+        out = np.clip(out, lo, hi).astype(gray.dtype, copy=False)
+    return Image.fromarray(out), angle_deg
 
 
 def _write_vector_texts_sidecar(

@@ -377,6 +377,7 @@ class VectorSidecarTest(unittest.TestCase):
 class DeskewAndParallelTest(unittest.TestCase):
     def test_deskew_scan_image_levels_tilted_staves_and_leaves_flat_untouched(self):
         import math
+        import numpy as np
         from PIL import ImageDraw
         from scorepipe.proof_sheet.geometry import estimate_skew, ink_mask
 
@@ -388,14 +389,29 @@ class DeskewAndParallelTest(unittest.TestCase):
         self.assertEqual(angle_flat, 0.0)
         self.assertIs(out_flat, flat)
 
-        tilted = Image.new("L", (1000, 400), 255)
+        # Mild tilts (< 2.0 deg) stay untouched so resampling blur does not hurt OMR.
+        mild = Image.new("L", (1000, 400), 255)
+        d_mild = ImageDraw.Draw(mild)
+        mild_shear = math.tan(math.radians(1.0))
+        for base_y in (60, 140, 220, 300):
+            for i in range(5):
+                y0 = base_y + i * 10
+                d_mild.line((50, y0, 950, y0 + 900 * mild_shear), fill=0, width=2)
+        out_mild, angle_mild = copisteria.deskew_scan_image(mild)
+        self.assertEqual(angle_mild, 0.0)
+        self.assertIs(out_mild, mild)
+
+        # Severe tilts (>= 2.0 deg) whose staff bands collapse are levelled without white corners.
+        tilted = Image.new("L", (1000, 600), 200)
         d_tilt = ImageDraw.Draw(tilted)
-        shear = math.tan(math.radians(1.5))
-        for i in range(5):
-            y0 = 150 + i * 15
-            d_tilt.line((50, y0, 950, y0 + 900 * shear), fill=0, width=2)
+        shear = math.tan(math.radians(2.5))
+        for base_y in (80, 190, 300, 410):
+            for i in range(5):
+                y0 = base_y + i * 10
+                d_tilt.line((50, y0, 950, y0 + 900 * shear), fill=20, width=2)
         leveled, angle = copisteria.deskew_scan_image(tilted)
-        self.assertGreater(abs(angle), 1.0)
+        self.assertGreaterEqual(abs(angle), 2.0)
+        self.assertLessEqual(int(np.asarray(leveled).max()), 200)
         ink_after, _ = ink_mask(leveled)
         self.assertEqual(estimate_skew(ink_after), 0.0)
 
