@@ -139,6 +139,40 @@ class FixBarlineClefCopiesTest(unittest.TestCase):
         )
         self.assertEqual(clefs.fix_barline_clef_copies(reading), 0)
 
+    def test_opening_bar_with_pre_clef_and_mid_clef_uses_pre_clef(self):
+        reading = _reading(
+            [
+                {
+                    "bars": [{"clef": {"v": "G2"}}],
+                    "syms": [
+                        _sym(1, "clef_F4", "clef", 90.0, bar=0),
+                        _sym(2, "note_quarter", "note", 120.0, bar=0),
+                        _sym(3, "clef_G2", "clef", 200.0, bar=0),
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(clefs.fix_barline_clef_copies(reading), 1)
+        self.assertEqual(reading.tok[100]["clef"]["v"], "F4")
+
+    def test_round_trip_clef_change_starting_in_pre_clef_is_kept(self):
+        reading = _reading(
+            [
+                {
+                    "bars": [{"clef": {"v": "F4"}}, {"clef": {"v": "G2"}}],
+                    "syms": [
+                        _sym(1, "note_quarter", "note", 120.0, bar=0),
+                        _sym(2, "clef_G2", "clef", 100.0, bar=1),
+                        _sym(3, "note_quarter", "note", 120.0, bar=1),
+                        _sym(4, "clef_F4", "clef", 180.0, bar=1),
+                        _sym(5, "clef_G2", "clef", 240.0, bar=1),
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(clefs.fix_barline_clef_copies(reading), 0)
+        self.assertEqual(reading.tok[101]["clef"]["v"], "G2")
+
 
 if __name__ == "__main__":
     unittest.main()

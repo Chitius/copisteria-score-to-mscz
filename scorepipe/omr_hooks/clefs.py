@@ -78,27 +78,34 @@ def fix_barline_clef_copies(rd: Any) -> int:
                 clef_record = record.get("clef")
                 bar_clef = _normalize_clef_name((clef_record or {}).get("v"))
                 symbols = [s for s in clef_symbols if s.bar == bar_index]
+                first_x = _first_symbol_x(lay, staff_index, bar_index)
                 if (
                     bar_clef
-                    and current
-                    and bar_clef != current
+                    and first_x is not None
                     and isinstance(clef_record, dict)
                     and clef_record.get("v")
                 ):
-                    first_x = _first_symbol_x(lay, staff_index, bar_index)
-                    # The record names a clef printed *after* the bar's first note: it is that
-                    # change, not the clef the bar opens with.
-                    inside = [
-                        s
+                    pre = [
+                        c
                         for s in symbols
-                        if _normalize_clef_name(s.cls) == bar_clef
-                        and first_x is not None
-                        and s.cx > first_x
+                        if s.cx <= first_x and (c := _normalize_clef_name(s.cls))
                     ]
-                    if inside:
-                        clef_record["v"] = current
-                        bar_clef = current
-                        fixed += 1
+                    mid = [
+                        c
+                        for s in symbols
+                        if s.cx > first_x and (c := _normalize_clef_name(s.cls))
+                    ]
+                    if bar_clef in mid:
+                        if pre and bar_clef not in pre:
+                            clef_record["v"] = pre[-1]
+                            bar_clef = pre[-1]
+                            fixed += 1
+                        elif bar_clef in pre and mid[0] != bar_clef:
+                            pass
+                        elif current and bar_clef != current:
+                            clef_record["v"] = current
+                            bar_clef = current
+                            fixed += 1
                 if bar_clef:
                     current = bar_clef
                 for symbol in symbols:
