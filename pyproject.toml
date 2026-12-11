@@ -1,6 +1,6 @@
 [project]
 name = "copisteria-score-to-mscz"
-version = "0.4.1"
+version = "0.4.2"
 description = "Turn printed score PDFs into reviewed MusicXML/MuseScore editions"
 readme = "README.md"
 license = "MIT"
