@@ -108,6 +108,12 @@ class PlanGridStavesTest(unittest.TestCase):
             [printed[2].mid],
         )
 
+    def test_ignores_candidate_overlapping_a_kept_staff(self):
+        printed = grid()
+        kept = printed
+        overlap = staff_hook.StaffLine(printed[2].top + 60.0, printed[2].bottom + 60.0, 100.0, 2200.0, 20.0)
+        self.assertEqual(staff_hook.plan_grid_staves(kept, printed + [overlap]), [])
+
 
 class RestoreDroppedStavesTest(unittest.TestCase):
     def test_returns_kept_staves_plus_the_restored_ones_in_page_order(self):
@@ -176,6 +182,88 @@ class InstallHookTest(unittest.TestCase):
 
     def test_reports_a_missing_upstream_entry_point(self):
         self.assertFalse(staff_hook.install(SimpleNamespace()))
+
+    def test_filter_non_overlapping_staves_drops_lower_score_duplicate(self):
+        good = SimpleNamespace(top=100.0, bottom=140.0, lines=[SimpleNamespace(score=0.95)])
+        dup = SimpleNamespace(top=110.0, bottom=150.0, lines=[SimpleNamespace(score=0.40)])
+        other = SimpleNamespace(top=220.0, bottom=260.0, lines=[SimpleNamespace(score=0.90)])
+        kept = staff_hook.filter_non_overlapping_staves([dup, good, other])
+        self.assertEqual(kept, [good, other])
+
+    def test_guarded_ink_staves_checks_bar_coverage_and_replaces_empty_phantom(self):
+        import sys
+        import types
+        import numpy as np
+
+        def _row_boxes(measures):
+            # Group by rounded top y for minimal front._rows emulation.
+            by_y: dict[float, list] = {}
+            for s in measures:
+                by_y.setdefault(round(s.box[1]), []).append(s)
+            return [
+                fake_mod.Staff(
+                    bars=[s.i for s in grp],
+                    sp=(grp[0].box[3] - grp[0].box[1]) / 4.0,
+                    y0=grp[0].box[1],
+                    y1=grp[0].box[3],
+                    x0=min(s.box[0] for s in grp),
+                    x1=max(s.box[2] for s in grp),
+                )
+                for grp in by_y.values()
+            ]
+
+        fake_mod = fake_front([])
+        fake_mod._rows = _row_boxes
+        fake_mod.MEASURE_MIN_P = 0.5
+        fake_mod.MEASURE_LOW_P = 0.3
+        fake_mod.MEASURE_MIN_W = 1.0
+
+        def make_syms(ys):
+            syms = []
+            for idx, y in enumerate(ys):
+                syms.append(
+                    SimpleNamespace(
+                        i=idx, fam="measure", p=0.9, box=(50.0, float(y), 350.0, float(y + 40.0)), cx=200.0, cy=float(y + 20.0)
+                    )
+                )
+            return syms
+
+        # Stub copisteria.vision.page.staves.find_staves dynamically
+        staves_pkg = types.ModuleType("copisteria.vision.page.staves")
+        fake_cop = types.ModuleType("copisteria")
+        fake_vis = types.ModuleType("copisteria.vision")
+        fake_page = types.ModuleType("copisteria.vision.page")
+        fake_cop.vision = fake_vis
+        fake_vis.page = fake_page
+        fake_page.staves = staves_pkg
+
+        def make_map(tops):
+            return SimpleNamespace(
+                spacing=10.0,
+                staves=[SimpleNamespace(top=float(t), bottom=float(t + 40.0), spacing=10.0, x0=50, x1=350) for t in tops],
+            )
+
+        with patch.dict(
+            sys.modules,
+            {
+                "copisteria": fake_cop,
+                "copisteria.vision": fake_vis,
+                "copisteria.vision.page": fake_page,
+                "copisteria.vision.page.staves": staves_pkg,
+            },
+        ):
+            page = np.full((600, 400), 255, np.uint8)
+            # Case 1: 2 bar-matched + 2 unboxed noise bands on a 3-staff page -> < 80% coverage -> None
+            staves_pkg.find_staves = lambda _im: make_map([100, 200, 10, 420])
+            res1 = staff_hook._ink_staves_from_guarded(fake_mod, lambda *_a: ["fallback"], page, page, make_syms([100, 200, 300]))
+            self.assertIsNone(res1)
+
+            # Case 2: 4 matched + 1 overlapping 0-bar phantom beside real 5th row -> replaces phantom (len == 5, all have bars)
+            staves_pkg.find_staves = lambda _im: make_map([100, 200, 300, 400, 525])
+            res2 = staff_hook._ink_staves_from_guarded(fake_mod, lambda *_a: ["fallback"], page, page, make_syms([100, 200, 300, 400, 500]))
+            self.assertIsNotNone(res2)
+            self.assertEqual(len(res2), 5)
+            self.assertTrue(all(st.bars for st in res2))
 
 
 if __name__ == "__main__":

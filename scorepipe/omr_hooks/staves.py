@@ -91,7 +91,16 @@ def plan_grid_staves(
         distance = min(abs(staff.mid - mid) for mid in kept_mids)
         if not gap_ratio[0] * gap <= distance <= gap_ratio[1] * gap:
             continue  # too close to be a staff of its own, or too far to belong to this page
-        if any(abs(staff.mid - other.mid) < 0.5 * space for other in restored):
+        if any(
+            staff.top <= other.bottom and staff.bottom >= other.top
+            for other in kept
+        ):
+            continue  # overlaps an already-kept staff
+        if any(
+            abs(staff.mid - other.mid) < 0.5 * space
+            or (staff.top <= other.bottom and staff.bottom >= other.top)
+            for other in restored
+        ):
             continue
         restored.append(staff)
     return restored
@@ -166,8 +175,131 @@ def restore_dropped_staves(front, page, kept):
     return restored
 
 
+def _mean_staff_score(staff) -> float:
+    lines = getattr(staff, "lines", None) or ()
+    if not lines:
+        return 0.0
+    return sum(float(getattr(line, "score", 0.0)) for line in lines) / len(lines)
+
+
+def filter_non_overlapping_staves(staves: list) -> list:
+    """Reject vertically overlapping duplicate staff candidates, keeping higher-scoring staves."""
+    ordered = sorted(staves, key=lambda st: (-_mean_staff_score(st), float(st.top)))
+    kept: list = []
+    for candidate in ordered:
+        if any(candidate.top <= other.bottom and candidate.bottom >= other.top for other in kept):
+            continue
+        kept.append(candidate)
+    kept.sort(key=lambda st: float(st.top))
+    return kept
+
+
+def install_stave_dedupe(stave_mod) -> bool:
+    """Wrap ``copisteria.vision.page.staves.group_staves`` to drop overlapping duplicates."""
+    original = getattr(stave_mod, "group_staves", None)
+    if original is None:
+        return False
+    if getattr(original, "_scorepipe_nonoverlap_hook", False):
+        return True
+
+    def _hooked_group_staves(*args, **kwargs):
+        return filter_non_overlapping_staves(list(original(*args, **kwargs)))
+
+    _hooked_group_staves._scorepipe_nonoverlap_hook = True
+    stave_mod.group_staves = _hooked_group_staves
+    return True
+
+
+def _ink_staves_from_guarded(front, original, page, gray, syms):
+    """Run ``front._ink_staves_from`` with bar-matched 80% coverage and 0-bar phantom replacement."""
+    required = ("_rows", "MEASURE_MIN_P", "MEASURE_LOW_P", "MEASURE_MIN_W", "Staff")
+    if page is None or any(not hasattr(front, name) for name in required):
+        return original(page, gray, syms)
+    try:
+        from PIL import Image
+        from copisteria.vision.page.staves import find_staves
+    except Exception:
+        return original(page, gray, syms)
+
+    try:
+        found_map = find_staves(Image.fromarray(page))
+        if not found_map.staves or found_map.spacing <= 0:
+            return None
+        hs = sorted(s.box[3] - s.box[1] for s in syms if s.fam == "measure" and s.p >= 0.5)
+        box_sp = hs[len(hs) // 2] / 4 if hs else None
+        found = [st for st in found_map.staves if box_sp is None or 0.6 * box_sp <= st.spacing <= 1.6 * box_sp]
+        if not found:
+            return None
+        staves = [
+            front.Staff(
+                bars=[],
+                sp=max(1.0, st.spacing),
+                y0=st.top,
+                y1=st.bottom,
+                x0=float(st.x0),
+                x1=float(st.x1),
+            )
+            for st in found
+        ]
+        claimed = set()
+        for s in syms:
+            if s.fam != "measure" or s.p < front.MEASURE_LOW_P:
+                continue
+            h = s.box[3] - s.box[1]
+            ov = [min(s.box[3], st.y1) - max(s.box[1], st.y0) for st in staves]
+            k = max(range(len(staves)), key=lambda j: ov[j])
+            if ov[k] >= 0.5 * min(h, staves[k].y1 - staves[k].y0):
+                staves[k].bars.append(s.i)
+                claimed.add(s.i)
+        if hs and sum(1 for st in staves if st.bars) < 0.8 * len(
+            front._rows([s for s in syms if s.fam == "measure" and s.p >= front.MEASURE_MIN_P])
+        ):
+            return None
+        rest = [
+            s
+            for s in syms
+            if s.fam == "measure"
+            and s.p >= 0.5
+            and s.i not in claimed
+            and s.box[2] - s.box[0] >= front.MEASURE_MIN_W * (s.box[3] - s.box[1]) / 4
+        ]
+        for st in front._rows(rest):
+            over = [o for o in staves if st.y0 < o.y1 + o.sp and o.y0 < st.y1 + st.sp]
+            if not over:
+                staves.append(st)
+            elif all(not o.bars for o in over):
+                for o in over:
+                    staves.remove(o)
+                staves.append(st)
+        notes = [s for s in syms if s.fam in ("note", "rest") and s.p >= 0.5]
+        staves = [
+            st
+            for st in staves
+            if st.bars
+            or sum(
+                1 for n in notes if st.y0 - st.sp <= n.cy <= st.y1 + st.sp and st.x0 <= n.cx <= st.x1
+            )
+            >= 2
+        ]
+        if not staves:
+            return None
+        for st in staves:
+            st.bars.sort(key=lambda i: syms[i].cx)
+        staves.sort(key=lambda st: st.mid)
+        return staves
+    except Exception:
+        return original(page, gray, syms)
+
+
 def install(front) -> bool:
-    """Wrap ``front._ink_staves_from`` in place; ``False`` when the upstream name is gone."""
+    """Wrap ``front._ink_staves_from`` and ``staves.group_staves``; ``False`` when upstream entry is gone."""
+    try:
+        from copisteria.vision.page import staves as stave_mod
+
+        install_stave_dedupe(stave_mod)
+    except Exception:
+        pass
+
     original = getattr(front, "_ink_staves_from", None)
     if original is None:
         print(
@@ -179,7 +311,8 @@ def install(front) -> bool:
         return True
 
     def _hooked_ink_staves_from(page, gray, syms):
-        return restore_dropped_staves(front, page, original(page, gray, syms))
+        kept = _ink_staves_from_guarded(front, original, page, gray, syms)
+        return restore_dropped_staves(front, page, kept)
 
     _hooked_ink_staves_from._scorepipe_staff_hook = True
     front._ink_staves_from = _hooked_ink_staves_from
@@ -333,7 +466,9 @@ __all__ = [
     "MIN_KEPT",
     "SPACE_RATIO",
     "StaffLine",
+    "filter_non_overlapping_staves",
     "install",
+    "install_stave_dedupe",
     "plan_grid_staves",
     "recover_missing_grand_staff_braces",
     "restore_dropped_staves",
