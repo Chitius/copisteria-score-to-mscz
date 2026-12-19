@@ -12,7 +12,7 @@
 
 **Turn staff-notation PDFs into editable MusicXML, MuseScore 4 (`.mscz`), PDF, and MIDI**, and automatically produce review material keyed to recognition confidence. Recognition and repair run in local scripts and a small amount of fine-tuning is done by an AI (**even DeepSeek V4.1 Flash handles it with ease**), so human — or agent — attention lands only on the handful of measures that are genuinely suspect.
 
-This project does not ask an AI to proofread measure by measure, and it does not promise a perfect transcription. It aims at one thing: **lifting the transcription to within the last mile of human (or strong-model) proofreading, as cheaply and quickly as possible.**
+This project does not ask an AI to proofread measure by measure, and it does not promise a perfect transcription. It aims at one thing: **lifting the transcription to within the last mile of human (or strong-model) proofreading, in the most cost-effective way possible.**
 
 ### Start right now
 
@@ -32,12 +32,16 @@ Use the Skill at https://github.com/Chitius/copisteria-score-to-mscz to process 
 
 With that instruction, DeepSeek V4.1 Flash usually finishes in under 10 minutes (many pages can still take longer).
 
+![Side-by-side comparison of a 19th-century yellowed scan of Zarembski Gavotte Op. 29 and the delivered MuseScore 4 render](docs/images/demo-hero.png)
+
+*Side-by-side comparison of the original scan of Gavotte, Op. 29 and the converted MuseScore 4 render.*
+
 ---
 
 ## Core features
 
 - **Compiler-style repair pipeline**: 60+ mechanical repair passes iterated to a fixed point, plus read-only verifiers (sounding notes are strictly conserved; pitches are never changed on a guess).
-- **Deep display-layer repair on MuseScore 4 `.mscx`**: after the MusicXML import, real display-layer defects are fixed in place — hidden rests, padding voices, Italian tempo objects, `cresc. ----` dashed-line styling, SMuFL code points for metronome notes (so `♩` never prints as a letter), and octave-shift playback consistency.
+- **Deep display-layer repair on MuseScore 4 `.mscx`**: after the MusicXML import, real display-layer defects are fixed in place — hidden rests, padding voices, Italian tempo objects, `cresc. ----` dashed-line styling, SMuFL code points for metronome notes, and octave-shift playback consistency.
 - **The agent refines only the 5%–10% of difficult measures**: by default, overfull measures, verifier violations, red-flagged confidence, and notehead-count outliers are automatically packed into `review/triage/` (each measure gets a high-resolution crop of the source, a rendered comparison, and XML context). Combined with constrained notation patches and beat-conserving `measure-replace`, this sharply cuts agent proofreading time and cost.
 - **Multi-format and multi-part export**: export MIDI, split individual parts, generate a concert-pitch (C) score, and align multi-part full scores across page turns with omitted resting staves.
 
@@ -47,7 +51,7 @@ With that instruction, DeepSeek V4.1 Flash usually finishes in under 10 minutes 
 
 This project starts from the per-page recognition output of **[copisteria](https://github.com/kobimusic/copisteria)** (KobiMusic, Apache-2.0).
 
-**[copisteria](https://github.com/kobimusic/copisteria)** is built for real scanned scores and turns page images into MusicXML: a symbol detector recognizes 270 classes of notation, then an evidence transformer reasons over whole-page context to decide pitch, voice, onset, rhythm, key signature, and time signature. Beyond MusicXML it also emits per-symbol reading evidence and inspectable HTML pages.
+**[copisteria](https://github.com/kobimusic/copisteria)** is built for real scanned scores and turns page images into MusicXML: a symbol detector first recognizes 270 classes of notation, then an evidence transformer reasons over whole-page context to decide pitch, voice, onset, rhythm, key signature, and time signature. Beyond MusicXML it also emits per-symbol reading evidence and inspectable HTML pages.
 
 The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchmark) reports the following results on real scanned sets; the numbers are **error rates, lower is better**. copista-28m reaches 11.3% across 735 pages pooled from five datasets.
 
@@ -57,11 +61,11 @@ The upstream [OMR-NED benchmark](https://github.com/kobimusic/copisteria#benchma
 | copista-2m            |                      11.1% |               17.0% |                   34.3% |
 | Audiveris 5.11        |                      66.9% |               51.8% |                   62.6% |
 
-> These numbers describe **copisteria itself and the upstream evaluation protocol**, not the accuracy of this project after repair.
+> These numbers describe **copisteria itself and the upstream evaluation protocol**.
 
-This project picks up those per-page drafts: it attaches non-invasive in-process runtime hooks (without touching upstream source), merges the full score, repairs structure and display layers, produces `.mscz` / PDF / MIDI / parts, and ships proofreading aids.
+Building on [copisteria](https://github.com/kobimusic/copisteria)'s recognition output, this project merges the full score, repairs its structure, generates `.mscz` / PDF / MIDI / parts, and ships proofreading aids.
 
-### Measured improvement (OMR-NED benchmark)
+### Results with this pipeline
 
 Evaluated across **331 public benchmark pages** using the same [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) pooled OMR-NED formula (lower is better; exact identical ground-truth symbol counts):
 
@@ -73,19 +77,35 @@ Evaluated across **331 public benchmark pages** using the same [`efficient-music
 | Verovio synthetic (100 pages) | 12.00% | **10.53%** | 8.80% | **7.45%** | **-1.47 / -1.35 pp** |
 | **Pooled (331 pages)** | **24.07%** | **21.63%** | **18.59%** | **15.83%** | **-2.44 / -2.76 pp** (-13,478 / -14,056 edits) |
 
-> **Protocol note**: Uses the upstream `efficient-musicdiff@646bef94` pooled formula across the four full public sets (`btrkeks/polish-scores`, OpenScore Lieder scans/renders, and Verovio synthetic; baselines match upstream's reported `31.5%` / `16.9%` within ~0.2 pp, evaluated from cached detections without Tesseract `.texts.json` sidecars where absent). Downstream `scorepipe` mechanical structural repair further cuts MusicXML verifier violations by >50% (clean measures rising from 50.8% to 78.4% on Polish piano) while strictly conserving pitches.
+> **Protocol note**:
+>
+> - Uses the upstream `efficient-musicdiff@646bef94` pooled formula across four complete public benchmark sets (`btrkeks/polish-scores`, OpenScore Lieder scans/renders, and Verovio synthetic).
+> - Baselines match upstream's reported `31.5%` / `16.9%` within ~0.2 pp.
 
 ---
 
 ## What happens after the OMR draft
 
-Below is the demo score, m16–18, showing the original score, the raw OMR MusicXML, and the repaired MusicXML. Both XML files are rendered directly by MuseScore.
+Taking Chopin Op. 22, m21–22 as an example, the image below shows the `original scan`, the `MusicXML produced by copisteria`, and the `MSCZ produced by this project` (all rendered by MuseScore 4).
 
-![Single-system comparison of the original score, the raw OMR MusicXML, and the repaired MusicXML](docs/images/demo-omr-xml.png)
+![Three-row comparison of Chopin Op. 22 m21-22: original scan, raw upstream OMR, and repaired score.mscz](docs/images/demo-omr-xml.png)
 
-The repair above is produced entirely by the mechanical pipeline. This excerpt mainly demonstrates **beam grouping and local layout cleanup** — for example the bass line in m16/m18 is re-beamed by beat, the redundant page-boundary clef at the end of m17 is removed, and the slur over m18 is restored.
+As shown above, building on copisteria's output, this pipeline additionally performs the following repairs:
 
-It **never changes pitches on a guess**. Titles, tempo, and supplementary score information can be injected by the agent through evidence-backed facts or constrained patches.
+- In m21, the cross-staff colliding phrase slur is restored cleanly above the melody;
+- In m21, the missing bass arpeggio slur is recovered;
+- In m22, the spurious grace note at the downbeat is removed;
+- In m22, the colliding bass slur is cleanly reshaped, while keeping the crescendo hairpin intact.
+
+In addition, titles, tempo, and supplementary score information can be injected by the agent through evidence-backed facts or constrained patches.
+
+---
+
+## Beyond solo piano: Voice + Piano & String Quartet
+
+The same pipeline also handles multi-part scores. Shown below are comparisons on a Beethoven art song (Voice + Piano, CC0) and a Mozart four-part string quartet (treble, alto, and bass clefs, CC0).
+
+![Multi-part score comparisons: Beethoven Voice + Piano Lied and Mozart 4-part String Quartet](docs/images/demo-multipart.png)
 
 ---
 
@@ -94,16 +114,12 @@ It **never changes pitches on a guess**. Titles, tempo, and supplementary score 
 A delivery generates two proofreading materials that compare against the original score. In the comparison images, **a red measure = low recognition-engine confidence (review it carefully)**, and **a yellow measure = second-lowest confidence (take a quick look)**.
 
 - **`review-sheets.pdf`**: the final delivered score, rendered paginated to match the original scan pages, on the left; the source PDF on the right. The same measure carries the same number and color, and the ones worth a human check are called out first.
+- **`review-viewer.html`** (a lightweight interactive page): supports **optical wipe (`Page Wipe`)**, **side-by-side comparison**, **audio playback (`Play Bar` / `4 Bars`)**, and **language switching (`EN / 中文`)**.
 
-![Measure-by-measure comparison per page: rendering on the left, original scan on the right](docs/images/demo-3-final.png)
-
-- **`review-viewer.html`** (a lightweight interactive page): double-click to open. It offers **synced side-by-side highlighting of two pages**, **full-page optical wipe / opacity / red-cyan difference overlay**, **single-measure auto-aligned optical wipe**, and a priority list you can click to jump straight to a problem and export the measures still to fix as `triage-selection.json`.
-
-![Offline review viewer: synced side-by-side, full-page and single-measure wipe, and a priority list of red/yellow bars](docs/images/demo-review-html.png)
+![Animated demo of the offline review viewer in full-page Page Wipe Curtain Split mode with red/yellow priority list and playback controls](docs/images/demo-review-html.gif)
 
 - Red and yellow encode different review priorities; they do not mean the system has decided a measure is wrong.
 - `≠` means the measure's duration is not legal; **an uncolored measure is not proof of correctness either**.
-- `review/confidence/` provides symbol-level heat maps; `review/triage/` automatically bundles high-resolution crops and XML context for P0/P1 high-risk measures.
 
 ---
 
@@ -116,7 +132,7 @@ A delivery generates two proofreading materials that compare against the origina
 | `score.pdf`                                                | Rendered copy of the delivered score                                                                                                                                       |
 | `review-viewer.html`                                       | Offline interactive optical-wipe proof page (side-by-side / full-page and single-measure wipe / export of the pending-fix list)                                            |
 | `review-sheets.pdf`                                        | Measure-by-measure comparison PDF for every page                                                                                                                           |
-| `review/triage/`                                           | Targeted deep-read packet generated automatically when high-risk or red-flagged measures exist (high-resolution source crops + five-color staff-line guides + XML context) |
+| `review/triage/`                                           | Targeted deep-read packet generated automatically when high-risk or red-flagged measures exist (high-resolution source crops + XML context) |
 | `known-defects.md`                                         | A "known defects" table generated from the report (unresolved, undetected noteheads, inferred ties, truncations, findings) that a delivery note can cite directly          |
 | `score.mid` / `parts/` / `score-concert.musicxml`      | Optional exports: MIDI, separate part package, concert-pitch (C) score (`--export-midi` / `--export-parts` / `--concert-score`)                                      |
 | `report.json` / `review-report.json` / `delivery.json` | Repair trace, read-only verification results, page coverage, notehead audit, and blockers                                                                                  |
@@ -130,16 +146,14 @@ A full delivery also keeps the `mechanical/` mechanical baseline and, where nece
 
 ```text
 PDF
-  → copisteria per-page recognition + scorepipe non-invasive runtime hooks (staff/position guards, fast cross-staff beams, triplets, two-note tremolos)
-  → per-page MusicXML + symbol confidence (optional --part-map to align full scores with omitted resting staves)
-  → scorepipe structural fixed-point repair (merge, voices, durations, beams, cross-page ties/slurs)
+  → copisteria per-page recognition + scorepipe non-invasive runtime hooks
+  → per-page MusicXML + symbol confidence
+  → scorepipe structural repair
   → facts / constrained notation patches / beat-conserving measure-replace (optional, evidence-backed, traceable)
-  → MusicXML semantic master file (optional --concert-score / --export-parts)
-  → MuseScore 4: .mscz display-layer fixed-point repair + score.pdf (optional --export-midi)
-  → read-only validation + review-sheets.pdf + review-viewer.html + review/triage/ high-risk measure packets
+  → delivered MusicXML
+  → .mscz display-layer repair + rendered outputs (optional MIDI export)
+  → read-only validation + proofreading aids
 ```
-
-The runtime hooks (`scorepipe/omr_hooks/`) are attached in-process and non-invasively without modifying the upstream `copisteria` source; add `--no-omr-hooks` when you want to compare against native output. The repair stage re-runs to a fixed point and the result is then checked by an independent read-only verifier; a command exiting successfully does not mean you can skip the render check.
 
 ---
 
@@ -230,10 +244,7 @@ python -m scorepipe.cli "out/score/work/copisteria" -o "out/score/score.musicxml
 ## Scope and limitations
 
 - Aimed at **printed staff notation**, with **single-`<part>` scores** (grand-staff piano and single-line melody) as the stable main path.
-- **Multi-`<part>` scores (experimental)**:
-
-  - already supports whole-score merging for vocal + piano art songs, small chamber ensembles, and band scores, explicit `--part-map` completion of omitted-staff rests across page turns, per-part repair/truncation, concert-pitch C scores and split parts, automatic GM drum-key and cymbal `x` notehead mapping for single-staff drum kits, and instrument timbre injection through `parts` in `facts.json`;
-  - complex percussion tuplets and non-English instrument labels still need human review via `review-viewer.html` / `review-sheets.pdf`.
+- **Multi-`<part>` scores (experimental)**: already supports whole-score merging for vocal + piano art songs, small chamber ensembles, and band scores, completion of omitted-staff rests across page turns, per-part repair/truncation, concert-pitch C scores and split parts, automatic GM drum-key and cymbal `x` notehead mapping for single-staff drum kits, and instrument timbre injection through `parts` in `facts.json`.
 - OMR can still produce octave, ledger-line, voice, rest, and dense-chord errors. Passing structural validation does not mean the pitches are right — **human review is not optional**.
 - The PDF text layer may be misaligned or garbled; titles, composer, and tempo should follow the visual evidence on the page.
 - One score per run; there is no built-in batch processing. Skewed scans, perspective distortion, or low resolution noticeably degrade recognition quality.
