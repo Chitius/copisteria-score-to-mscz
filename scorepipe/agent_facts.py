@@ -423,6 +423,45 @@ def _claim_key(item: dict, fields: tuple[str, ...]) -> tuple:
     return tuple(_identity_value(item.get(field)) for field in fields)
 
 
+#: Evidence and lifecycle fields describe one claim rather than distinguishing two claims. Every
+#: other correction field (kind, anchors, pitches, events, voices, ...) is part of its identity,
+#: so a new semantic field is deduplicated correctly without maintaining another field list.
+_CORRECTION_METADATA_FIELDS = frozenset(
+    {
+        "page",
+        "bbox",
+        "bbox_space",
+        "crop",
+        "evidence",
+        "confidence",
+        "status",
+        "accepted_by",
+        "reviewer",
+        "note",
+        "notes",
+        "comment",
+        "comments",
+        "id",
+    }
+)
+
+
+def _correction_key(correction: dict) -> tuple:
+    """Full semantic identity of a correction, excluding only evidence/lifecycle metadata.
+
+    A tuple built from only a few fields would collapse two ``span-replace`` corrections in the
+    same measure (their start/end/events would not be part of it), silently losing one. Keeping the
+    whole semantic payload also covers ``add`` pitch/duration and future fields.
+    """
+    return tuple(
+        sorted(
+            (field, _identity_value(value))
+            for field, value in correction.items()
+            if field not in _CORRECTION_METADATA_FIELDS
+        )
+    )
+
+
 def merge_agent_facts(parts: list[dict]) -> dict:
     """Merge agent page/part outputs, preserving first evidence for duplicate claims.
 
@@ -509,11 +548,7 @@ def merge_agent_facts(parts: list[dict]) -> dict:
         for correction in _section(part, "corrections"):
             if not isinstance(correction, dict):
                 continue
-            key = (
-                _claim_key(correction, ("part", "measure", "beat", "staff", "voice", "kind")),
-                (correction.get("from") or "").strip().upper(),
-                (correction.get("to") or "").strip().upper(),
-            )
+            key = _correction_key(correction)
             if key in seen_corrections:
                 continue
             seen_corrections.add(key)

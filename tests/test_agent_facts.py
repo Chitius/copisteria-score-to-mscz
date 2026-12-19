@@ -149,6 +149,67 @@ class AgentFactsTest(unittest.TestCase):
         self.assertEqual(len(merged["marks"]), 1)
         self.assertEqual(merged["producer"]["pages"], [1])
 
+    def test_merge_keeps_distinct_span_replace_specs_in_one_measure(self):
+        first = {
+            "kind": "span-replace",
+            "measure": 12,
+            "staff": 2,
+            "voice": "5",
+            "start_beat": 1,
+            "end_beat": 1.5,
+            "events": [{"pitch": "Db3", "duration": "eighth"}],
+            "page": 1,
+            "bbox": [1, 2, 3, 4],
+            "evidence": "first bass eighth",
+        }
+        second = {
+            **first,
+            "start_beat": 2,
+            "end_beat": 2.5,
+            "events": [{"pitch": "C4", "duration": "eighth"}],
+            "evidence": "second bass eighth",
+        }
+        merged = merge_agent_facts([payload(corrections=[first, second])])
+        self.assertEqual(
+            [(item["start_beat"], item["events"][0]["pitch"]) for item in merged["corrections"]],
+            [(1, "Db3"), (2, "C4")],
+        )
+
+    def test_merge_keeps_distinct_add_corrections_at_one_anchor(self):
+        first = {
+            "kind": "add",
+            "measure": 4,
+            "beat": 1,
+            "staff": 1,
+            "voice": "1",
+            "pitch": "C5",
+            "duration": "quarter",
+            "page": 1,
+            "bbox": [1, 2, 3, 4],
+            "evidence": "added third",
+        }
+        second = {**first, "pitch": "E5", "evidence": "added fifth"}
+        merged = merge_agent_facts([payload(corrections=[first, second])])
+        self.assertEqual([item["pitch"] for item in merged["corrections"]], ["C5", "E5"])
+
+    def test_merge_still_deduplicates_identical_span_replace_claims(self):
+        correction = {
+            "kind": "span-replace",
+            "measure": 12,
+            "staff": 2,
+            "voice": "5",
+            "start_beat": 1,
+            "end_beat": 1.5,
+            "events": [{"pitch": "Db3", "duration": "eighth"}],
+            "page": 1,
+            "bbox": [1, 2, 3, 4],
+            "evidence": "same claim",
+        }
+        merged = merge_agent_facts(
+            [payload(corrections=[correction]), payload(corrections=[correction])]
+        )
+        self.assertEqual(len(merged["corrections"]), 1)
+
     def test_printed_credit_labels_are_preserved(self):
         data = payload(
             credits=[
