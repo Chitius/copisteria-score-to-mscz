@@ -312,7 +312,12 @@ def run_review(
             gated["patch_payload"],
             musicxml_sha256=sha256_file(mechanical["musicxml"]),
         ):
-            notices.append(f"patch hash notice (vs mechanical baseline): {hash_err}")
+            notices.append(
+                "patch hash notice: the declared MusicXML hash differs from the mechanical "
+                "baseline (the comparison tree with no facts or patches). This is informational "
+                "when the patch was accepted against a facts- or credit-injected draft; the "
+                f"reviewed run still applies it by note anchors. {hash_err}"
+            )
 
     report = {
         "ready": not blockers,
