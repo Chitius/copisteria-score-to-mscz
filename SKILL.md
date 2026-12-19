@@ -110,7 +110,7 @@ python -m scorepipe.cli path/to/pages -o out/score/score.musicxml \
 先读 [`references/environment.md`](references/environment.md)，确认：
 
 - Python 3.10+ 能导入本仓库 `scorepipe`；
-- 独立的 copisteria 环境（Python 3.12+）、源码和模型权重可用；
+- 独立的 copisteria 环境（Python 3.12+）、源码和模型权重可用；推荐优先使用 `Chitius/copisteria` 的 `scorepipe` 分支（自动通过 `FORK_FEATURES` 识别并跳过已原生化的 Hook，同时保留 PDF 矢量八度侧车对账；原版上游 `kobimusic/copisteria` 仍完全兼容）；
 - MuseScore 4 可用于 `.mscz`/PDF；只做 MusicXML 时可以不渲染；
 - poppler 的 `pdfinfo`、`pdfimages`、`pdftoppm` 可用于页数统计、内嵌扫描提取与视觉复核；矢量 PDF 的
   文字层/取证还需要 `pdftotext` 与 `pdftocairo`（`page_probe.py vector-spans` 和 text-layer facts 会调用）。

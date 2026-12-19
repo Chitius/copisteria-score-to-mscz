@@ -253,14 +253,26 @@ def _guard_ink_staves(front, kept, syms):
     return staves
 
 
-def install(front) -> bool:
-    """Wrap ``front._ink_staves_from`` and ``staves.group_staves``; ``False`` when upstream entry is gone."""
-    try:
-        from copisteria.vision.page import staves as stave_mod
+def install(front, *, fork_features: frozenset[str] = frozenset()) -> bool:
+    """Wrap ``front._ink_staves_from`` and ``staves.group_staves``; ``False`` when upstream entry is gone.
 
-        install_stave_dedupe(stave_mod)
-    except Exception as exc:
-        print(f"warning: staff dedupe hook skipped ({exc})", file=sys.stderr)
+    Features listed in ``fork_features`` are already native to the ``copisteria`` fork and are not
+    wrapped a second time.
+    """
+    skip_nonoverlap = "non_overlapping_staves" in fork_features
+    skip_coverage = "ink_staves_coverage_guard" in fork_features
+    skip_restore = "restore_dropped_staves" in fork_features
+
+    if not skip_nonoverlap:
+        try:
+            from copisteria.vision.page import staves as stave_mod
+
+            install_stave_dedupe(stave_mod)
+        except Exception as exc:
+            print(f"warning: staff dedupe hook skipped ({exc})", file=sys.stderr)
+
+    if skip_coverage and skip_restore:
+        return True
 
     original = getattr(front, "_ink_staves_from", None)
     if original is None:
@@ -274,11 +286,14 @@ def install(front) -> bool:
 
     def _hooked_ink_staves_from(page, gray, syms):
         kept = original(page, gray, syms)
-        try:
-            kept = _guard_ink_staves(front, kept, syms)
-        except Exception as exc:
-            print(f"warning: staff coverage guard skipped ({exc})", file=sys.stderr)
-        return restore_dropped_staves(front, page, kept)
+        if not skip_coverage:
+            try:
+                kept = _guard_ink_staves(front, kept, syms)
+            except Exception as exc:
+                print(f"warning: staff coverage guard skipped ({exc})", file=sys.stderr)
+        if not skip_restore:
+            kept = restore_dropped_staves(front, page, kept)
+        return kept
 
     _hooked_ink_staves_from._scorepipe_staff_hook = True
     front._ink_staves_from = _hooked_ink_staves_from

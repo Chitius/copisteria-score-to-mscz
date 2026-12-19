@@ -146,7 +146,7 @@ The runtime hooks (`scorepipe/omr_hooks/`) are attached in-process and non-invas
 ### 1. Prepare dependencies and diagnose the environment
 
 - **Python 3.10+**: runs this project.
-- **[copisteria](https://github.com/kobimusic/copisteria) and model weights**: handles OMR; prepare a separate Python environment for it per the upstream docs.
+- **[copisteria](https://github.com/kobimusic/copisteria) and model weights**: handles OMR; for best results use the maintained [`Chitius/copisteria` `scorepipe` branch](https://github.com/Chitius/copisteria/tree/scorepipe) (native OMR fixes, auto-detected via `FORK_FEATURES`). Stock upstream `kobimusic/copisteria` remains 100% supported — `scorepipe/omr_hooks/` automatically fills in the portable fixes at runtime.
 - **MuseScore 4**: generates `.mscz`, renders the PDF, and exports MIDI.
 - **poppler**: provides `pdfinfo`, `pdftoppm`, `pdfimages` (plus `pdftotext` and `pdftocairo`, needed for vector-PDF forensics).
 

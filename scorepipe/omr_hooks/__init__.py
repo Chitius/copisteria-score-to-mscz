@@ -89,7 +89,13 @@ def install_hooks() -> dict[str, bool]:
             "octaves": True,
         }
 
+    import copisteria
     from copisteria import front, pipeline, revise, write
+
+    raw_features = getattr(copisteria, "FORK_FEATURES", None)
+    fork_features: frozenset[str] = (
+        frozenset(raw_features) if isinstance(raw_features, (set, frozenset, list, tuple)) else frozenset()
+    )
 
     installed = {
         "assign": False,
@@ -100,13 +106,19 @@ def install_hooks() -> dict[str, bool]:
         "octaves": False,
     }
 
-    if hasattr(front, "_assign") and hasattr(front, "_band"):
+    need_assign_inside = "assign_inside_staff" not in fork_features
+    need_assign_ottava = "assign_ottava_staff" not in fork_features
+    if not (need_assign_inside or need_assign_ottava):
+        installed["assign"] = True
+    elif hasattr(front, "_assign") and hasattr(front, "_band"):
         orig_assign = front._assign
 
         def _hooked_assign(syms, staves, only=None):
             orig_assign(syms, staves, only=only)
-            fix_inside_staff_assignments(syms, staves, front._band, only=only)
-            fix_ottava_staff_assignments(syms, staves, front._band, only=only)
+            if need_assign_inside:
+                fix_inside_staff_assignments(syms, staves, front._band, only=only)
+            if need_assign_ottava:
+                fix_ottava_staff_assignments(syms, staves, front._band, only=only)
 
         front._assign = _hooked_assign
         installed["assign"] = True
@@ -118,9 +130,20 @@ def install_hooks() -> dict[str, bool]:
 
     # A staff that prints no symbol on the page is still part of the system; keep it, or the page
     # loses a part and every staff below it moves up one place.
-    installed["staves"] = staves.install(front)
+    installed["staves"] = staves.install(front, fork_features=fork_features)
 
-    if hasattr(revise, "read_revised") and hasattr(pipeline, "read_revised"):
+    need_clef_state = "mid_bar_clef_state" not in fork_features
+    need_inside_pos = (
+        "inside_staff_positions" not in fork_features
+        and "outlier_pitch_guard" not in fork_features
+    )
+    need_fast_runs = "fast_runs" not in fork_features
+    need_tremolos = "tremolos" not in fork_features
+    need_triplets = "triplets" not in fork_features
+    if not any((need_clef_state, need_inside_pos, need_fast_runs, need_tremolos, need_triplets)):
+        installed["fast_runs"] = True
+        installed["triplets"] = True
+    elif hasattr(revise, "read_revised") and hasattr(pipeline, "read_revised"):
         orig_read_revised = revise.read_revised
 
         def _hooked_read_revised(*args, **kwargs):
@@ -128,12 +151,15 @@ def install_hooks() -> dict[str, bool]:
             image = kwargs.get("image")
             if image is None and len(args) >= 7:
                 image = args[6]
-            fix_barline_clef_copies(rd)
-            fix_inside_staff_positions(rd)
+            if need_clef_state:
+                fix_barline_clef_copies(rd)
+            if need_inside_pos:
+                fix_inside_staff_positions(rd)
             fast_run_measures: set[int] = set()
-            normalize_fast_beamed_runs(rd, image, touched_measures=fast_run_measures)
-            tremolos = normalize_two_note_tremolos(rd, image)
-            incomplete_triplets = normalize_beamed_triplets(rd, image)
+            if need_fast_runs:
+                normalize_fast_beamed_runs(rd, image, touched_measures=fast_run_measures)
+            tremolos = normalize_two_note_tremolos(rd, image) if need_tremolos else []
+            incomplete_triplets = normalize_beamed_triplets(rd, image) if need_triplets else []
             try:
                 if fast_run_measures:
                     rd._omr_fast_run_measures = fast_run_measures
@@ -155,10 +181,15 @@ def install_hooks() -> dict[str, bool]:
             file=sys.stderr,
         )
 
+    need_cross_voice = "cross_voice_spanners" not in fork_features
+    need_chop_preserve = "chop_preserve_spanners" not in fork_features
+    need_brace_recovery = "grand_staff_brace_recovery" not in fork_features
+    need_expr_dash = "expression_dash_octave_guard" not in fork_features
+    need_dedupe = "dedupe_spanners" not in fork_features
     if hasattr(write, "write"):
-        if hasattr(write, "_attach"):
+        if need_cross_voice and hasattr(write, "_attach"):
             write._attach = wrap_attach_anchor_staff_spanners(write._attach)
-        if hasattr(write, "_chop"):
+        if need_chop_preserve and hasattr(write, "_chop"):
             write._chop = wrap_chop_preserve_spanners(write._chop)
         orig_write = write.write
 
@@ -171,25 +202,33 @@ def install_hooks() -> dict[str, bool]:
             image = kwargs.get("image")
             if image is None and len(args) >= 3:
                 image = args[2]
-            staves.recover_missing_grand_staff_braces(rd, image)
-            fix_text_line_octaves(rd, texts)
+            if need_brace_recovery:
+                staves.recover_missing_grand_staff_braces(rd, image)
+            if need_expr_dash:
+                fix_text_line_octaves(rd, texts)
+            # Vector PDF sidecar reconciliation stays active even on the scorepipe fork because
+            # the fork itself has no PDF vector sidecar reader.
             page = _page_image()
             if page:
                 anchors, dpi = load_printed_ottavas(page)
                 reconcile_octaves_with_print(rd, anchors, dpi)
                 synthesize_printed_ottavas(rd, anchors, dpi)
-            dedupe_octave_spanners(rd)
-            dedupe_pedal_spanners(rd)
+            if need_dedupe:
+                dedupe_octave_spanners(rd)
+                dedupe_pedal_spanners(rd)
             xml = orig_write(rd, *args, **kwargs)
-            fast_run_measures = getattr(rd, "_omr_fast_run_measures", None)
-            if fast_run_measures:
-                xml = split_untyped_rests_xml(xml, fast_run_measures)
-            tremolos = getattr(rd, "_omr_tremolos", None)
-            if tremolos:
-                xml = apply_tremolo_xml(xml, tremolos)
-            incomplete_triplets = getattr(rd, "_omr_incomplete_triplets", None)
-            if incomplete_triplets:
-                xml = apply_incomplete_triplet_xml(xml, incomplete_triplets)
+            if need_fast_runs:
+                fast_run_measures = getattr(rd, "_omr_fast_run_measures", None)
+                if fast_run_measures:
+                    xml = split_untyped_rests_xml(xml, fast_run_measures)
+            if need_tremolos:
+                tremolos = getattr(rd, "_omr_tremolos", None)
+                if tremolos:
+                    xml = apply_tremolo_xml(xml, tremolos)
+            if need_triplets:
+                incomplete_triplets = getattr(rd, "_omr_incomplete_triplets", None)
+                if incomplete_triplets:
+                    xml = apply_incomplete_triplet_xml(xml, incomplete_triplets)
             return xml
 
         write.write = _hooked_write

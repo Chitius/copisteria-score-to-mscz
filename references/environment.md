@@ -77,7 +77,10 @@ python -m venv .venv
 # POSIX (use instead of the Windows command above)
 .venv/bin/python -m pip install -e .
 
-# 2. Separate OMR environment (upstream kobimusic/copisteria)
+# 2. Separate OMR environment (recommended fork: Chitius/copisteria, branch scorepipe)
+git clone -b scorepipe https://github.com/Chitius/copisteria.git path/to/copisteria
+# (Stock upstream https://github.com/kobimusic/copisteria.git is also fully supported;
+#  scorepipe/omr_hooks automatically detects FORK_FEATURES and skips native fixes.)
 python -m venv .venv-copisteria
 # Windows
 .venv-copisteria/Scripts/python -m pip install -e path/to/copisteria

@@ -163,6 +163,21 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
     checks.append(Check("OMR python", ok, True, detail, omr_python))
     ok, detail = _run(omr_python, "import copisteria; print(copisteria.__file__)")
     checks.append(Check("copisteria import", ok, True, detail, omr_python))
+    if ok:
+        fork_ok, fork_detail = _run(
+            omr_python,
+            "import copisteria; feats = getattr(copisteria, 'FORK_FEATURES', None); "
+            "print(f'scorepipe fork ({len(feats)} native features)' if feats else 'stock upstream (runtime hooks will compensate)')",
+        )
+        checks.append(
+            Check(
+                "copisteria fork",
+                fork_ok and "scorepipe fork" in fork_detail,
+                False,
+                fork_detail or "unknown",
+                fork_detail,
+            )
+        )
     # Informational: which accelerator that interpreter's torch can see.  It is *not* required --
     # the whole OMR pipeline is CPU-capable -- but it is the one fact a `convert.py --device cuda`
     # user needs before spending a run on a checkpoint a CPU-only torch cannot load (that failure
@@ -238,9 +253,11 @@ def doctor_hints(checks: list[Check], *, platform: str | None = None) -> list[st
             else "path/to/.venv-copisteria/bin/python"
         )
         hints.append(
-            "Set up upstream copisteria (Python 3.12+ recommended) and record paths:\n"
-            "  git clone https://github.com/kobimusic/copisteria.git\n"
-            "  # create copisteria venv and install per upstream README, then run:\n"
+            "Set up copisteria (Python 3.12+ recommended) and record paths:\n"
+            "  # Recommended fork with native scorepipe OMR fixes:\n"
+            "  git clone -b scorepipe https://github.com/Chitius/copisteria.git\n"
+            "  # (stock upstream https://github.com/kobimusic/copisteria.git is also supported via runtime hooks)\n"
+            "  # create copisteria venv and install per README, then run:\n"
             f'  python scripts/preflight.py --omr-python "{py_bin}" --repo "path/to/copisteria" --save env.local.json'
         )
 

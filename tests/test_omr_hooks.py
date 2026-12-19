@@ -794,6 +794,111 @@ class OmrHooksTest(unittest.TestCase):
             self.assertEqual(fake_write.write(rd), "<score-partwise/>")
             self.assertEqual(calls, ["orig_assign", "orig_read", "orig_write"])
 
+    def test_install_hooks_skips_native_fork_features_but_keeps_vector_octaves(self):
+        fake_front = types.ModuleType("copisteria.front")
+
+        def orig_assign(syms, staves, only=None):
+            return None
+
+        def orig_ink(page, gray, syms):
+            return []
+
+        fake_front._assign = orig_assign
+        fake_front._band = geometry.staff_band
+        fake_front._ink_staves_from = orig_ink
+
+        fake_stave_mod = types.ModuleType("copisteria.vision.page.staves")
+
+        def orig_group_staves(*args, **kwargs):
+            return []
+
+        fake_stave_mod.group_staves = orig_group_staves
+
+        fake_revise = types.ModuleType("copisteria.revise")
+
+        def orig_read_revised(*args, **kwargs):
+            return SimpleNamespace(layout=None, tok=None)
+
+        fake_revise.read_revised = orig_read_revised
+
+        fake_write = types.ModuleType("copisteria.write")
+
+        def orig_write(rd, *args, **kwargs):
+            return "<score-partwise/>"
+
+        def orig_attach(*args, **kwargs):
+            return None
+
+        def orig_chop(evs, cut):
+            return evs
+
+        fake_write.write = orig_write
+        fake_write._attach = orig_attach
+        fake_write._chop = orig_chop
+
+        fake_pipeline = types.ModuleType("copisteria.pipeline")
+        fake_pipeline.read_revised = orig_read_revised
+        fake_pipeline.write = fake_write
+
+        fake_pkg = types.ModuleType("copisteria")
+        fake_pkg.front = fake_front
+        fake_pkg.revise = fake_revise
+        fake_pkg.write = fake_write
+        fake_pkg.pipeline = fake_pipeline
+        fake_pkg.FORK_FEATURES = frozenset({
+            "non_overlapping_staves",
+            "ink_staves_coverage_guard",
+            "restore_dropped_staves",
+            "grand_staff_brace_recovery",
+            "mid_bar_clef_state",
+            "cross_voice_spanners",
+            "assign_inside_staff",
+            "assign_ottava_staff",
+            "outlier_pitch_guard",
+            "tremolos",
+            "chop_preserve_spanners",
+            "expression_dash_octave_guard",
+            "dedupe_spanners",
+        })
+
+        fake_modules = {
+            "copisteria": fake_pkg,
+            "copisteria.front": fake_front,
+            "copisteria.revise": fake_revise,
+            "copisteria.write": fake_write,
+            "copisteria.pipeline": fake_pipeline,
+            "copisteria.vision.page.staves": fake_stave_mod,
+        }
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch.object(omr_hooks, "_HOOKS_INSTALLED", False),
+        ):
+            status = omr_hooks.install_hooks()
+            self.assertEqual(
+                status,
+                {
+                    "assign": True,
+                    "fast_runs": True,
+                    "tremolos": True,
+                    "triplets": True,
+                    "staves": True,
+                    "octaves": True,
+                },
+            )
+            # Zero double-wrapping on native fork features
+            self.assertIs(fake_front._assign, orig_assign)
+            self.assertIs(fake_front._ink_staves_from, orig_ink)
+            self.assertIs(fake_stave_mod.group_staves, orig_group_staves)
+            self.assertIsNot(fake_revise.read_revised, orig_read_revised)  # fast_runs/triplets stay opt-in
+            self.assertIs(fake_write._attach, orig_attach)
+            self.assertIs(fake_write._chop, orig_chop)
+            # PDF-vector octave reconciliation remains wrapped on write.write
+            self.assertIsNot(fake_write.write, orig_write)
+            # outlier_pitch_guard supersedes fix_inside_staff_positions
+            with patch.object(omr_hooks, "fix_inside_staff_positions") as pos_mock:
+                fake_revise.read_revised()
+                pos_mock.assert_not_called()
+
     def test_runner_appends_repo_root_and_honors_disable_env(self):
         fake_pipeline = types.ModuleType("copisteria.pipeline")
         seen_argv = []

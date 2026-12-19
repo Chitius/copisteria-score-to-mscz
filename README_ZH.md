@@ -146,7 +146,7 @@ PDF
 ### 1. 准备依赖与环境诊断
 
 - **Python 3.10+**：运行本项目。
-- **[copisteria](https://github.com/kobimusic/copisteria) 与模型权重**：负责 OMR；按上游文档准备独立 Python 环境。
+- **[copisteria](https://github.com/kobimusic/copisteria) 与模型权重**：负责 OMR；推荐优先使用维护中的 [`Chitius/copisteria` `scorepipe` 分支](https://github.com/Chitius/copisteria/tree/scorepipe)（已原生合入各项修复，`scorepipe` 会通过 `FORK_FEATURES` 自动识别并避免重复挂载）。原版上游 `kobimusic/copisteria` 仍 100% 兼容，运行时 Hook 会自动补齐通用修复。
 - **MuseScore 4**：生成 `.mscz`、渲染 PDF 与导出 MIDI。
 - **poppler**：提供 `pdfinfo`、`pdftoppm`、`pdfimages`（及矢量 PDF 取证所需的 `pdftotext`、`pdftocairo`）。
 
