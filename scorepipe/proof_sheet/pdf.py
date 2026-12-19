@@ -13,9 +13,10 @@ from .models import LIST_LABELS, SHEET_FOOTER, SHEET_PDF_DPI, SHEET_PDF_SIZE
 
 
 def status(issues: int, incomplete: bool) -> str:
+    """Top-level proof-sheet state, separated from how many confidence prompts there are."""
     if incomplete:
         return "incomplete"
-    return "complete_with_issues" if issues else "complete_no_issues"
+    return "aligned_with_confidence_prompts" if issues else "aligned"
 
 
 def write_priority_list(reports: Sequence[dict], out_dir: Path, summary: dict) -> str:

@@ -665,9 +665,34 @@ def review_sheets(
     yellows = sum(len(report["yellow"]) for report in reports)
     length_count = sum(len(report["length_issues"]) for report in reports)
     issue_total = reds + yellows + length_count
-    overall = pkg.status(issue_total, bool(failures or skipped))
+    aligned_pages = [report["page"] for report in reports if report.get("aligned")]
+    unaligned_pages = [report["page"] for report in reports if not report.get("aligned")]
+    partial_pages = [report["page"] for report in reports if report.get("partial")]
+    alignment_complete = (
+        not failures
+        and not skipped
+        and not unaligned_pages
+        and len(reports) == len(pages)
+    )
+    overall = pkg.status(issue_total, not alignment_complete)
+    confidence_prompts = {
+        "total": issue_total,
+        "red": reds,
+        "yellow": yellows,
+        "length": length_count,
+        "length_measures": len({measure for report in reports for measure in report["length_issues"]}),
+    }
     summary = {
         "status": overall,
+        "alignment": {
+            "status": "complete" if alignment_complete else "incomplete",
+            "aligned_pages": aligned_pages,
+            "unaligned_pages": unaligned_pages,
+            "partial_pages": partial_pages,
+            "pages": len(reports),
+            "requested_pages": len(pages),
+        },
+        "confidence_prompts": confidence_prompts,
         "render_mode": active_render_mode,
         "score_path": str(score_path) if score_path is not None else None,
         "printed_offset": printed_offset,
@@ -678,13 +703,9 @@ def review_sheets(
         "skipped_pages": skipped,
         "failures": failures,
         "failure_count": len(failures),
-        "issues": {
-            "total": issue_total,
-            "red": reds,
-            "yellow": yellows,
-            "length": length_count,
-            "length_measures": len({measure for report in reports for measure in report["length_issues"]}),
-        },
+        # Legacy key: it holds confidence-prompt counts, never alignment. New readers should
+        # prefer ``confidence_prompts`` and ``alignment`` above.
+        "issues": dict(confidence_prompts),
         "outputs": {
             "markdown": str(out_dir / "review_sheet.md"),
             "summary": str(out_dir / "review_sheet_summary.json"),

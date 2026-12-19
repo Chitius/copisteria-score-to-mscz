@@ -298,13 +298,25 @@ class PaginatedScoreProofSheetTest(unittest.TestCase):
 
             whole_render.assert_called_once()
             self.assertEqual(summary["render_mode"], "score-mscz")
-            self.assertEqual(summary["status"], "complete_no_issues")
+            self.assertEqual(summary["status"], "aligned")
+            self.assertEqual(summary["alignment"]["status"], "complete")
+            self.assertEqual(summary["alignment"]["aligned_pages"], ["p1", "p2"])
+            self.assertEqual(summary["confidence_prompts"]["total"], 0)
             self.assertEqual(summary["pdf_cover"]["title"], "Delivered Piece")
             self.assertEqual(summary["pdf_cover"]["render_mode"], "score-mscz")
             for page_out in summary["outputs"]["pages"]:
                 page_report = json.loads(Path(page_out["json"]).read_text(encoding="utf-8"))
                 self.assertEqual(page_report["render_mode"], "score-mscz")
-                self.assertTrue(page_report["aligned"])
+            self.assertTrue(page_report["aligned"])
+
+
+class ProofSheetStatusTest(unittest.TestCase):
+    def test_status_separates_alignment_from_confidence_prompts(self):
+        from scorepipe.proof_sheet import status
+
+        self.assertEqual(status(0, False), "aligned")
+        self.assertEqual(status(2, False), "aligned_with_confidence_prompts")
+        self.assertEqual(status(0, True), "incomplete")
 
 
 if __name__ == "__main__":
