@@ -23,6 +23,8 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
+from .geometry import synthetic_token
+
 #: A restored staff's line spacing against the page's, the same window ``_ink_staves_from`` uses.
 SPACE_RATIO = (0.6, 1.6)
 #: How far a restored staff's line ends may sit from its neighbour's, in staff spaces.
@@ -419,7 +421,7 @@ def recover_missing_grand_staff_braces(rd, image=None) -> int:
         p=0.99,
     )
     lay.syms.append(brace)
-    tok[next_id] = {"real": {"v": 1, "p": 0.99}, "cls": {"v": "grpSym_brace", "p": 0.99}}
+    tok[next_id] = synthetic_token("grpSym_brace")
     return 1
 
 

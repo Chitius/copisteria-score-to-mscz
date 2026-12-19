@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
-from scorepipe.omr_hooks import octaves, spanners, staves, triplets
+from scorepipe.omr_hooks import geometry, octaves, spanners, staves, triplets
 
 
 class _FakeEvent:
@@ -32,6 +32,12 @@ class _FakeStaff:
 
 
 class Phase2OmrHooksTest(unittest.TestCase):
+    def test_a_synthetic_token_records_its_own_detector_value(self):
+        record = geometry.synthetic_token("octave_8a")
+        self.assertEqual(record["real"]["det"], record["real"]["v"])
+        self.assertEqual(record["cls"]["det"], record["cls"]["v"])
+        self.assertEqual(record["cls"]["v"], "octave_8a")
+
     def test_synthesize_printed_ottavas_adds_missed_decoded_bracket(self):
         st0 = _FakeStaff(200.0, 240.0, 50.0, 950.0, 10.0)
         rd = SimpleNamespace(
@@ -49,6 +55,8 @@ class Phase2OmrHooksTest(unittest.TestCase):
         self.assertEqual(sym.cls, "octave_8a")
         self.assertEqual(sym.staff, 0)
         self.assertEqual(rd.tok[sym.i]["cls"]["v"], "octave_8a")
+        self.assertEqual(rd.tok[sym.i]["cls"]["det"], rd.tok[sym.i]["cls"]["v"])
+        self.assertEqual(rd.tok[sym.i]["real"]["det"], rd.tok[sym.i]["real"]["v"])
 
     def test_dedupe_octave_and_pedal_spanners(self):
         st0 = _FakeStaff(100.0, 140.0, sp=10.0)
@@ -155,7 +163,10 @@ class Phase2OmrHooksTest(unittest.TestCase):
         )
         added = staves.recover_missing_grand_staff_braces(rd, image=im)
         self.assertEqual(added, 1)
-        self.assertEqual(rd.layout.syms[-1].cls, "grpSym_brace")
+        brace = rd.layout.syms[-1]
+        self.assertEqual(brace.cls, "grpSym_brace")
+        self.assertEqual(rd.tok[brace.i]["cls"]["det"], rd.tok[brace.i]["cls"]["v"])
+        self.assertEqual(rd.tok[brace.i]["real"]["det"], rd.tok[brace.i]["real"]["v"])
 
     def test_normalize_beamed_triplets_supports_two_bar_16th_triplets(self):
         im = Image.new("L", (300, 160), 255)

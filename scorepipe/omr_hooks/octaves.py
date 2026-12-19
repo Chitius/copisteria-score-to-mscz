@@ -35,6 +35,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .geometry import synthetic_token
+
 
 def _debug(fmt: str, *args: Any) -> None:
     if os.environ.get("SCOREPIPE_OCTAVE_HOOK_DEBUG", "").strip().lower() in ("1", "true", "yes"):
@@ -388,7 +390,7 @@ def synthesize_printed_ottavas(
             p=0.99,
         )
         syms.append(sym)
-        tok[next_id] = {"real": {"v": 1, "p": 0.99}, "cls": {"v": cls_name, "p": 0.99}}
+        tok[next_id] = synthetic_token(cls_name)
         existing_boxes.append(box)
         next_id += 1
         added += 1

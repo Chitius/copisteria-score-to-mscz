@@ -9,6 +9,21 @@ import numpy as np
 from ..core.note_values import dot_multiplier
 
 
+def synthetic_token(cls_name: str, *, p: float = 0.99) -> dict:
+    """Reading record for a symbol a hook synthesized itself.
+
+    Upstream ``copisteria.read.changes()`` compares the detector and final values on both the
+    ``real`` and ``cls`` records. A synthesized symbol *is* its own detection, so the ``det``
+    fields must equal the reads; omitting them makes the page HTML writer raise ``KeyError``.
+    Building these records in one place keeps every future synthetic symbol aligned with that
+    contract.
+    """
+    return {
+        "real": {"v": 1, "det": 1, "p": p},
+        "cls": {"v": cls_name, "det": cls_name, "p": p},
+    }
+
+
 def parse_meter_beats(meter: Any, default: float = 4.0) -> float:
     """Return quarter-note beats per measure for a copisteria meter token value."""
     if not meter or not isinstance(meter, str):
