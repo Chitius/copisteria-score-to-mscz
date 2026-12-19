@@ -77,6 +77,27 @@ class KnownDefectsTest(unittest.TestCase):
         self.assertIn("printed notehead not detected", text)
         self.assertIn("U+0153 A4 staff 1", text)
 
+    def test_an_ambiguous_staff_attribution_is_labeled(self):
+        text = build_known_defects(
+            report(
+                notehead_audit={
+                    "detail": {
+                        "unmatched": [
+                            {
+                                "page": 2,
+                                "measure": 43,
+                                "staff": 2,
+                                "pitch": "C4",
+                                "codepoints": ["U+E0A4"],
+                                "staff_ambiguous": True,
+                            }
+                        ]
+                    }
+                }
+            )
+        )
+        self.assertIn("U+E0A4 C4 staff 2 (staff ambiguous)", text)
+
     def test_trimmed_measures_and_inferred_ties_are_listed(self):
         text = build_known_defects(
             report(

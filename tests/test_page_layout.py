@@ -139,6 +139,21 @@ class LocateTest(unittest.TestCase):
         self.assertEqual(below["staff_position"], "below staff 2")
         self.assertEqual(below["measure"], 1)
 
+    def test_a_notehead_between_staves_can_prefer_the_nearer_staff(self):
+        x, _ = self._pt(200, 216)
+        nearest = locate(x, 260 / PX_PER_PT, self.layout, prefer_nearest_staff=True)
+        self.assertEqual(
+            (nearest["staff"], nearest["staff_position"]),
+            (2, "between staff 1 and staff 2"),
+        )
+        self.assertFalse(nearest["staff_ambiguous"])
+
+    def test_a_midpoint_between_staves_is_flagged_ambiguous(self):
+        x, _ = self._pt(200, 216)
+        midpoint = locate(x, 256 / PX_PER_PT, self.layout, prefer_nearest_staff=True)
+        self.assertTrue(midpoint["staff_ambiguous"])
+        self.assertEqual(midpoint["staff_position"], "between staff 1 and staff 2")
+
     def test_mark_box_ending_before_a_barline_anchors_to_the_bar_it_starts(self):
         # The box of a rehearsal mark reaches into the previous bar but ends just before the
         # barline of the bar it belongs to.

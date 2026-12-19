@@ -118,7 +118,8 @@ def _rows(report: dict) -> list[tuple[str, str, str, str]]:
                 "printed notehead not detected",
                 f"{entry.get('codepoints', ['?'])[0]}"
                 + (f" {pitch}" if pitch else "")
-                + (f" staff {staff}" if staff else ""),
+                + (f" staff {staff}" if staff else "")
+                + (" (staff ambiguous)" if entry.get("staff_ambiguous") else ""),
                 "review-report.json › notehead_audit",
             )
         )

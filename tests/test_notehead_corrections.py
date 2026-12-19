@@ -157,6 +157,13 @@ class ProposeCorrectionsTest(unittest.TestCase):
         proposal = propose_notehead_corrections(report(entry(staff=None)), self.path)
         self.assertIn("could not be read", proposal["needs_crop"][0]["reason"])
 
+    def test_a_staff_ambiguous_notehead_needs_a_crop(self):
+        proposal = propose_notehead_corrections(
+            report(entry(beat_estimate=0.0, pitch="G4", staff_ambiguous=True)), self.path
+        )
+        self.assertEqual(proposal["corrections"], [])
+        self.assertIn("staff attribution is ambiguous", proposal["needs_crop"][0]["reason"])
+
     def test_every_entry_is_accounted_for(self):
         proposal = propose_notehead_corrections(
             report(entry(beat_estimate=0.0, pitch="G4"), entry(beat_estimate=0.0, pitch="C4", page=3)),

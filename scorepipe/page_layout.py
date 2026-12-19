@@ -271,6 +271,7 @@ def locate(
     bbox_space: str = "pdf-points",
     placement: str | None = None,
     box_right: float | None = None,
+    prefer_nearest_staff: bool = False,
 ) -> dict:
     """The system, staff and measure cell a page point falls in.
 
@@ -281,6 +282,12 @@ def locate(
     ``"below"`` for one printed under it, and the other neighbour is dropped.  ``box_right`` is
     the right edge of the box ``x``/``y`` came from, when there is one: a mark whose box ends
     just before a barline anchors to the bar that barline starts.
+
+    A point between the staves of one system is attributed to the upper staff by default, which
+    is how an expression mark printed in the gap is usually anchored.  Noteheads need the nearer
+    staff instead: pass ``prefer_nearest_staff=True``.  The result also reports
+    ``staff_ambiguous`` when the point is close to both staves, so a caller can label the
+    attribution as low-confidence instead of treating it as a certain pitch.
 
     On a page that had to be levelled (:func:`scorepipe.proof_sheet.geometry.estimate_skew`) the
     point is sheared into the page's own level frame first, so a mark printed far to the right is
@@ -327,9 +334,11 @@ def locate(
                 between = below[0]
     left, top, right, bottom = system["bbox_px"]
 
+    staff_bands = system.get("staff_bands_leveled_px") or system.get("staff_bands_px") or []
     staff_index, staff_relation = _staff_position(
-        py, system.get("staff_bands_leveled_px") or system.get("staff_bands_px") or []
+        py, staff_bands, prefer_nearest=prefer_nearest_staff
     )
+    staff_ambiguous = _staff_ambiguous(py, staff_bands)
 
     cells = system["cells"]
     cell, inside_x, anchor = None, False, None
@@ -365,6 +374,7 @@ def locate(
         "system_bbox_pt": system["bbox_pt"],
         "staff": staff_index,
         "staff_position": staff_relation,
+        "staff_ambiguous": staff_ambiguous,
         "measure": None,
         "printed_measure": None,
         "cell_bbox_pt": None,
@@ -583,8 +593,17 @@ def _fit_system_cells(system: dict, wanted: int, points: float) -> str:
     )
 
 
-def _staff_position(py: float, bands: list[list[int] | tuple[int, int]]) -> tuple[int | None, str]:
-    """Which staff of a system a y sits on, and whether it is on, above or below it."""
+def _staff_position(
+    py: float,
+    bands: list[list[int] | tuple[int, int]],
+    *,
+    prefer_nearest: bool = False,
+) -> tuple[int | None, str]:
+    """Which staff of a system a y sits on, and whether it is on, above or below it.
+
+    Points in the gap between two staves default to the upper staff (the historical anchoring
+    for expression marks); ``prefer_nearest`` assigns the closer one, as noteheads require.
+    """
     if not bands:
         return None, "unknown"
     ordered = sorted((int(band[0]), int(band[1])) for band in bands)
@@ -597,7 +616,35 @@ def _staff_position(py: float, bands: list[list[int] | tuple[int, int]]) -> tupl
     if len(above) == len(ordered):
         return len(ordered), f"below staff {len(ordered)}"
     lower = len(above)
-    return lower, f"between staff {lower} and staff {lower + 1}"
+    staff = lower
+    if prefer_nearest:
+        upper_bottom = ordered[lower - 1][1]
+        lower_top = ordered[lower][0]
+        if lower_top - py < py - upper_bottom:
+            staff = lower + 1
+    return staff, f"between staff {lower} and staff {lower + 1}"
+
+
+#: A point between two staves within this many staff spaces of both is an ambiguous attribution.
+#: A grand-staff gap is usually about six spaces, so its midpoint is three spaces from each staff.
+STAFF_AMBIGUITY_SPACES = 3.0
+
+
+def _staff_ambiguous(py: float, bands: list[list[int] | tuple[int, int]]) -> bool:
+    """True when a between-staff point is about equally close to both staves."""
+    ordered = sorted((int(band[0]), int(band[1])) for band in bands)
+    if len(ordered) < 2:
+        return False
+    above = [band for band in ordered if band[1] < py]
+    below = [band for band in ordered if band[0] > py]
+    if not above or not below:
+        return False
+    upper = above[-1]
+    lower = below[0]
+    height = max(1.0, float(upper[1] - upper[0]))
+    space = height / 4.0
+    tolerance = STAFF_AMBIGUITY_SPACES * space
+    return (py - upper[1]) <= tolerance and (lower[0] - py) <= tolerance
 
 
 def with_printed_offset(layout: dict, offset: int) -> dict:

@@ -477,9 +477,19 @@ def locate_unmatched_noteheads(
                 "missing": word["missing"],
             }
             if layout is not None and layout.get("count_ok") is not False:
-                placed = locate(entry["x"], entry["y"], layout)
+                placed = locate(entry["x"], entry["y"], layout, prefer_nearest_staff=True)
                 entry.update(
-                    {key: placed.get(key) for key in ("system", "staff", "staff_position", "measure", "beat_estimate")}
+                    {
+                        key: placed.get(key)
+                        for key in (
+                            "system",
+                            "staff",
+                            "staff_position",
+                            "staff_ambiguous",
+                            "measure",
+                            "beat_estimate",
+                        )
+                    }
                 )
                 entry["pitch"] = _pitch_of(
                     entry, placed, layout, clefs, fifths
@@ -631,6 +641,15 @@ def propose_notehead_corrections(report: dict, musicxml_path) -> dict:
                     **base,
                     "pitch": pitch,
                     "reason": "the page layout, staff or clef/key of this notehead could not be read",
+                }
+            )
+            continue
+        if entry.get("staff_ambiguous"):
+            needs_crop.append(
+                {
+                    **base,
+                    "pitch": pitch,
+                    "reason": "the notehead lies between staves and its staff attribution is ambiguous",
                 }
             )
             continue
