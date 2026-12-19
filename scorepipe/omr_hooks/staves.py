@@ -210,85 +210,45 @@ def install_stave_dedupe(stave_mod) -> bool:
     return True
 
 
-def _ink_staves_from_guarded(front, original, page, gray, syms):
-    """Run ``front._ink_staves_from`` with bar-matched 80% coverage and 0-bar phantom replacement."""
-    required = ("_rows", "MEASURE_MIN_P", "MEASURE_LOW_P", "MEASURE_MIN_W", "Staff")
-    if page is None or any(not hasattr(front, name) for name in required):
-        return original(page, gray, syms)
-    try:
-        from PIL import Image
-        from copisteria.vision.page.staves import find_staves
-    except Exception:
-        return original(page, gray, syms)
+def _guard_ink_staves(front, kept, syms):
+    """Enforce bar-matched 80% coverage and replace 0-bar phantoms on ``original``'s output."""
+    if not kept:
+        return kept
+    required = ("_rows", "MEASURE_MIN_P", "MEASURE_MIN_W")
+    if any(not hasattr(front, name) for name in required):
+        return kept
 
-    try:
-        found_map = find_staves(Image.fromarray(page))
-        if not found_map.staves or found_map.spacing <= 0:
-            return None
-        hs = sorted(s.box[3] - s.box[1] for s in syms if s.fam == "measure" and s.p >= 0.5)
-        box_sp = hs[len(hs) // 2] / 4 if hs else None
-        found = [st for st in found_map.staves if box_sp is None or 0.6 * box_sp <= st.spacing <= 1.6 * box_sp]
-        if not found:
-            return None
-        staves = [
-            front.Staff(
-                bars=[],
-                sp=max(1.0, st.spacing),
-                y0=st.top,
-                y1=st.bottom,
-                x0=float(st.x0),
-                x1=float(st.x1),
-            )
-            for st in found
-        ]
-        claimed = set()
-        for s in syms:
-            if s.fam != "measure" or s.p < front.MEASURE_LOW_P:
-                continue
-            h = s.box[3] - s.box[1]
-            ov = [min(s.box[3], st.y1) - max(s.box[1], st.y0) for st in staves]
-            k = max(range(len(staves)), key=lambda j: ov[j])
-            if ov[k] >= 0.5 * min(h, staves[k].y1 - staves[k].y0):
-                staves[k].bars.append(s.i)
-                claimed.add(s.i)
-        if hs and sum(1 for st in staves if st.bars) < 0.8 * len(
+    staves = list(kept)
+    hs = [s.box[3] - s.box[1] for s in syms if s.fam == "measure" and s.p >= 0.5]
+    if hs:
+        min_rows = len(
             front._rows([s for s in syms if s.fam == "measure" and s.p >= front.MEASURE_MIN_P])
-        ):
+        )
+        if sum(1 for st in staves if st.bars) < 0.8 * min_rows:
             return None
-        rest = [
-            s
-            for s in syms
-            if s.fam == "measure"
-            and s.p >= 0.5
-            and s.i not in claimed
-            and s.box[2] - s.box[0] >= front.MEASURE_MIN_W * (s.box[3] - s.box[1]) / 4
-        ]
+
+    claimed = {bar_idx for st in staves for bar_idx in st.bars}
+    rest = [
+        s
+        for s in syms
+        if s.fam == "measure"
+        and s.p >= 0.5
+        and s.i not in claimed
+        and s.box[2] - s.box[0] >= front.MEASURE_MIN_W * (s.box[3] - s.box[1]) / 4
+    ]
+    if rest:
         for st in front._rows(rest):
             over = [o for o in staves if st.y0 < o.y1 + o.sp and o.y0 < st.y1 + st.sp]
             if not over:
                 staves.append(st)
             elif all(not o.bars for o in over):
-                for o in over:
-                    staves.remove(o)
+                over_ids = {id(o) for o in over}
+                staves = [o for o in staves if id(o) not in over_ids]
                 staves.append(st)
-        notes = [s for s in syms if s.fam in ("note", "rest") and s.p >= 0.5]
-        staves = [
-            st
-            for st in staves
-            if st.bars
-            or sum(
-                1 for n in notes if st.y0 - st.sp <= n.cy <= st.y1 + st.sp and st.x0 <= n.cx <= st.x1
-            )
-            >= 2
-        ]
-        if not staves:
-            return None
         for st in staves:
             st.bars.sort(key=lambda i: syms[i].cx)
         staves.sort(key=lambda st: st.mid)
-        return staves
-    except Exception:
-        return original(page, gray, syms)
+    return staves
 
 
 def install(front) -> bool:
@@ -297,8 +257,8 @@ def install(front) -> bool:
         from copisteria.vision.page import staves as stave_mod
 
         install_stave_dedupe(stave_mod)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"warning: staff dedupe hook skipped ({exc})", file=sys.stderr)
 
     original = getattr(front, "_ink_staves_from", None)
     if original is None:
@@ -311,7 +271,11 @@ def install(front) -> bool:
         return True
 
     def _hooked_ink_staves_from(page, gray, syms):
-        kept = _ink_staves_from_guarded(front, original, page, gray, syms)
+        kept = original(page, gray, syms)
+        try:
+            kept = _guard_ink_staves(front, kept, syms)
+        except Exception as exc:
+            print(f"warning: staff coverage guard skipped ({exc})", file=sys.stderr)
         return restore_dropped_staves(front, page, kept)
 
     _hooked_ink_staves_from._scorepipe_staff_hook = True

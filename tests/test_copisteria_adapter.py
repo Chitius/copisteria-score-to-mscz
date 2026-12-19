@@ -401,9 +401,11 @@ class DeskewAndParallelTest(unittest.TestCase):
         self.assertEqual(angle_mild, 0.0)
         self.assertIs(out_mild, mild)
 
-        # Severe tilts (>= 2.0 deg) whose staff bands collapse are levelled without white corners.
+        # Severe tilts (>= 2.0 deg) whose staff bands collapse are levelled without white corners
+        # or stretched black border wedges on dark-edged scans.
         tilted = Image.new("L", (1000, 600), 200)
         d_tilt = ImageDraw.Draw(tilted)
+        d_tilt.rectangle((0, 0, 999, 2), fill=10)
         shear = math.tan(math.radians(2.5))
         for base_y in (80, 190, 300, 410):
             for i in range(5):
@@ -411,7 +413,9 @@ class DeskewAndParallelTest(unittest.TestCase):
                 d_tilt.line((50, y0, 950, y0 + 900 * shear), fill=20, width=2)
         leveled, angle = copisteria.deskew_scan_image(tilted)
         self.assertGreaterEqual(abs(angle), 2.0)
-        self.assertLessEqual(int(np.asarray(leveled).max()), 200)
+        arr = np.asarray(leveled)
+        self.assertLessEqual(int(arr.max()), 200)
+        self.assertGreaterEqual(int(arr[0, 0]), 180)
         ink_after, _ = ink_mask(leveled)
         self.assertEqual(estimate_skew(ink_after), 0.0)
 

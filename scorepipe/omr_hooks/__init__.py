@@ -20,7 +20,7 @@ from .clefs import fix_barline_clef_copies
 from .fast_runs import (
     BEAMED_NOTE_CLASSES,
     NOTE_QUARTER_BEATS,
-    RUN_DURATION_CANDIDATES,
+    RUN_DURATION_BY_BARS,
     normalize_fast_beamed_runs,
     pick_run_duration,
     split_untyped_rests_xml,
@@ -237,7 +237,7 @@ __all__ = [
     "IncompleteTripletSpec",
     "NOTE_QUARTER_BEATS",
     "RUNNER_SCRIPT",
-    "RUN_DURATION_CANDIDATES",
+    "RUN_DURATION_BY_BARS",
     "TremoloSpec",
     "active_bar_beats",
     "active_clef",

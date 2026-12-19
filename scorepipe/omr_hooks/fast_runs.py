@@ -27,11 +27,6 @@ NOTE_QUARTER_BEATS: dict[str, float] = {
     "note_64th": 0.0625,
 }
 
-RUN_DURATION_CANDIDATES: tuple[tuple[str, float], ...] = (
-    ("note_32nd", 0.125),
-    ("note_64th", 0.0625),
-)
-
 RUN_DURATION_BY_BARS: dict[int, tuple[str, float]] = {
     3: ("note_32nd", 0.125),
     4: ("note_64th", 0.0625),

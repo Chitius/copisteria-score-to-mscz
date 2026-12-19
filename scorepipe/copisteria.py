@@ -312,8 +312,8 @@ def deskew_scan_image(image):
     Mild tilts (< :data:`DESKEW_MIN_ANGLE_DEG`) are left untouched because resampling blur hurts
     OMR more than sub-2-degree skew, and levelling is only applied when horizontal staff bands
     actually collapsed (``raw_bands <= 1``) and recover cleanly (``rot_bands >= 4``).  Rotation
-    uses bicubic interpolation with border replication (falling back to paper-median fill when
-    OpenCV is unavailable) and clamps to the source greyscale range so pure-white corners never
+    uses Pillow bicubic interpolation filled with the page's median greyscale level and clamped
+    to the source greyscale range so neither pure-white corners nor dark scan-border wedges
     shift downstream Otsu thresholding on shaded paper.
     """
     import numpy as np
@@ -341,19 +341,9 @@ def deskew_scan_image(image):
 
     gray = np.asarray(gray_im)
     lo, hi = int(gray.min()), int(gray.max())
-    try:
-        import cv2
-    except ImportError:
-        fill = int(round(float(np.median(gray))))
-        rotated_pil = gray_im.rotate(angle_deg, resample=Image.BICUBIC, expand=False, fillcolor=fill)
-        out = np.clip(np.asarray(rotated_pil), lo, hi).astype(gray.dtype, copy=False)
-        return Image.fromarray(out), angle_deg
-
-    h, w = gray.shape
-    mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle_deg, 1.0)
-    out = cv2.warpAffine(gray, mat, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    if int(out.min()) < lo or int(out.max()) > hi:
-        out = np.clip(out, lo, hi).astype(gray.dtype, copy=False)
+    fill = int(round(float(np.median(gray))))
+    rotated = gray_im.rotate(angle_deg, resample=Image.BICUBIC, expand=False, fillcolor=fill)
+    out = np.clip(np.asarray(rotated), lo, hi).astype(gray.dtype, copy=False)
     return Image.fromarray(out), angle_deg
 
 
