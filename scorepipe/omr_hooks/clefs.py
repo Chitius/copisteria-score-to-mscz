@@ -96,11 +96,11 @@ def fix_barline_clef_copies(rd: Any) -> int:
                         if s.cx > first_x and (c := _normalize_clef_name(s.cls))
                     ]
                     if bar_clef in mid:
-                        if pre and bar_clef not in pre:
+                        if pre and pre[-1] != bar_clef:
                             clef_record["v"] = pre[-1]
                             bar_clef = pre[-1]
                             fixed += 1
-                        elif bar_clef in pre and mid[0] != bar_clef:
+                        elif pre and pre[-1] == bar_clef and mid[0] != bar_clef:
                             pass
                         elif current and bar_clef != current:
                             clef_record["v"] = current

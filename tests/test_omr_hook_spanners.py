@@ -9,13 +9,15 @@ from scorepipe.omr_hooks import octaves, spanners, staves, triplets
 
 
 class _FakeEvent:
-    def __init__(self, kind="note", chord=False, x=100.0, pre=None, post=None, slurs=None):
+    def __init__(self, kind="note", chord=False, x=100.0, pre=None, post=None, slurs=None, dur=None):
         self.kind = kind
         self.chord = chord
         self.x = x
         self.pre = list(pre or [])
         self.post = list(post or [])
         self.slurs = list(slurs or [])
+        if dur is not None:
+            self.dur = dur
 
 
 class _FakeStaff:
@@ -86,6 +88,15 @@ class Phase2OmrHooksTest(unittest.TestCase):
         self.assertIn(("start", 1), e1.slurs)
         self.assertNotIn(("start", 2), e1.slurs)
 
+    def test_wrap_chop_preserves_reused_slur_start_after_earlier_dropped_stop(self):
+        e1 = _FakeEvent()
+        d1 = _FakeEvent(slurs=[("stop", 1)])
+        d2 = _FakeEvent(slurs=[("start", 1)])
+        wrapped = spanners.wrap_chop_preserve_spanners(lambda evs, _cut: [evs[0]])
+        kept = wrapped([e1, d1, d2], 4)
+        self.assertEqual(len(kept), 1)
+        self.assertIn(("start", 1), e1.slurs)
+
     def test_anchor_staff_spanners_moves_secondary_voice_directions_to_voice1(self):
         v1_early = _FakeEvent(x=100.0)
         v1_late = _FakeEvent(x=300.0)
@@ -101,6 +112,20 @@ class Phase2OmrHooksTest(unittest.TestCase):
         self.assertEqual(v2_note.post, [("keep_me", 1, False)])
         self.assertEqual(v1_late.pre, [("pedal", "start", True), ("octave", ("down", 8), False)])
         self.assertEqual(v1_late.post, [("dashes_stop", None, True)])
+
+    def test_anchor_staff_spanners_never_widens_octave_over_unshifted_voice1_notes(self):
+        v1_b0 = _FakeEvent(x=100.0, dur=2.0)
+        v1_b2 = _FakeEvent(x=300.0, dur=2.0)
+        v2_rest = _FakeEvent(kind="rest", x=100.0, dur=1.0)
+        v2_start = _FakeEvent(x=175.0, dur=0.5, pre=[("octave", ("down", 8), False)])
+        v2_stop = _FakeEvent(x=220.0, dur=0.5, post=[("octave", ("stop", 8), False)])
+        built = [[{"staves": [{"voices": {1: [v1_b0, v1_b2], 2: [v2_rest, v2_start, v2_stop]}}]}]]
+        moved = spanners.anchor_staff_spanners_to_primary_voice(built)
+        self.assertEqual(moved, 0)
+        self.assertEqual(v1_b0.pre, [])
+        self.assertEqual(v1_b2.post, [])
+        self.assertEqual(v2_start.pre, [("octave", ("down", 8), False)])
+        self.assertEqual(v2_stop.post, [("octave", ("stop", 8), False)])
 
     def test_recover_missing_grand_staff_braces(self):
         im = Image.new("L", (400, 300), 255)

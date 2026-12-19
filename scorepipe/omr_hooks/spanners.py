@@ -115,14 +115,61 @@ _STAFF_PRE_KINDS = frozenset({"octave", "pedal", "words_dashes"})
 _STAFF_POST_KINDS = frozenset({"octave", "pedal", "dashes_stop"})
 
 
+def _event_beats(evs: list[Any]) -> dict[int, float] | None:
+    """Cumulative onset beat per event when every timed event exposes ``dur``."""
+    cursor = 0.0
+    out: dict[int, float] = {}
+    for ev in evs:
+        kind = getattr(ev, "kind", None)
+        if kind in ("note", "rest", "mrest", "gap"):
+            if getattr(ev, "chord", False) or getattr(ev, "grace", "none") != "none":
+                out[id(ev)] = cursor
+                continue
+            dur = getattr(ev, "dur", None)
+            if dur is None:
+                return None
+            out[id(ev)] = cursor
+            cursor += float(dur)
+        else:
+            out[id(ev)] = cursor
+    return out
+
+
+def _pick_octave_anchor(
+    v0_notes: list[Any],
+    ex: float,
+    *,
+    is_start: bool,
+    v0_beats: dict[int, float] | None,
+    ev_beat: float | None,
+) -> Any | None:
+    """Choose a voice-1 note for an octave-shift endpoint without expanding over unshifted notes."""
+    if is_start:
+        candidates = [n for n in v0_notes if float(getattr(n, "x", 0.0)) >= ex]
+        if not candidates:
+            return None
+        tgt = min(candidates, key=lambda n: float(getattr(n, "x", 0.0)))
+    else:
+        candidates = [n for n in v0_notes if float(getattr(n, "x", 0.0)) <= ex]
+        if not candidates:
+            return None
+        tgt = max(candidates, key=lambda n: float(getattr(n, "x", 0.0)))
+    if v0_beats is not None and ev_beat is not None:
+        tgt_beat = v0_beats.get(id(tgt))
+        if tgt_beat is not None and abs(tgt_beat - ev_beat) > 1e-6:
+            return None
+    return tgt
+
+
 def anchor_staff_spanners_to_primary_voice(built: list) -> int:
     """Move staff-level direction spanners from secondary voices onto the primary voice.
 
     ``write._attach`` places staff-level spanners (``octave``, ``pedal``, ``words_dashes``) on
     the first/last note across all voices.  When a spanner's start lands on voice 2 and its stop
     lands on voice 1 in the same measure, MusicXML emits ``stop`` before ``start`` because voice 1
-    is serialized before ``<backup>``.  Re-anchoring those directions onto the nearest note of the
-    bar's primary voice keeps document order valid.
+    is serialized before ``<backup>``.  Re-anchoring those directions onto voice 1 keeps document
+    order valid, while ``octave`` endpoints are only migrated when the target lies on the safe
+    side of the transposed span (never widening over unshifted notes or dropping shifted notes).
     """
     moved = 0
     for measures in built or ():
@@ -133,20 +180,39 @@ def anchor_staff_spanners_to_primary_voice(built: list) -> int:
                 voices = sorted((st.get("voices") or {}).items())
                 if len(voices) < 2:
                     continue
-                v0_notes = [e for e in voices[0][1] if getattr(e, "kind", None) == "note"]
+                v0_evs = voices[0][1]
+                v0_notes = [e for e in v0_evs if getattr(e, "kind", None) == "note"]
                 if not v0_notes:
                     continue
+                v0_beats = _event_beats(v0_evs)
                 for _voice, evs in voices[1:]:
+                    ev_beats = _event_beats(evs) if v0_beats is not None else None
                     for ev in evs:
                         ex = float(getattr(ev, "x", 0.0))
+                        ev_beat = ev_beats.get(id(ev)) if ev_beats is not None else None
                         pre = getattr(ev, "pre", None)
                         if pre:
                             keep_pre = []
                             for item in pre:
                                 if isinstance(item, tuple) and item and item[0] in _STAFF_PRE_KINDS:
-                                    tgt = min(v0_notes, key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex))
-                                    tgt.pre.append(item)
-                                    moved += 1
+                                    if item[0] == "octave":
+                                        tgt = _pick_octave_anchor(
+                                            v0_notes,
+                                            ex,
+                                            is_start=True,
+                                            v0_beats=v0_beats,
+                                            ev_beat=ev_beat,
+                                        )
+                                    else:
+                                        tgt = min(
+                                            v0_notes,
+                                            key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex),
+                                        )
+                                    if tgt is not None:
+                                        tgt.pre.append(item)
+                                        moved += 1
+                                    else:
+                                        keep_pre.append(item)
                                 else:
                                     keep_pre.append(item)
                             ev.pre = keep_pre
@@ -155,9 +221,24 @@ def anchor_staff_spanners_to_primary_voice(built: list) -> int:
                             keep_post = []
                             for item in post:
                                 if isinstance(item, tuple) and item and item[0] in _STAFF_POST_KINDS:
-                                    tgt = min(v0_notes, key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex))
-                                    tgt.post.append(item)
-                                    moved += 1
+                                    if item[0] == "octave":
+                                        tgt = _pick_octave_anchor(
+                                            v0_notes,
+                                            ex,
+                                            is_start=False,
+                                            v0_beats=v0_beats,
+                                            ev_beat=ev_beat,
+                                        )
+                                    else:
+                                        tgt = min(
+                                            v0_notes,
+                                            key=lambda n: abs(float(getattr(n, "x", 0.0)) - ex),
+                                        )
+                                    if tgt is not None:
+                                        tgt.post.append(item)
+                                        moved += 1
+                                    else:
+                                        keep_post.append(item)
                                 else:
                                     keep_post.append(item)
                             ev.post = keep_post
@@ -184,7 +265,6 @@ def wrap_chop_preserve_spanners(orig_chop):
         return orig_chop
 
     def _hooked_chop(evs, cut):
-        before_ids = [id(e) for e in evs]
         kept = orig_chop(evs, cut)
         if len(kept) == len(evs):
             return kept
@@ -211,22 +291,24 @@ def wrap_chop_preserve_spanners(orig_chop):
                     existing_post.append(item)
         last_note.post = existing_post
 
-        dropped_slur_stops = {
-            num
-            for d in dropped
-            for typ, num in (getattr(d, "slurs", ()) or ())
-            if typ == "stop"
-        }
+        # Track slur starts opened in ``dropped`` in chronological order so an earlier stop
+        # with the same number never masks a later cross-bar start.
+        open_dropped_starts: list[int] = []
+        for d in dropped:
+            for typ, num in getattr(d, "slurs", ()) or ():
+                if typ == "start":
+                    if num not in open_dropped_starts:
+                        open_dropped_starts.append(num)
+                elif typ == "stop":
+                    if num in open_dropped_starts:
+                        open_dropped_starts.remove(num)
         if hasattr(last_note, "slurs"):
-            for d in dropped:
-                for typ, num in getattr(d, "slurs", ()) or ():
-                    if typ == "start" and num not in dropped_slur_stops:
-                        if ("stop", num) in last_note.slurs:
-                            last_note.slurs.remove(("stop", num))
-                        elif ("start", num) not in last_note.slurs:
-                            last_note.slurs.append(("start", num))
+            for num in open_dropped_starts:
+                if ("stop", num) in last_note.slurs:
+                    last_note.slurs.remove(("stop", num))
+                elif ("start", num) not in last_note.slurs:
+                    last_note.slurs.append(("start", num))
 
-        _ = before_ids
         return kept
 
     _hooked_chop._scorepipe_spanner_chop = True

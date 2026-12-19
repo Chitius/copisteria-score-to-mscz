@@ -173,6 +173,23 @@ class FixBarlineClefCopiesTest(unittest.TestCase):
         self.assertEqual(clefs.fix_barline_clef_copies(reading), 0)
         self.assertEqual(reading.tok[101]["clef"]["v"], "G2")
 
+    def test_multiple_pre_clefs_uses_last_opening_clef(self):
+        reading = _reading(
+            [
+                {
+                    "bars": [{"clef": {"v": "G2"}}],
+                    "syms": [
+                        _sym(1, "clef_G2", "clef", 70.0, bar=0),
+                        _sym(2, "clef_F4", "clef", 95.0, bar=0),
+                        _sym(3, "note_quarter", "note", 120.0, bar=0),
+                        _sym(4, "clef_G2", "clef", 200.0, bar=0),
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(clefs.fix_barline_clef_copies(reading), 1)
+        self.assertEqual(reading.tok[100]["clef"]["v"], "F4")
+
 
 if __name__ == "__main__":
     unittest.main()
