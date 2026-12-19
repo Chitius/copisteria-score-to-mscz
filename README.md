@@ -67,11 +67,11 @@ Evaluated across **331 public benchmark pages** using the same [`efficient-music
 
 | Benchmark set | Baseline (All ↓) | With this pipeline (All ↓) | Baseline (Notes+Rests ↓) | With this pipeline (Notes+Rests ↓) | Δ All / Δ NR |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Polish piano scans (112 pages) | 31.76% | **28.58%** | 24.98% | **21.40%** | **-3.18 / -3.58 pp** |
-| OpenScore Lieder scans (55 pages) | 16.77% | **15.43%** | 12.54% | **11.13%** | **-1.34 / -1.41 pp** |
-| OpenScore Lieder renders (64 pages) | 14.52% | **13.97%** | 9.57% | **8.85%** | **-0.55 / -0.72 pp** |
-| Verovio synthetic (100 pages) | 12.00% | **11.68%** | 8.80% | **8.58%** | **-0.32 / -0.21 pp** |
-| **Pooled (331 pages)** | **24.07%** | **21.98%** | **18.59%** | **16.21%** | **-2.09 / -2.39 pp** (-11,571 / -12,137 edits) |
+| Polish piano scans (112 pages) | 31.76% | **28.19%** | 24.98% | **20.96%** | **-3.57 / -4.03 pp** |
+| OpenScore Lieder scans (55 pages) | 16.77% | **15.36%** | 12.54% | **11.06%** | **-1.41 / -1.48 pp** |
+| OpenScore Lieder renders (64 pages) | 14.52% | **13.84%** | 9.57% | **8.72%** | **-0.68 / -0.84 pp** |
+| Verovio synthetic (100 pages) | 12.00% | **10.53%** | 8.80% | **7.45%** | **-1.47 / -1.35 pp** |
+| **Pooled (331 pages)** | **24.07%** | **21.63%** | **18.59%** | **15.83%** | **-2.44 / -2.76 pp** (-13,478 / -14,056 edits) |
 
 > **Protocol note**: Uses the upstream `efficient-musicdiff@646bef94` pooled formula across the four full public sets (`btrkeks/polish-scores`, OpenScore Lieder scans/renders, and Verovio synthetic; baselines match upstream's reported `31.5%` / `16.9%` within ~0.2 pp, evaluated from cached detections without Tesseract `.texts.json` sidecars where absent). Downstream `scorepipe` mechanical structural repair further cuts MusicXML verifier violations by >50% (clean measures rising from 50.8% to 78.4% on Polish piano) while strictly conserving pitches.
 
