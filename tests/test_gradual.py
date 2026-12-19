@@ -36,6 +36,20 @@ FACTS = {
     ]
 }
 
+REST_ONLY_FINAL_MSCX = """
+<museScore><Score><Staff id="1">
+  <Measure>
+    <voice><Chord><durationType>whole</durationType><Note><pitch>60</pitch></Note></Chord></voice>
+  </Measure>
+  <Measure>
+    <voice>
+      <Rest><durationType>whole</durationType></Rest>
+      <StaffText><text>rit.</text></StaffText>
+    </voice>
+  </Measure>
+</Staff></Score></museScore>
+"""
+
 
 class UpgradeGradualTest(unittest.TestCase):
     def test_staff_text_becomes_a_paired_spanner(self):
@@ -68,6 +82,43 @@ class UpgradeGradualTest(unittest.TestCase):
         run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         again = run_phase(doc, DISPLAY_PASSES, ctx, Phase.DISPLAY)
         self.assertEqual(again.changes, 0)
+
+    def test_a_rest_only_final_measure_still_anchors_the_spanner(self):
+        doc = MsxcDocument(ElementTree.fromstring(REST_ONLY_FINAL_MSCX))
+        facts = {"marks": [{"measure": 2, "beat": 0, "text": "rit.", "gradual": "ritardando"}]}
+        run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        measures = doc.staves()[0].findall("Measure")
+        self.assertEqual(
+            [text for text in measures[1].iter("text") if (text.text or "").strip() == "rit."],
+            [],
+            "the printed word must become a GradualTempoChange, not stay staff text",
+        )
+        spanners = [
+            spanner
+            for spanner in measures[1].iter("Spanner")
+            if spanner.get("type") == "GradualTempoChange"
+        ]
+        self.assertEqual(len(spanners), 2, "start and end both sit in the final bar")
+        self.assertTrue(
+            any(
+                spanner.findtext("GradualTempoChange/beginText") == "rit."
+                for spanner in spanners
+            )
+        )
+
+    def test_a_span_that_reaches_past_the_score_is_clamped_to_the_final_barline(self):
+        doc = MsxcDocument(ElementTree.fromstring(MSCX))
+        facts = {"marks": [{"measure": 1, "beat": 3, "text": "rit.", "gradual": "ritardando",
+                            "length_measures": 2}]}
+        run_phase(doc, DISPLAY_PASSES, Context(facts=facts), Phase.DISPLAY)
+        measures = doc.staves()[0].findall("Measure")
+        self.assertEqual(measures[0].findall(".//StaffText"), [])
+        end_spanners = [
+            spanner
+            for spanner in measures[1].iter("Spanner")
+            if spanner.get("type") == "GradualTempoChange"
+        ]
+        self.assertEqual(len(end_spanners), 1, "the span ends at the final barline, not past the score")
 
     def test_every_musescore_tempo_change_type_is_accepted(self):
         from scorepipe.agent_facts import GRADUAL_TYPES, validate_agent_facts

@@ -576,9 +576,7 @@ class UpgradeGradualTexts:
             measure = measures[number - 1]
             if any(_spanner_text(spanner) == text for spanner in measure.iter("Spanner")):
                 continue
-            start_voice = next(
-                (item for item in measure.findall("voice") if item.findall("Chord")), None
-            )
+            start_voice = _voice_with_time(measure)
             if start_voice is None:
                 continue
             if staff_text is None:
@@ -590,6 +588,17 @@ class UpgradeGradualTexts:
             span_measures = int(fact.get("length_measures") or 1)
             span_fractions = str(fact.get("length_fractions") or "").strip()
             end_measure_index = number - 1 + span_measures
+            clamp_to_last_barline = False
+            if end_measure_index >= len(measures):
+                # No following bar exists. Clamp to the final barline instead of leaving the
+                # printed word as non-functional staff text; MuseScore keeps a spanner whose
+                # start/end locations mirror each other, including one that ends in the same bar.
+                end_measure_index = len(measures) - 1
+                clamp_to_last_barline = True
+                notes.append(
+                    f"m{number}: gradual span would end past the last measure; "
+                    "clamped to the final barline"
+                )
             if not 0 <= end_measure_index < len(measures):
                 # MuseScore pairs a spanner only with its mirror image; a start with no end is
                 # dropped on the next save, so the word stays staff text and the report says so.
@@ -599,9 +608,7 @@ class UpgradeGradualTexts:
                 )
                 continue
             end_measure = measures[end_measure_index]
-            end_voice = next(
-                (item for item in end_measure.findall("voice") if item.findall("Chord")), None
-            )
+            end_voice = _voice_with_time(end_measure)
             if end_voice is None:
                 continue
             if staff_text in list(voice):
@@ -609,9 +616,12 @@ class UpgradeGradualTexts:
             start_index, start_cursor = _insert_point(
                 start_voice, beat, measure_quarters.get(id(measure), 4.0)
             )
+            end_quarters = _fraction_quarters(span_fractions)
+            if clamp_to_last_barline:
+                end_quarters = measure_quarters.get(id(end_measure), 4.0)
             end_index, end_cursor = _insert_point(
                 end_voice,
-                _fraction_quarters(span_fractions),
+                end_quarters,
                 measure_quarters.get(id(end_measure), 4.0),
             )
             # MuseScore stores a spanner end as a *relative* location: ``measures`` is the measure
@@ -628,6 +638,23 @@ class UpgradeGradualTexts:
             end_voice.insert(end_index, _gradual_end(measures_delta, fractions_delta))
             changed += 1
         return PassResult(changed=changed, notes=notes)
+
+
+def _voice_with_time(measure):
+    """A voice that can anchor a spanner, including a rest-only voice.
+
+    A tempo change is not tied to a sounding note: in the final bar of a multi-staff score a
+    resting staff may hold only a whole rest while another staff carries the notes. Restricting
+    the anchor to ``Chord`` left the printed word as plain staff text there.
+    """
+    return next(
+        (
+            item
+            for item in measure.findall("voice")
+            if item.findall("Chord") or item.findall("Rest")
+        ),
+        None,
+    )
 
 
 def _find_staff_text(staves, number: int, text: str):
