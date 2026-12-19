@@ -134,8 +134,10 @@ facts file still injects the word as plain staff text, while the agent path refu
 abbreviation — `cal.` → `calando`, `smorz.` → `smorzando`, `sost.` → `sostenuto`). The spanner ends
 `length_measures` measures after the fact measure (default 1); `length_fractions` (e.g. `1/4`) adds
 that fraction of a bar past that measure's start, never before it — a negative value clamps to the
-next barline instead of moving the end backwards. Quote the printed word exactly — the text match
-is literal, including italics.
+next barline instead of moving the end backwards. A span that would end past the last measure is
+clamped to the final barline and reported in the pass notes, so a closing `rit.` in the final bar
+still becomes a functional GradualTempoChange. Quote the printed word exactly — the text match is
+literal, including italics.
 
 The spanner is drawn as a dashed line even when the page prints only the word (`rit.` with no
 line): that line is MuseScore's object for a gradual tempo change, and the printed word is kept as
@@ -338,7 +340,7 @@ A printed fast run that the OMR merged into plain notes — eleven sixteenths in
 }
 ```
 
-The events must sound **exactly** the span length (`end_beat - start_beat`); a mismatch, a span past the barline, or a duration that no reachable `<divisions>` grid can express is refused with the reason. The other voices of the measure are preserved, and the bar keeps its length, so the trailing measures stay aligned. The collisions a reviewer must check first are ties and slurs that ran into the replaced notes: name a `"tie": "start"` / `"stop"` on the events when the printed line continues. `verify_corrections` then re-checks that the span's pitches are present in that measure, staff and beat range after the pipeline.
+The events must sound **exactly** the span length (`end_beat - start_beat`); a mismatch, a span past the barline, or a duration that no reachable `<divisions>` grid can express is refused with the reason. A leading grace event (`"grace": true`) consumes no time and may travel with the first sounded event when the rewritten slice starts on a printed grace note; the grace's pitch is not treated as a sounding-pitch anchor by verification. The other voices of the measure are preserved, and the bar keeps its length, so the trailing measures stay aligned. The collisions a reviewer must check first are ties and slurs that ran into the replaced notes: name a `"tie": "start"` / `"stop"` on the events when the printed line continues. `verify_corrections` then re-checks that the span's pitches are present in that measure, staff and beat range after the pipeline.
 
 A printed fast run has to be typed from the crops, and the reason is measured rather than
 assumed. Reading the *heads* is solvable: `pdftotext -bbox` batches a beamed group into word boxes

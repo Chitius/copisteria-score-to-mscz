@@ -201,7 +201,7 @@ artifact, not an alternative final delivery. `forced-truncation/` is absent when
 verifies clean (see below): the report then says `status: "not-needed"` and no
 `truncation-report.json` is written. `review-report.json` records page coverage, missing
 pages, unresolved claims, corrections, patch count, the delivered `musicxml_sha256`, the mechanical baseline exits and artifact
-paths, plus a `findings` list for non-blocking problems (such as a dirty baseline). Recorded-but-not-judged events — a patch bound to a different baseline hash, a run report without truncation counters — are collected under `notices` instead, so they cannot be mistaken for a defect of the delivered score. It also
+paths, plus a `findings` list for non-blocking problems (such as a dirty baseline). Recorded-but-not-judged events — a patch bound to a different baseline hash, a run report without truncation counters — are collected under `notices` instead, so they cannot be mistaken for a defect of the delivered score. The patch-hash notice names the mechanical baseline (the comparison tree with no facts or patches); a mismatch is informational when the patch was accepted against a facts- or credit-injected draft, and the reviewed run still applies the patch by its note anchors. It also
 keeps `reviewed_pipeline_exit` and `reviewed_verifier_codes` beside `pipeline_exit`, because
 `pipeline_exit` follows the root artifacts once the forced copy ships; `preset` names a fast
 iteration run (`"dev"`) and is absent for a normal final run.
@@ -217,9 +217,12 @@ report written before the counters existed has an empty `counters` and falls bac
 
 `sheets` reports the proof-sheet stage: `dir`, `exit`, and `pdf`/`html` when the delivery-root
 copies exist, plus `render_mode` (which left column the sheets compared — the delivered `.mscz` or a
-fallback) and `status` when `review/sheets/review_sheet_summary.json` was written. A non-zero `exit`
-adds a finding that names the outcome: a partial alignment, "no MuseScore renderer was available",
-or "no sheet was produced".
+fallback) and `status` when `review/sheets/review_sheet_summary.json` was written. The summary keeps
+alignment separate from confidence: `status` is `aligned`, `aligned_with_confidence_prompts` or
+`incomplete`; `alignment` names the aligned/unaligned/partial pages, and `confidence_prompts` (also
+mirrored as the legacy `issues` key) holds the red/yellow/length counts. A non-zero `exit` adds a
+finding that names the outcome: a partial alignment, "no MuseScore renderer was available", or "no
+sheet was produced".
 
 When a facts gate stops the run early (facts that cannot be merged, an invalid facts payload, a
 `--skip-facts` conflict), `review-report.json` is written with `ready: false`, `blockers` and
@@ -436,7 +439,9 @@ Outputs: `<page>.compare.png`, `<page>.compare.json`,
 cover/TOC page that lists page number, OMR page stem, measure count, red/yellow count and alignment;
 each comparison page carries a footer with the score name, the source file name and `page i/N`),
 `review_sheet.md` (the score-wide priority list: objective length errors first, then by score) and
-`review_sheet_summary.json` (three-state status, red/yellow/length counts, exit 1 when incomplete).
+`review_sheet_summary.json` (`status`: `aligned`, `aligned_with_confidence_prompts` or `incomplete`;
+`alignment` and `confidence_prompts` keep the two questions separate, with `issues` retained as the
+legacy confidence-count alias; exit 1 when incomplete).
 `review.py` copies `review-sheets.pdf` to the delivery root as well and records it in
 `review-report.json` / `delivery.json`, so the human-facing file sits next to `score.pdf`.
 `_render/` under `review/sheets/` is the per-page render cache (the exact MusicXML/PDF/SVG the sheet
