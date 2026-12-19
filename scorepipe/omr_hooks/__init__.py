@@ -76,6 +76,30 @@ def _page_image() -> str | None:
     return _CURRENT_PAGE[0]
 
 
+def _engine_owned_features(copisteria_pkg) -> frozenset[str]:
+    """Return every feature name implemented (and therefore governed) by ``copisteria_pkg``.
+
+    Unions ``FORK_FEATURES`` (default-on guarantees) with ``scorepipe_fixes.FIX_FLAGS`` keys so
+    that features the engine deliberately keeps opt-in (default-off) are never silently re-enabled
+    by a duplicate runtime monkey-patch here.  Stock upstream exposes neither attribute, returning
+    an empty set so all portable runtime hooks attach automatically.
+    """
+    owned: set[str] = set()
+    raw_features = getattr(copisteria_pkg, "FORK_FEATURES", None)
+    if isinstance(raw_features, (set, frozenset, list, tuple)):
+        owned.update(str(item) for item in raw_features)
+    fixes_mod = getattr(copisteria_pkg, "scorepipe_fixes", None)
+    if fixes_mod is None:
+        try:
+            from copisteria import scorepipe_fixes as fixes_mod  # type: ignore[assignment]
+        except Exception:
+            fixes_mod = None
+    fix_flags = getattr(fixes_mod, "FIX_FLAGS", None) if fixes_mod is not None else None
+    if isinstance(fix_flags, dict):
+        owned.update(str(key) for key in fix_flags)
+    return frozenset(owned)
+
+
 def install_hooks() -> dict[str, bool]:
     """Patch upstream ``copisteria`` entry points in place; safe to call repeatedly."""
     global _HOOKS_INSTALLED
@@ -92,10 +116,7 @@ def install_hooks() -> dict[str, bool]:
     import copisteria
     from copisteria import front, pipeline, revise, write
 
-    raw_features = getattr(copisteria, "FORK_FEATURES", None)
-    fork_features: frozenset[str] = (
-        frozenset(raw_features) if isinstance(raw_features, (set, frozenset, list, tuple)) else frozenset()
-    )
+    fork_features = _engine_owned_features(copisteria)
 
     installed = {
         "assign": False,

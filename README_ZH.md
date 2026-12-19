@@ -63,15 +63,17 @@
 
 ### 实测改进效果（同源 OMR-NED 对照）
 
-在公开的 **Polish 历史钢琴扫描谱**（[`btrkeks/polish-scores`](https://huggingface.co/datasets/btrkeks/polish-scores)，按 `::4` 等距抽样 28 / 112 页）上，使用与上游相同的 [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) 计算整集汇总 OMR-NED（越低越好）及大谱表对齐音符 F1：
+在四个公开评测集共 **331 页** 上，使用与上游相同的 [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) 整集汇总公式计算 OMR-NED（越低越好；真值符号数完全一致）：
 
-| 配置阶段 | OMR-NED (All ↓) | Notes+Beams+Voicing ↓ | 音高+起音 F1 ↑ | 结构违规 ↓（干净小节 %） |
-| --- | ---: | ---: | ---: | ---: |
-| `copista-28m` 原生（无纠偏 / 无 Hook） | 35.09% | 25.92% | 0.7110 | 856（50.8%） |
-| `+ 扫描纠偏 & 运行时 Hook` | **32.11%** | **22.61%** | 0.7540 | 742（58.7%） |
-| `+ 完整 scorepipe 结构修复` | 33.92% | 23.56% | **0.7541** | **392（78.4%）** |
+| 评测集 | 基线 (All ↓) | 改进后 (All ↓) | 基线 (Notes+Rests ↓) | 改进后 (Notes+Rests ↓) | Δ All / Δ NR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Polish 历史钢琴扫描谱（112 页） | 31.76% | **28.58%** | 24.98% | **21.40%** | **-3.18 / -3.58 pp** |
+| OpenScore Lieder 扫描谱（55 页） | 16.77% | **15.43%** | 12.54% | **11.13%** | **-1.34 / -1.41 pp** |
+| OpenScore Lieder 渲染谱（64 页） | 14.52% | **13.97%** | 9.57% | **8.85%** | **-0.55 / -0.72 pp** |
+| Verovio 合成谱（100 页） | 12.00% | **11.68%** | 8.80% | **8.58%** | **-0.32 / -0.21 pp** |
+| **合计（331 页）** | **24.07%** | **21.98%** | **18.59%** | **16.21%** | **-2.09 / -2.39 pp**（-11,571 / -12,137 次编辑） |
 
-> **口径说明**：本表沿用上游 `efficient-musicdiff@646bef94` 整集汇总公式，但为 28 页等距抽样且未传入 Tesseract `.texts.json`（故原生基线高于上游 112 页全集 `31.5%`）；第二列计入了 `Beams | Voicing`（较上游纯音符休止 `24.7%` 更严格）。此外，Polish 真值不含表情/踏板记号并保留原版跨拍连梁，完整结构修复把违规压降 54%（干净小节升至 78.4%）的同时，`OMR-NED (All)` 较仅 Hook 组略回升但仍优于原生基线。在公开 GitHub 渲染谱验证中，莫扎特弦乐四重奏 K.464（4 页）实测误差率 **5.40%**，与上游弦乐四重奏渲染集（`5.8%`）口径吻合；上游 Lieder HF 基准集需授权且已裁去人声与歌词，故未直接并列。
+> **口径说明**：本表沿用上游 `efficient-musicdiff@646bef94` 整集汇总公式，覆盖四个完整公开评测集（`btrkeks/polish-scores`、OpenScore Lieder 扫描/渲染及 Verovio 合成集；基线与上游报告的 `31.5%` / `16.9%` 误差在 ~0.2 pp 内，使用缓存检测结果且缺省未传入 Tesseract `.texts.json`）。下游 `scorepipe` 机械结构修复在此基础上继续将 MusicXML 结构违规压降 50% 以上（Polish 钢琴干净小节由 50.8% 升至 78.4%），且严格守恒音高。
 
 ---
 
@@ -146,7 +148,7 @@ PDF
 ### 1. 准备依赖与环境诊断
 
 - **Python 3.10+**：运行本项目。
-- **[copisteria](https://github.com/kobimusic/copisteria) 与模型权重**：负责 OMR；推荐优先使用维护中的 [`Chitius/copisteria` `scorepipe` 分支](https://github.com/Chitius/copisteria/tree/scorepipe)（已原生合入各项修复，`scorepipe` 会通过 `FORK_FEATURES` 自动识别并避免重复挂载）。原版上游 `kobimusic/copisteria` 仍 100% 兼容，运行时 Hook 会自动补齐通用修复。
+- **[copisteria](https://github.com/kobimusic/copisteria) 与模型权重**：负责 OMR；按[环境配置文档](references/environment.md)准备独立 Python 环境。
 - **MuseScore 4**：生成 `.mscz`、渲染 PDF 与导出 MIDI。
 - **poppler**：提供 `pdfinfo`、`pdftoppm`、`pdfimages`（及矢量 PDF 取证所需的 `pdftotext`、`pdftocairo`）。
 

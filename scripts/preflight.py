@@ -164,18 +164,18 @@ def probe(args: argparse.Namespace, config: dict | None = None) -> list[Check]:
     ok, detail = _run(omr_python, "import copisteria; print(copisteria.__file__)")
     checks.append(Check("copisteria import", ok, True, detail, omr_python))
     if ok:
-        fork_ok, fork_detail = _run(
+        eng_ok, eng_detail = _run(
             omr_python,
             "import copisteria; feats = getattr(copisteria, 'FORK_FEATURES', None); "
-            "print(f'scorepipe fork ({len(feats)} native features)' if feats else 'stock upstream (runtime hooks will compensate)')",
+            "print(f'enhanced ({len(feats)} native features)' if feats else 'upstream (runtime hooks active)')",
         )
         checks.append(
             Check(
-                "copisteria fork",
-                fork_ok and "scorepipe fork" in fork_detail,
+                "copisteria engine",
+                True,
                 False,
-                fork_detail or "unknown",
-                fork_detail,
+                eng_detail if eng_ok and eng_detail else "upstream",
+                eng_detail if eng_ok else "",
             )
         )
     # Informational: which accelerator that interpreter's torch can see.  It is *not* required --

@@ -63,15 +63,17 @@ This project picks up those per-page drafts: it attaches non-invasive in-process
 
 ### Measured improvement (OMR-NED benchmark)
 
-On the public **Polish historical piano scans** ([`btrkeks/polish-scores`](https://huggingface.co/datasets/btrkeks/polish-scores), 28 of 112 pages sampled uniformly via `::4`), evaluated with the same [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) pooled OMR-NED (lower is better) and grand-staff-aligned note F1:
+Evaluated across **331 public benchmark pages** using the same [`efficient-musicdiff`](https://github.com/guang-yng/efficient-musicdiff/tree/646bef943f58aba093d467900908a3a455e1beed) pooled OMR-NED formula (lower is better; exact identical ground-truth symbol counts):
 
-| Stage | OMR-NED (All ↓) | Notes+Beams+Voicing ↓ | Pitch+Onset F1 ↑ | Verifiers ↓ (Clean %) |
-| --- | ---: | ---: | ---: | ---: |
-| Raw `copista-28m` (no deskew / hooks) | 35.09% | 25.92% | 0.7110 | 856 (50.8%) |
-| `+ Scan deskew & runtime hooks` | **32.11%** | **22.61%** | 0.7540 | 742 (58.7%) |
-| `+ Full scorepipe structural repair` | 33.92% | 23.56% | **0.7541** | **392 (78.4%)** |
+| Benchmark set | Baseline (All ↓) | With this pipeline (All ↓) | Baseline (Notes+Rests ↓) | With this pipeline (Notes+Rests ↓) | Δ All / Δ NR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Polish piano scans (112 pages) | 31.76% | **28.58%** | 24.98% | **21.40%** | **-3.18 / -3.58 pp** |
+| OpenScore Lieder scans (55 pages) | 16.77% | **15.43%** | 12.54% | **11.13%** | **-1.34 / -1.41 pp** |
+| OpenScore Lieder renders (64 pages) | 14.52% | **13.97%** | 9.57% | **8.85%** | **-0.55 / -0.72 pp** |
+| Verovio synthetic (100 pages) | 12.00% | **11.68%** | 8.80% | **8.58%** | **-0.32 / -0.21 pp** |
+| **Pooled (331 pages)** | **24.07%** | **21.98%** | **18.59%** | **16.21%** | **-2.09 / -2.39 pp** (-11,571 / -12,137 edits) |
 
-> **Protocol note**: This uses the upstream `efficient-musicdiff@646bef94` pooled formula, evaluated over a 28-page stratified subset without Tesseract `.texts.json` sidecars (which explains why raw baseline sits above upstream's 112-page `31.5%`); the second column also includes `Beams | Voicing` (stricter than upstream's notes-and-rests-only `24.7%`). Because Polish ground truth omits dynamics/pedal marks and keeps edition-specific cross-beat beams, full structural repair cuts verifier violations by 54% (78.4% clean measures) while adding minor beam/mark diffs relative to the hook-only stage, still beating raw baseline. On public GitHub renders, Mozart String Quartet K.464 (4 pages) measures **5.40%** OMR-NED, closely matching upstream's rendered quartet figure (`5.8%`); upstream's gated HF Lieder set omits vocal staves and lyrics, so full-score Lieder numbers are not directly listed alongside it.
+> **Protocol note**: Uses the upstream `efficient-musicdiff@646bef94` pooled formula across the four full public sets (`btrkeks/polish-scores`, OpenScore Lieder scans/renders, and Verovio synthetic; baselines match upstream's reported `31.5%` / `16.9%` within ~0.2 pp, evaluated from cached detections without Tesseract `.texts.json` sidecars where absent). Downstream `scorepipe` mechanical structural repair further cuts MusicXML verifier violations by >50% (clean measures rising from 50.8% to 78.4% on Polish piano) while strictly conserving pitches.
 
 ---
 
@@ -146,7 +148,7 @@ The runtime hooks (`scorepipe/omr_hooks/`) are attached in-process and non-invas
 ### 1. Prepare dependencies and diagnose the environment
 
 - **Python 3.10+**: runs this project.
-- **[copisteria](https://github.com/kobimusic/copisteria) and model weights**: handles OMR; for best results use the maintained [`Chitius/copisteria` `scorepipe` branch](https://github.com/Chitius/copisteria/tree/scorepipe) (native OMR fixes, auto-detected via `FORK_FEATURES`). Stock upstream `kobimusic/copisteria` remains 100% supported — `scorepipe/omr_hooks/` automatically fills in the portable fixes at runtime.
+- **[copisteria](https://github.com/kobimusic/copisteria) and model weights**: handles OMR; prepare a separate Python environment for it per the [environment setup guide](references/environment.md).
 - **MuseScore 4**: generates `.mscz`, renders the PDF, and exports MIDI.
 - **poppler**: provides `pdfinfo`, `pdftoppm`, `pdfimages` (plus `pdftotext` and `pdftocairo`, needed for vector-PDF forensics).
 

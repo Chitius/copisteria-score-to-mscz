@@ -840,11 +840,25 @@ class OmrHooksTest(unittest.TestCase):
         fake_pipeline.read_revised = orig_read_revised
         fake_pipeline.write = fake_write
 
+        fake_fixes = types.ModuleType("copisteria.scorepipe_fixes")
+        fake_fixes.FIX_FLAGS = {
+            "assign_inside_staff": True,
+            "assign_ottava_staff": True,
+            "inside_staff_positions": False,
+            "restore_dropped_staves": True,
+            "grand_staff_brace_recovery": True,
+            "fast_runs": False,
+            "tremolos": True,
+            "triplets": False,
+            "outlier_pitch_guard": True,
+        }
+
         fake_pkg = types.ModuleType("copisteria")
         fake_pkg.front = fake_front
         fake_pkg.revise = fake_revise
         fake_pkg.write = fake_write
         fake_pkg.pipeline = fake_pipeline
+        fake_pkg.scorepipe_fixes = fake_fixes
         fake_pkg.FORK_FEATURES = frozenset({
             "non_overlapping_staves",
             "ink_staves_coverage_guard",
@@ -867,6 +881,7 @@ class OmrHooksTest(unittest.TestCase):
             "copisteria.revise": fake_revise,
             "copisteria.write": fake_write,
             "copisteria.pipeline": fake_pipeline,
+            "copisteria.scorepipe_fixes": fake_fixes,
             "copisteria.vision.page.staves": fake_stave_mod,
         }
         with (
@@ -885,19 +900,15 @@ class OmrHooksTest(unittest.TestCase):
                     "octaves": True,
                 },
             )
-            # Zero double-wrapping on native fork features
+            # Zero monkey-patching on all 6 engine-owned entrypoints (including default-off opt-ins).
             self.assertIs(fake_front._assign, orig_assign)
             self.assertIs(fake_front._ink_staves_from, orig_ink)
             self.assertIs(fake_stave_mod.group_staves, orig_group_staves)
-            self.assertIsNot(fake_revise.read_revised, orig_read_revised)  # fast_runs/triplets stay opt-in
+            self.assertIs(fake_revise.read_revised, orig_read_revised)
             self.assertIs(fake_write._attach, orig_attach)
             self.assertIs(fake_write._chop, orig_chop)
             # PDF-vector octave reconciliation remains wrapped on write.write
             self.assertIsNot(fake_write.write, orig_write)
-            # outlier_pitch_guard supersedes fix_inside_staff_positions
-            with patch.object(omr_hooks, "fix_inside_staff_positions") as pos_mock:
-                fake_revise.read_revised()
-                pos_mock.assert_not_called()
 
     def test_runner_appends_repo_root_and_honors_disable_env(self):
         fake_pipeline = types.ModuleType("copisteria.pipeline")
