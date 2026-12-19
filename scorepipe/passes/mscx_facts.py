@@ -632,6 +632,8 @@ class UpgradeGradualTexts:
             # location is derived from where the two spanners really sit in the voice.
             measures_delta = end_measure_index - (number - 1)
             fractions_delta = (end_cursor - start_cursor) / 4
+            if end_voice is start_voice and start_index <= end_index:
+                end_index += 1
             start_voice.insert(
                 start_index, _gradual_start(text, gradual, measures_delta, fractions_delta)
             )

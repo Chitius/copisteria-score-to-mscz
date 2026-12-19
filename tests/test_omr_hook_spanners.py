@@ -135,6 +135,20 @@ class Phase2OmrHooksTest(unittest.TestCase):
         self.assertEqual(v2_start.pre, [("octave", ("down", 8), False)])
         self.assertEqual(v2_stop.post, [("octave", ("stop", 8), False)])
 
+    def test_event_beats_anchors_chord_member_to_root_onset(self):
+        v1_b0 = _FakeEvent(x=100.0, dur=1.0)
+        v1_b1 = _FakeEvent(x=200.0, dur=1.0)
+        v2_root = _FakeEvent(x=100.0, dur=1.0)
+        v2_member = _FakeEvent(chord=True, x=100.0, dur=1.0, pre=[("octave", ("down", 8), False)])
+        built = [[{"staves": [{"voices": {1: [v1_b0, v1_b1], 2: [v2_root, v2_member]}}]}]]
+        beats = spanners._event_beats([v2_root, v2_member])
+        self.assertEqual(beats[id(v2_root)], 0.0)
+        self.assertEqual(beats[id(v2_member)], 0.0)
+        moved = spanners.anchor_staff_spanners_to_primary_voice(built)
+        self.assertEqual(moved, 1)
+        self.assertEqual(v1_b0.pre, [("octave", ("down", 8), False)])
+        self.assertEqual(v1_b1.pre, [])
+
     def test_recover_missing_grand_staff_braces(self):
         im = Image.new("L", (400, 300), 255)
         d = ImageDraw.Draw(im)

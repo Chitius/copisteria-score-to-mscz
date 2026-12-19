@@ -413,8 +413,10 @@ def _identity_value(value):
         return round(float(value), 6)
     if isinstance(value, str):
         return value.strip()
-    if isinstance(value, (dict, list, tuple)):
-        return repr(value)
+    if isinstance(value, dict):
+        return tuple(sorted((str(k), _identity_value(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_identity_value(v) for v in value)
     return value
 
 
@@ -457,7 +459,7 @@ def _correction_key(correction: dict) -> tuple:
         sorted(
             (field, _identity_value(value))
             for field, value in correction.items()
-            if field not in _CORRECTION_METADATA_FIELDS
+            if field not in _CORRECTION_METADATA_FIELDS and value is not None
         )
     )
 

@@ -210,6 +210,34 @@ class AgentFactsTest(unittest.TestCase):
         )
         self.assertEqual(len(merged["corrections"]), 1)
 
+    def test_merge_deduplicates_nested_dict_key_order_and_float_spelling(self):
+        first = {
+            "kind": "span-replace",
+            "measure": 12,
+            "staff": 2,
+            "voice": "5",
+            "start_beat": 0,
+            "end_beat": 0.5,
+            "events": [{"pitch": "Db3", "duration": "eighth"}],
+            "page": 1,
+            "bbox": [1, 2, 3, 4],
+            "evidence": "first page",
+        }
+        second = {
+            "kind": "span-replace",
+            "measure": 12,
+            "staff": 2,
+            "voice": "5",
+            "start_beat": 0.0,
+            "end_beat": 0.5,
+            "events": [{"duration": "eighth", "pitch": "Db3"}],
+            "page": 2,
+            "bbox": [5, 6, 7, 8],
+            "evidence": "second page",
+        }
+        merged = merge_agent_facts([payload(corrections=[first]), payload(corrections=[second])])
+        self.assertEqual(len(merged["corrections"]), 1)
+
     def test_printed_credit_labels_are_preserved(self):
         data = payload(
             credits=[

@@ -118,16 +118,21 @@ _STAFF_POST_KINDS = frozenset({"octave", "pedal", "dashes_stop"})
 def _event_beats(evs: list[Any]) -> dict[int, float] | None:
     """Cumulative onset beat per event when every timed event exposes ``dur``."""
     cursor = 0.0
+    root_cursor = 0.0
     out: dict[int, float] = {}
     for ev in evs:
         kind = getattr(ev, "kind", None)
         if kind in ("note", "rest", "mrest", "gap"):
-            if getattr(ev, "chord", False) or getattr(ev, "grace", "none") != "none":
+            if getattr(ev, "chord", False):
+                out[id(ev)] = root_cursor
+                continue
+            if getattr(ev, "grace", "none") != "none":
                 out[id(ev)] = cursor
                 continue
             dur = getattr(ev, "dur", None)
             if dur is None:
                 return None
+            root_cursor = cursor
             out[id(ev)] = cursor
             cursor += float(dur)
         else:

@@ -105,6 +105,8 @@ class UpgradeGradualTest(unittest.TestCase):
                 for spanner in spanners
             )
         )
+        voice = measures[1].find("voice")
+        self.assertEqual([child.tag for child in voice], ["Spanner", "Rest", "Spanner"])
 
     def test_a_span_that_reaches_past_the_score_is_clamped_to_the_final_barline(self):
         doc = MsxcDocument(ElementTree.fromstring(MSCX))
