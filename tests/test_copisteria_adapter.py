@@ -433,6 +433,28 @@ class DeskewAndParallelTest(unittest.TestCase):
         self.assertEqual([p.name for p in shards[0]], ["p1.png", "p3.png", "p5.png"])
         self.assertEqual([p.name for p in shards[1]], ["p2.png", "p4.png"])
 
+    def test_auto_jobs_are_bounded_by_available_memory(self):
+        with (
+            patch.object(copisteria, "_available_memory_bytes", return_value=5 * 1024**3),
+            patch.object(copisteria.os, "cpu_count", return_value=24),
+        ):
+            self.assertEqual(copisteria.resolve_omr_jobs("auto", 10), 2)
+        with (
+            patch.object(copisteria, "_available_memory_bytes", return_value=12 * 1024**3),
+            patch.object(copisteria.os, "cpu_count", return_value=24),
+        ):
+            self.assertEqual(copisteria.resolve_omr_jobs("auto", 10), 5)
+        with (
+            patch.object(copisteria, "_available_memory_bytes", return_value=None),
+            patch.object(copisteria.os, "cpu_count", return_value=24),
+        ):
+            self.assertEqual(copisteria.resolve_omr_jobs("auto", 10), 6)
+        with (
+            patch.object(copisteria, "_available_memory_bytes", return_value=512 * 1024**2),
+            patch.object(copisteria.os, "cpu_count", return_value=24),
+        ):
+            self.assertEqual(copisteria.resolve_omr_jobs("auto", 10), 1)
+
     def test_vector_texts_sidecar_keeps_numbers_and_margin_labels_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "score_p01.png"

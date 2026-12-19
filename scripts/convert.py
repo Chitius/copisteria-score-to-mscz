@@ -231,7 +231,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--jobs",
         default="1",
-        help="parallel OMR worker processes for multi-page PDFs (integer >= 1 or 'auto', default: 1)",
+        help=(
+            "parallel OMR worker processes for multi-page PDFs (integer >= 1 or 'auto', "
+            "default: 1); 'auto' caps workers by CPU cores and available physical memory"
+        ),
     )
     parser.add_argument(
         "--converter",

@@ -24,6 +24,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -43,6 +44,12 @@ RENDER_DPI = 300
 MAX_LONG_SIDE = 4200
 #: Hard pixel ceiling for the raster handed to Pillow/OpenCV (A4 at 300 dpi is 8.7 MP).
 MAX_PAGE_PIXELS = 40_000_000
+#: A 28m OMR worker has been observed around 1 GB RSS; 2 GiB leaves room for the detector's
+#: peak, the decoded page and the parent. Used only when ``--jobs auto`` chooses a worker count.
+OMR_AUTO_WORKER_MEMORY_BYTES = 2 * 1024**3
+#: Keep physical memory free for the OS, MuseScore and the orchestrating process.
+OMR_AUTO_MEMORY_RESERVE_BYTES = 1 * 1024**3
+OMR_AUTO_MAX_JOBS = 6
 
 _PDFINFO_PAGES = re.compile(r"^Pages:\s+(\d+)", re.MULTILINE)
 _PDFINFO_SIZE = re.compile(r"^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts", re.MULTILINE)
@@ -590,15 +597,72 @@ def build_copisteria_command(
     return command
 
 
+def _available_memory_bytes() -> int | None:
+    """Physical memory currently available, or ``None`` when this platform cannot report it."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullAvailPhys)
+            return None
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            for line in meminfo.read_text(encoding="ascii", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+        if hasattr(os, "sysconf"):
+            pages = int(os.sysconf("SC_AVPHYS_PAGES"))
+            size = int(os.sysconf("SC_PAGE_SIZE"))
+            if pages > 0 and size > 0:
+                return pages * size
+    except Exception:  # noqa: BLE001 - memory reporting is best-effort; never fail job selection
+        return None
+    return None
+
+
+def _auto_memory_workers() -> int | None:
+    """How many workers the currently available physical memory can host."""
+    available = _available_memory_bytes()
+    if available is None:
+        return None
+    usable = available - OMR_AUTO_MEMORY_RESERVE_BYTES
+    return max(1, usable // OMR_AUTO_WORKER_MEMORY_BYTES)
+
+
 def resolve_omr_jobs(jobs: int | str | None, page_count: int) -> int:
-    """Resolve ``--jobs`` (integer or ``'auto'``) into a safe worker process count."""
+    """Resolve ``--jobs`` (integer or ``'auto'``) into a safe worker process count.
+
+    ``auto`` caps workers by page count, half the CPU cores and available physical memory: an
+    OMR worker keeps a detector and the decoded page in RAM, so CPU count alone can overcommit a
+    small machine. The memory probe is best-effort; an unknown value falls back to the CPU cap.
+    """
     if page_count <= 1 or jobs is None:
         return 1
     if isinstance(jobs, str):
         token = jobs.strip().lower()
         if token == "auto":
             cores = os.cpu_count() or 2
-            return max(1, min(page_count, max(1, cores // 2), 6))
+            limit = max(1, min(page_count, max(1, cores // 2), OMR_AUTO_MAX_JOBS))
+            memory_workers = _auto_memory_workers()
+            if memory_workers is not None:
+                limit = min(limit, memory_workers)
+            return limit
         try:
             parsed = int(token)
         except ValueError as exc:
