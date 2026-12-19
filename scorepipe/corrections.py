@@ -758,11 +758,16 @@ def _validate_span_replace_spec(
         if event.get("tie") is not None and event.get("tie") not in _VALID_TIES:
             problems.append(f"{e_pref}: tie must be start/stop/both")
         raw_dur = event.get("duration")
+        if event.get("grace") and raw_dur is not None and _parse_duration(raw_dur) is None:
+            problems.append(f"{e_pref}: invalid grace duration {raw_dur!r}")
+            continue
         if isinstance(raw_dur, str) and raw_dur.strip().lower() == "measure":
             problems.append(f"{e_pref}: a span event cannot be a measure rest")
             continue
         quarters = _event_quarters(event, expected_quarters)
-        if quarters is None or quarters <= 0:
+        # A grace note is written but consumes no time; span-replace still has to carry it
+        # when the rewritten slice starts on one (the builder emits a zero-duration <grace>).
+        if quarters is None or (quarters <= 0 and not event.get("grace")):
             problems.append(f"{e_pref}: invalid duration {raw_dur!r}")
             continue
         total += quarters
@@ -1427,6 +1432,14 @@ def apply_corrections(doc: Document, corrections: list[dict]) -> int:
     return changed
 
 
+def _reindex_correction_problem(problem: str, index: int) -> str:
+    """Replace the single-entry validator's ``corrections[0]`` with the real list index."""
+    prefix = "corrections[0]: "
+    if problem.startswith(prefix):
+        problem = problem[len(prefix) :]
+    return f"corrections[{index}]: {problem}"
+
+
 def check_corrections_in_order(corrections: list[dict], doc: Document) -> list[str]:
     """Validate the accepted corrections the way they will apply: one at a time, in order.
 
@@ -1443,12 +1456,12 @@ def check_corrections_in_order(corrections: list[dict], doc: Document) -> list[s
     for index, correction in enumerate(accepted):
         found = validate_corrections([correction], working, require_acceptance=True)
         if found:
-            problems.extend(f"corrections[{index}]: {problem}" for problem in found)
+            problems.extend(_reindex_correction_problem(problem, index) for problem in found)
             continue
         try:
             apply_corrections(working, [correction])
         except ValueError as error:
-            problems.append(f"corrections[{index}]: {error}")
+            problems.append(_reindex_correction_problem(str(error), index))
     return problems
 
 
@@ -1501,7 +1514,9 @@ def verify_corrections(doc: Document, corrections: list[dict]) -> list[str]:
             else:
                 event_specs = list(correction.get("events") or [])
             for ev in event_specs:
-                if ev.get("rest"):
+                # ``Document.events`` does not expose grace notes (they consume no time), so a
+                # grace carried by a span-replace cannot be an expected sounding-pitch anchor.
+                if ev.get("rest") or ev.get("grace"):
                     continue
                 for p in (ev.get("pitches") or [ev.get("pitch")]):
                     parsed = _parse_pitch(p)

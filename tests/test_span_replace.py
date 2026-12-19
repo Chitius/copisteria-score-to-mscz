@@ -17,6 +17,7 @@ from pathlib import Path
 from scorepipe.core.document import Document
 from scorepipe.corrections import (
     apply_corrections,
+    check_corrections_in_order,
     validate_corrections,
     verify_corrections,
 )
@@ -53,6 +54,20 @@ def measure_one() -> str:
     body = "".join(sixteenth("C", 4) for _ in range(16))
     body += "<backup><duration>16</duration></backup>"
     body += whole("E", 3)
+    return f'<measure number="1">{ATTRS}{body}</measure>'
+
+
+def grace(step: str, octave: int) -> str:
+    return (
+        f"<note><grace slash=\"yes\"/><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+        f"<voice>1</voice><type>16th</type><staff>1</staff></note>"
+    )
+
+
+def measure_with_two_graces() -> str:
+    """Two grace notes before four beats of sixteenths in voice 1."""
+    body = grace("E", 5) + grace("G", 5)
+    body += "".join(sixteenth("C", 4) for _ in range(16))
     return f'<measure number="1">{ATTRS}{body}</measure>'
 
 
@@ -124,6 +139,49 @@ class SpanReplaceValidationTest(unittest.TestCase):
         events = [{"pitch": "C5", "duration": "16th", "tuplet": "eleven"} for _ in range(11)]
         problems = validate_corrections([span(events=events)], doc)
         self.assertTrue(any("tuplet must be" in problem for problem in problems), problems)
+
+    def test_a_leading_grace_can_travel_with_the_span(self):
+        doc = document(measure_with_two_graces())
+        correction = span(
+            start_beat=0,
+            end_beat=0.25,
+            events=[
+                {"pitch": "E5", "grace": True, "duration": "16th"},
+                {"pitch": "C4", "duration": "16th"},
+            ],
+        )
+        self.assertEqual(validate_corrections([correction], doc), [])
+
+    def test_a_grace_does_not_fill_the_span(self):
+        doc = document(measure_with_two_graces())
+        correction = span(
+            start_beat=0,
+            end_beat=0.25,
+            events=[{"pitch": "E5", "grace": True, "duration": "16th"}],
+        )
+        problems = validate_corrections([correction], doc)
+        self.assertTrue(any("must fill it exactly" in problem for problem in problems), problems)
+
+    def test_an_unreadable_grace_duration_is_refused(self):
+        doc = document(measure_with_two_graces())
+        correction = span(
+            start_beat=0,
+            end_beat=0.25,
+            events=[
+                {"pitch": "E5", "grace": True, "duration": "banana"},
+                {"pitch": "C4", "duration": "16th"},
+            ],
+        )
+        problems = validate_corrections([correction], doc)
+        self.assertTrue(any("invalid grace duration" in problem for problem in problems), problems)
+
+    def test_an_ordered_error_names_the_real_index_once(self):
+        doc = document()
+        problems = check_corrections_in_order([span(), span(start_beat=3, end_beat=5)], doc)
+        self.assertTrue(any(problem.startswith("corrections[1]: ") for problem in problems), problems)
+        self.assertFalse(
+            any("corrections[1]: corrections[" in problem for problem in problems), problems
+        )
 
 
 class SpanReplaceApplyTest(unittest.TestCase):
@@ -235,6 +293,23 @@ class SpanReplaceApplyTest(unittest.TestCase):
         doc = document()
         correction = span()
         apply_corrections(doc, [correction])
+        self.assertEqual(verify_corrections(doc, [correction]), [])
+
+    def test_a_grace_in_the_span_is_applied_and_not_an_expected_pitch(self):
+        doc = document(measure_with_two_graces())
+        correction = span(
+            start_beat=0,
+            end_beat=0.25,
+            events=[
+                {"pitch": "E5", "grace": True, "duration": "16th"},
+                {"pitch": "C4", "duration": "16th"},
+            ],
+        )
+        self.assertEqual(apply_corrections(doc, [correction]), 1)
+        measure = doc.part_measures(doc.part)[0]
+        graces = [note for note in measure.findall("note") if note.find("grace") is not None]
+        self.assertEqual(len(graces), 1, "the rewritten span emitted exactly its one leading grace")
+        self.assertEqual(graces[0].findtext("pitch/step"), "E")
         self.assertEqual(verify_corrections(doc, [correction]), [])
 
     def test_verify_reports_pitches_that_never_landed(self):
