@@ -210,8 +210,10 @@ def test_write_html_viewer_embeds_playback_notes_and_diagnostics():
         assert "baseCanvas.getBoundingClientRect().width" not in text
         assert "btn-lang" in text
         assert "scorepipe_viewer_lang" in text
-        for label in ("并排对照", "整页擦除", "单小节擦除", "播放小节"):
+        for label in ("并排对照", "整页擦除", "单小节擦除", "播放小节", "重点查", "建议查", "拍数异常", "Priority (", "Beats ("):
             assert label in text
+        for raw_label in ("标红", "标黄"):
+            assert raw_label not in text
         payload = _extract_embedded_json(text)
         assert payload["tempo_by_measure"]["1"] == 120.0
         assert payload["notes_by_measure"]["1"] == [[0.0, 2.0, 60, 1], [2.0, 2.0, 64, 1]]

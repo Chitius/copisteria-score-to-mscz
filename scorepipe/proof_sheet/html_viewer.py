@@ -380,6 +380,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   .btn {
     border: 1px solid var(--border); background: var(--panel); color: var(--ink);
     padding: 6px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500;
+    white-space: nowrap;
   }
   .btn:hover { background: var(--bg); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -596,18 +597,20 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       styleDiff: "Red / Cyan Overlay",
       styleBlink: "Blink (550ms)",
       keysHint: "Keys: 1/2/3 mode \u00b7 Space play \u00b7 B blink \u00b7 +/- zoom \u00b7 D theme \u00b7 [/] next issue \u00b7 M mark",
-      meta: (d) => `${d.page_count} page(s) \u00b7 ${d.render_mode} \u00b7 ${d.red_count} red / ${d.yellow_count} yellow / ${d.length_count} length`,
+      meta: (d) => `${d.page_count} page(s) \u00b7 ${d.render_mode} \u00b7 ${d.red_count} priority / ${d.yellow_count} check / ${d.length_count} beats`,
       pageOpt: (p, start, end) => `Page ${p.page} (${p.stem}) \u00b7 m${start}-${end}`,
-      filterIssues: (n) => `Issues (${n})`,
-      filterRed: (n) => `Red (${n})`,
-      filterYellow: (n) => `Yellow (${n})`,
-      filterLen: (n) => `Len \u2260 (${n})`,
+      filterIssues: (n) => `To Review (${n})`,
+      filterRed: (n) => `Priority (${n})`,
+      filterYellow: (n) => `Check (${n})`,
+      filterLen: (n) => `Beats (${n})`,
       filterMarked: (n) => `Marked (${n})`,
       filterPage: "This Page",
       emptyFilter: "No measures in this filter.",
       scoreLabel: (v) => `score ${v}`,
-      tierRed: "red",
-      tierYellow: "yellow",
+      tierRed: "priority",
+      tierYellow: "check",
+      badgeBeats: "beats",
+      badgeBeatsTitle: "Measure duration does not match time signature",
       noBar: "No bar selected",
       markActive: "Mark (M)",
       notePlaceholder: "Optional note for this measure...",
@@ -670,18 +673,20 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       styleDiff: "红青差异叠合",
       styleBlink: "闪烁对比 (550ms)",
       keysHint: "快捷键: 1/2/3 视图 \u00b7 空格 播放 \u00b7 B 闪烁 \u00b7 +/- 缩放 \u00b7 D 暗色 \u00b7 [/] 切小节 \u00b7 M 标记",
-      meta: (d) => `共 ${d.page_count} 页 \u00b7 ${d.render_mode} \u00b7 ${d.red_count} 红 / ${d.yellow_count} 黄 / ${d.length_count} 时值`,
+      meta: (d) => `共 ${d.page_count} 页 \u00b7 ${d.render_mode} \u00b7 ${d.red_count} 重点 / ${d.yellow_count} 复核 / ${d.length_count} 拍数异常`,
       pageOpt: (p, start, end) => `第 ${p.page} 页 (${p.stem}) \u00b7 m${start}-${end}`,
       filterIssues: (n) => `待核对 (${n})`,
-      filterRed: (n) => `标红 (${n})`,
-      filterYellow: (n) => `标黄 (${n})`,
-      filterLen: (n) => `时值 \u2260 (${n})`,
+      filterRed: (n) => `重点查 (${n})`,
+      filterYellow: (n) => `建议查 (${n})`,
+      filterLen: (n) => `拍数异常 (${n})`,
       filterMarked: (n) => `已标记 (${n})`,
       filterPage: "当前页",
       emptyFilter: "当前筛选下无小节。",
       scoreLabel: (v) => `置信分 ${v}`,
-      tierRed: "红",
-      tierYellow: "黄",
+      tierRed: "重点",
+      tierYellow: "复核",
+      badgeBeats: "拍数",
+      badgeBeatsTitle: "小节拍数与拍号不符",
       noBar: "未选中小节",
       markActive: "标记 (M)",
       notePlaceholder: "为该小节添加备注...",
@@ -1024,7 +1029,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       tags.style.display = "flex";
       tags.style.gap = "4px";
       if (item.length_issue) {
-        const s = document.createElement("span"); s.className = "badge len"; s.textContent = "≠";
+        const s = document.createElement("span");
+        s.className = "badge len";
+        s.textContent = t().badgeBeats;
+        s.title = t().badgeBeatsTitle;
         tags.appendChild(s);
       }
       if (item.tier === "red" || item.tier === "yellow") {
