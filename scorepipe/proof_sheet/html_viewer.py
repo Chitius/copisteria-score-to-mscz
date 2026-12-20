@@ -481,6 +481,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <button class="btn" id="btn-play" title="Play active bar (Space)">&#9654; Play Bar</button>
       <button class="btn" id="btn-play4" title="Play 4 bars (Shift+Space)">&#9654; 4 Bars</button>
       <button class="btn" id="btn-theme" title="Toggle Dark/Light (D)">Theme</button>
+      <button class="btn" id="btn-lang" title="Switch language / 切换语言">中文</button>
       <button class="btn" id="btn-copy-cli" title="Copy page_probe triage CLI">Copy CLI</button>
       <button class="btn primary" id="btn-export">Export Triage (0)</button>
     </div>
@@ -499,7 +500,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong id="active-bar-label">No bar selected</strong>
           <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-            <input type="checkbox" id="mark-active-cb" /> Mark (M)
+            <input type="checkbox" id="mark-active-cb" /> <span id="lbl-mark-active">Mark (M)</span>
           </label>
         </div>
         <div class="inspector-card" id="inspector-card"></div>
@@ -514,18 +515,18 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="warn-banner" id="warn-banner"></div>
       <div class="subbar">
         <div class="ctrl-group">
-          <label><input type="checkbox" id="chk-boxes" checked /> Measure boxes</label>
-          <label>Zoom <input type="range" id="zoom-slider" min="50" max="300" value="100" /><span id="zoom-val">100%</span></label>
-          <label><input type="checkbox" id="chk-loop" /> Loop</label>
-          <label>Tempo <input type="range" id="tempo-slider" min="50" max="150" value="100" /><span id="tempo-val">100%</span></label>
-          <label><input type="checkbox" id="chk-rh" checked /> RH</label>
-          <label><input type="checkbox" id="chk-lh" checked /> LH</label>
+          <label><input type="checkbox" id="chk-boxes" checked /> <span id="lbl-boxes">Measure boxes</span></label>
+          <label><span id="lbl-zoom">Zoom</span> <input type="range" id="zoom-slider" min="50" max="300" value="100" /><span id="zoom-val">100%</span></label>
+          <label><input type="checkbox" id="chk-loop" /> <span id="lbl-loop">Loop</span></label>
+          <label><span id="lbl-tempo">Tempo</span> <input type="range" id="tempo-slider" min="50" max="150" value="100" /><span id="tempo-val">100%</span></label>
+          <label><input type="checkbox" id="chk-rh" checked /> <span id="lbl-rh">RH</span></label>
+          <label><input type="checkbox" id="chk-lh" checked /> <span id="lbl-lh">LH</span></label>
           <label id="wipe-ctrl-wrap" style="display:none;">
-            Wipe <input type="range" id="wipe-slider" min="0" max="100" value="50" />
+            <span id="lbl-wipe">Wipe</span> <input type="range" id="wipe-slider" min="0" max="100" value="50" />
             <span id="wipe-val">50%</span>
           </label>
           <label id="blend-ctrl-wrap" style="display:none;">
-            Style
+            <span id="lbl-style">Style</span>
             <select id="wipe-style">
               <option value="curtain">Curtain Split</option>
               <option value="opacity">Opacity Blend</option>
@@ -534,11 +535,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             </select>
           </label>
           <label id="pad-ctrl-wrap" style="display:none;">
-            Padding
+            <span id="lbl-pad">Padding</span>
             <input type="range" id="pad-slider" min="10" max="120" value="44" />
           </label>
         </div>
-        <div class="ctrl-group" style="color:var(--muted); font-size:11px;">
+        <div class="ctrl-group" id="lbl-keys" style="color:var(--muted); font-size:11px;">
           Keys: 1/2/3 mode &middot; Space play &middot; B blink &middot; +/- zoom &middot; D theme &middot; [/] next issue &middot; M mark
         </div>
       </div>
@@ -551,7 +552,176 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <script>
 (function () {
   const DATA = JSON.parse(document.getElementById("scorepipe-viewer-data").textContent);
+  const LANG_STORAGE_KEY = "scorepipe_viewer_lang";
+  const I18N = {
+    en: {
+      htmlLang: "en",
+      langBtn: "中文",
+      langTitle: "Switch language / 切换语言",
+      modeSide: "Side-by-Side",
+      modeSideTitle: "Shortcut: 1",
+      modeWipe: "Page Wipe",
+      modeWipeTitle: "Shortcut: 2",
+      modeMeasure: "Measure Wipe",
+      modeMeasureTitle: "Shortcut: 3",
+      prev: "\u2190 Prev",
+      prevTitle: "Previous page (Left)",
+      next: "Next \u2192",
+      nextTitle: "Next page (Right)",
+      playBar: "\u25b6 Play Bar",
+      playBarTitle: "Play active bar (Space)",
+      play4: "\u25b6 4 Bars",
+      play4Title: "Play 4 bars (Shift+Space)",
+      stop: "\u25a0 Stop",
+      noNotes: "No notes",
+      theme: "Theme",
+      themeTitle: "Toggle Dark/Light (D)",
+      copyCli: "Copy CLI",
+      copyCliTitle: "Copy page_probe triage CLI",
+      copied: "Copied!",
+      exportTriage: (n) => `Export Triage (${n})`,
+      clear: "Clear",
+      clearTitle: "Clear saved marks",
+      boxes: "Measure boxes",
+      zoom: "Zoom",
+      loop: "Loop",
+      tempo: "Tempo",
+      rh: "RH",
+      lh: "LH",
+      wipe: "Wipe",
+      style: "Style",
+      pad: "Padding",
+      styleCurtain: "Curtain Split",
+      styleOpacity: "Opacity Blend",
+      styleDiff: "Red / Cyan Overlay",
+      styleBlink: "Blink (550ms)",
+      keysHint: "Keys: 1/2/3 mode \u00b7 Space play \u00b7 B blink \u00b7 +/- zoom \u00b7 D theme \u00b7 [/] next issue \u00b7 M mark",
+      meta: (d) => `${d.page_count} page(s) \u00b7 ${d.render_mode} \u00b7 ${d.red_count} red / ${d.yellow_count} yellow / ${d.length_count} length`,
+      pageOpt: (p, start, end) => `Page ${p.page} (${p.stem}) \u00b7 m${start}-${end}`,
+      filterIssues: (n) => `Issues (${n})`,
+      filterRed: (n) => `Red (${n})`,
+      filterYellow: (n) => `Yellow (${n})`,
+      filterLen: (n) => `Len \u2260 (${n})`,
+      filterMarked: (n) => `Marked (${n})`,
+      filterPage: "This Page",
+      emptyFilter: "No measures in this filter.",
+      scoreLabel: (v) => `score ${v}`,
+      tierRed: "red",
+      tierYellow: "yellow",
+      noBar: "No bar selected",
+      markActive: "Mark (M)",
+      notePlaceholder: "Optional note for this measure...",
+      keyPrefix: "key",
+      notesCount: (n) => `${n} note(s)`,
+      noAlerts: "No verifier/advisory alerts for this measure.",
+      deliveredPane: (mode) => `Delivered Score (${mode})`,
+      scanPane: (stem) => `Original Scan (${stem})`,
+      leftLayer: "Left / Top layer:",
+      rightLayer: "Right / Base layer:",
+      deliveredShort: (mode) => `Delivered (${mode})`,
+      deliveredRender: (label) => `m${label} \u00b7 Delivered Render`,
+      scanMeasure: (label) => `m${label} \u00b7 Original Scan`,
+      imgUnavailable: "Image unavailable",
+      needBothPanels: "Both delivered render and original scan panels are required for optical wipe mode.",
+      loadFail: "Could not load page panel images.",
+      needMeasureCoords: "Select an aligned measure with both render and scan coordinates to use Measure Wipe mode.",
+      noPages: "No pages available.",
+      warnPrefix: (p) => `Page ${p} warnings: `,
+    },
+    zh: {
+      htmlLang: "zh-CN",
+      langBtn: "EN",
+      langTitle: "切换语言 / Switch language",
+      modeSide: "并排对照",
+      modeSideTitle: "快捷键: 1",
+      modeWipe: "整页擦除",
+      modeWipeTitle: "快捷键: 2",
+      modeMeasure: "单小节擦除",
+      modeMeasureTitle: "快捷键: 3",
+      prev: "\u2190 上一页",
+      prevTitle: "上一页 (左方向键)",
+      next: "下一页 \u2192",
+      nextTitle: "下一页 (右方向键)",
+      playBar: "\u25b6 播放小节",
+      playBarTitle: "播放当前小节 (空格)",
+      play4: "\u25b6 播 4 小节",
+      play4Title: "连续播放 4 小节 (Shift+空格)",
+      stop: "\u25a0 停止",
+      noNotes: "无音符",
+      theme: "主题",
+      themeTitle: "切换暗色/亮色 (D)",
+      copyCli: "复制命令",
+      copyCliTitle: "复制 page_probe 分诊命令",
+      copied: "已复制!",
+      exportTriage: (n) => `导出待修 (${n})`,
+      clear: "清空",
+      clearTitle: "清空已保存的标记",
+      boxes: "小节框",
+      zoom: "缩放",
+      loop: "循环",
+      tempo: "速度",
+      rh: "右手",
+      lh: "左手",
+      wipe: "擦除",
+      style: "模式",
+      pad: "边距",
+      styleCurtain: "卷帘分割",
+      styleOpacity: "透明度叠合",
+      styleDiff: "红青差异叠合",
+      styleBlink: "闪烁对比 (550ms)",
+      keysHint: "快捷键: 1/2/3 视图 \u00b7 空格 播放 \u00b7 B 闪烁 \u00b7 +/- 缩放 \u00b7 D 暗色 \u00b7 [/] 切小节 \u00b7 M 标记",
+      meta: (d) => `共 ${d.page_count} 页 \u00b7 ${d.render_mode} \u00b7 ${d.red_count} 红 / ${d.yellow_count} 黄 / ${d.length_count} 时值`,
+      pageOpt: (p, start, end) => `第 ${p.page} 页 (${p.stem}) \u00b7 m${start}-${end}`,
+      filterIssues: (n) => `待核对 (${n})`,
+      filterRed: (n) => `标红 (${n})`,
+      filterYellow: (n) => `标黄 (${n})`,
+      filterLen: (n) => `时值 \u2260 (${n})`,
+      filterMarked: (n) => `已标记 (${n})`,
+      filterPage: "当前页",
+      emptyFilter: "当前筛选下无小节。",
+      scoreLabel: (v) => `置信分 ${v}`,
+      tierRed: "红",
+      tierYellow: "黄",
+      noBar: "未选中小节",
+      markActive: "标记 (M)",
+      notePlaceholder: "为该小节添加备注...",
+      keyPrefix: "调号",
+      notesCount: (n) => `${n} 音符`,
+      noAlerts: "该小节无校验/建议告警。",
+      deliveredPane: (mode) => `交付渲染 (${mode})`,
+      scanPane: (stem) => `原谱扫描 (${stem})`,
+      leftLayer: "左侧 / 上层：",
+      rightLayer: "右侧 / 底层：",
+      deliveredShort: (mode) => `交付渲染 (${mode})`,
+      deliveredRender: (label) => `m${label} \u00b7 交付渲染`,
+      scanMeasure: (label) => `m${label} \u00b7 原谱扫描`,
+      imgUnavailable: "图片不可用",
+      needBothPanels: "光学擦除模式需要同时具备交付渲染图与原谱扫描图。",
+      loadFail: "无法加载页面对照图片。",
+      needMeasureCoords: "请选择同时具备渲染与扫描坐标的已对齐小节以使用单小节擦除。",
+      noPages: "暂无可用页面。",
+      warnPrefix: (p) => `第 ${p} 页提示：`,
+    },
+  };
+
+  function resolveInitialLang() {
+    try {
+      const q = new URLSearchParams(window.location.search).get("lang");
+      if (q === "zh" || q === "en") return q;
+    } catch (_e) {}
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved === "zh" || saved === "en") return saved;
+    } catch (_e) {}
+    return "en";
+  }
+
+  function t() {
+    return I18N[state.lang] || I18N.en;
+  }
+
   const state = {
+    lang: resolveInitialLang(),
     mode: "side",
     pageIndex: 0,
     filter: "issues",
@@ -609,6 +779,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     btnPlay: document.getElementById("btn-play"),
     btnPlay4: document.getElementById("btn-play4"),
     btnTheme: document.getElementById("btn-theme"),
+    btnLang: document.getElementById("btn-lang"),
     btnCopyCli: document.getElementById("btn-copy-cli"),
     btnClearMarks: document.getElementById("btn-clear-marks"),
     btnExport: document.getElementById("btn-export"),
@@ -631,19 +802,88 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     activeBarLabel: document.getElementById("active-bar-label"),
     markActiveCb: document.getElementById("mark-active-cb"),
     activeBarNote: document.getElementById("active-bar-note"),
+    lblMarkActive: document.getElementById("lbl-mark-active"),
+    lblBoxes: document.getElementById("lbl-boxes"),
+    lblZoom: document.getElementById("lbl-zoom"),
+    lblLoop: document.getElementById("lbl-loop"),
+    lblTempo: document.getElementById("lbl-tempo"),
+    lblRH: document.getElementById("lbl-rh"),
+    lblLH: document.getElementById("lbl-lh"),
+    lblWipe: document.getElementById("lbl-wipe"),
+    lblStyle: document.getElementById("lbl-style"),
+    lblPad: document.getElementById("lbl-pad"),
+    lblKeys: document.getElementById("lbl-keys"),
   };
 
   els.title.textContent = DATA.title;
-  els.meta.textContent = `${DATA.page_count} page(s) · ${DATA.render_mode} · ${DATA.red_count} red / ${DATA.yellow_count} yellow / ${DATA.length_count} length`;
 
-  DATA.pages.forEach((p, idx) => {
-    const opt = document.createElement("option");
-    opt.value = String(idx);
-    const start = p.offset + 1;
-    const end = p.offset + p.measures;
-    opt.textContent = `Page ${p.page} (${p.stem}) · m${start}-${end}`;
-    els.pageSelect.appendChild(opt);
-  });
+  function renderPageOptions() {
+    const tr = t();
+    els.pageSelect.innerHTML = "";
+    DATA.pages.forEach((p, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      const start = p.offset + 1;
+      const end = p.offset + p.measures;
+      opt.textContent = tr.pageOpt(p, start, end);
+      els.pageSelect.appendChild(opt);
+    });
+    els.pageSelect.value = String(state.pageIndex);
+  }
+
+  function applyLanguage() {
+    const tr = t();
+    document.documentElement.lang = tr.htmlLang;
+    els.meta.textContent = tr.meta(DATA);
+    const modeMap = {
+      side: [tr.modeSide, tr.modeSideTitle],
+      wipe: [tr.modeWipe, tr.modeWipeTitle],
+      measure: [tr.modeMeasure, tr.modeMeasureTitle],
+    };
+    document.querySelectorAll(".seg button").forEach((btn) => {
+      const info = modeMap[btn.dataset.mode];
+      if (info) { btn.textContent = info[0]; btn.title = info[1]; }
+    });
+    els.btnPrev.textContent = tr.prev; els.btnPrev.title = tr.prevTitle;
+    els.btnNext.textContent = tr.next; els.btnNext.title = tr.nextTitle;
+    if (!state.isPlaying) {
+      els.btnPlay.textContent = tr.playBar;
+      els.btnPlay4.textContent = tr.play4;
+    }
+    els.btnPlay.title = tr.playBarTitle;
+    els.btnPlay4.title = tr.play4Title;
+    els.btnTheme.textContent = tr.theme; els.btnTheme.title = tr.themeTitle;
+    els.btnLang.textContent = tr.langBtn; els.btnLang.title = tr.langTitle;
+    els.btnCopyCli.textContent = tr.copyCli; els.btnCopyCli.title = tr.copyCliTitle;
+    els.btnClearMarks.textContent = tr.clear; els.btnClearMarks.title = tr.clearTitle;
+    els.lblMarkActive.textContent = tr.markActive;
+    els.activeBarNote.placeholder = tr.notePlaceholder;
+    els.lblBoxes.textContent = tr.boxes;
+    els.lblZoom.textContent = tr.zoom;
+    els.lblLoop.textContent = tr.loop;
+    els.lblTempo.textContent = tr.tempo;
+    els.lblRH.textContent = tr.rh;
+    els.lblLH.textContent = tr.lh;
+    els.lblWipe.textContent = tr.wipe;
+    els.lblStyle.textContent = tr.style;
+    els.lblPad.textContent = tr.pad;
+    els.lblKeys.textContent = tr.keysHint;
+    const styleLabels = {
+      curtain: tr.styleCurtain,
+      opacity: tr.styleOpacity,
+      diff: tr.styleDiff,
+      blink: tr.styleBlink,
+    };
+    Array.from(els.wipeStyle.options).forEach((opt) => {
+      if (styleLabels[opt.value]) opt.textContent = styleLabels[opt.value];
+    });
+    renderPageOptions();
+    updateExportButton();
+    renderFilters();
+    renderIssueList();
+    syncActiveInspector();
+    renderStage();
+  }
 
   function loadImage(src) {
     if (!src) return Promise.resolve(null);
@@ -693,7 +933,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   function updateExportButton() {
-    els.btnExport.textContent = `Export Triage (${state.marked.size})`;
+    els.btnExport.textContent = t().exportTriage(state.marked.size);
   }
 
   function filteredItems() {
@@ -732,13 +972,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   function renderFilters() {
+    const tr = t();
     const defs = [
-      ["issues", `Issues (${DATA.issue_count})`, ""],
-      ["red", `Red (${DATA.red_count})`, "red"],
-      ["yellow", `Yellow (${DATA.yellow_count})`, "yellow"],
-      ["length", `Len ≠ (${DATA.length_count})`, "len"],
-      ["marked", `Marked (${state.marked.size})`, "marked"],
-      ["page", "This Page", ""],
+      ["issues", tr.filterIssues(DATA.issue_count), ""],
+      ["red", tr.filterRed(DATA.red_count), "red"],
+      ["yellow", tr.filterYellow(DATA.yellow_count), "yellow"],
+      ["length", tr.filterLen(DATA.length_count), "len"],
+      ["marked", tr.filterMarked(state.marked.size), "marked"],
+      ["page", tr.filterPage, ""],
     ];
     els.filterPills.innerHTML = "";
     defs.forEach(([key, text, cls]) => {
@@ -756,7 +997,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     if (!items.length) {
       const div = document.createElement("div");
       div.className = "empty-msg";
-      div.textContent = "No measures in this filter.";
+      div.textContent = t().emptyFilter;
       els.issueList.appendChild(div);
       return;
     }
@@ -775,7 +1016,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       if (item.content_score > 0) {
         const sub = document.createElement("div");
         sub.className = "issue-meta";
-        sub.textContent = `score ${item.content_score.toFixed(2)}`;
+        sub.textContent = t().scoreLabel(item.content_score.toFixed(2));
         info.appendChild(sub);
       }
 
@@ -787,7 +1028,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         tags.appendChild(s);
       }
       if (item.tier === "red" || item.tier === "yellow") {
-        const s = document.createElement("span"); s.className = `badge ${item.tier}`; s.textContent = item.tier;
+        const s = document.createElement("span"); s.className = `badge ${item.tier}`; s.textContent = item.tier === "red" ? t().tierRed : t().tierYellow;
         tags.appendChild(s);
       }
 
@@ -800,8 +1041,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   function syncActiveInspector() {
+    const tr = t();
     if (state.activeMeasure == null) {
-      els.activeBarLabel.textContent = "No bar selected";
+      els.activeBarLabel.textContent = tr.noBar;
       els.markActiveCb.checked = false;
       els.activeBarNote.value = "";
       els.activeBarNote.disabled = true;
@@ -819,14 +1061,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     let htmlParts = [];
     if (meta) {
       const clefs = Object.entries(meta.clefs || {}).map(([s, c]) => `S${s}:${c}`).join(" ");
-      htmlParts.push(`<div><strong>${meta.meter || "4/4"}</strong> &middot; key ${meta.key} &middot; ${clefs || "G2"} &middot; ${meta.note_count} note(s)</div>`);
+      htmlParts.push(`<div><strong>${meta.meter || "4/4"}</strong> &middot; ${tr.keyPrefix} ${meta.key} &middot; ${clefs || "G2"} &middot; ${tr.notesCount(meta.note_count)}</div>`);
     }
     if (diags.length) {
       diags.forEach((d) => {
         htmlParts.push(`<div class="diag-item"><strong>[${d.kind}:${d.code}]</strong> ${d.detail}</div>`);
       });
     } else {
-      htmlParts.push(`<div class="diag-item">No verifier/advisory alerts for this measure.</div>`);
+      htmlParts.push(`<div class="diag-item">${tr.noAlerts}</div>`);
     }
     els.inspectorCard.innerHTML = htmlParts.join("");
   }
@@ -943,9 +1185,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     const grid = document.createElement("div");
     grid.className = "side-grid";
 
+    const tr = t();
     const panes = [
-      { title: `Delivered Score (${DATA.render_mode})`, src: page.render_src || page.compare_src, size: page.render_size, key: "render_box" },
-      { title: `Original Scan (${page.stem})`, src: page.scan_src || page.compare_src, size: page.scan_size, key: "scan_box" },
+      { title: tr.deliveredPane(DATA.render_mode), src: page.render_src || page.compare_src, size: page.render_size, key: "render_box" },
+      { title: tr.scanPane(page.stem), src: page.scan_src || page.compare_src, size: page.scan_size, key: "scan_box" },
     ];
     panes.forEach((cfg) => {
       const pane = document.createElement("div");
@@ -962,7 +1205,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         const svg = buildOverlaySvg(page.cells, cfg.size, cfg.key);
         if (svg) body.appendChild(svg);
       } else {
-        body.innerHTML = `<div class="empty-msg">Image unavailable</div>`;
+        body.innerHTML = `<div class="empty-msg">${tr.imgUnavailable}</div>`;
       }
       pane.appendChild(head);
       pane.appendChild(body);
@@ -976,7 +1219,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     card.className = "wipe-card";
     const labels = document.createElement("div");
     labels.className = "wipe-labels";
-    labels.innerHTML = `<span>Left / Top layer: <strong>${headerLeft}</strong></span><span>Right / Base layer: <strong>${headerRight}</strong></span>`;
+    const tr = t();
+    labels.innerHTML = `<span>${tr.leftLayer} <strong>${headerLeft}</strong></span><span>${tr.rightLayer} <strong>${headerRight}</strong></span>`;
     card.appendChild(labels);
 
     const box = document.createElement("div");
@@ -1034,25 +1278,27 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   async function renderWipeMode(page) {
+    const tr = t();
     if (!page.render_src || !page.scan_src) {
-      els.stage.innerHTML = `<div class="empty-msg">Both delivered render and original scan panels are required for optical wipe mode.</div>`;
+      els.stage.innerHTML = `<div class="empty-msg">${tr.needBothPanels}</div>`;
       return;
     }
     const [rImg, sImg] = await Promise.all([loadImage(page.render_src), loadImage(page.scan_src)]);
     if (!rImg || !sImg) {
-      els.stage.innerHTML = `<div class="empty-msg">Could not load page panel images.</div>`;
+      els.stage.innerHTML = `<div class="empty-msg">${tr.loadFail}</div>`;
       return;
     }
     await renderWipeCanvas(
       rImg, sImg,
       [0, 0, rImg.naturalWidth, rImg.naturalHeight],
       [0, 0, sImg.naturalWidth, sImg.naturalHeight],
-      `Delivered (${DATA.render_mode})`,
-      `Original Scan (${page.stem})`
+      tr.deliveredShort(DATA.render_mode),
+      tr.scanPane(page.stem)
     );
   }
 
   async function renderMeasureMode(page) {
+    const tr = t();
     let cell = page.cells.find((c) => c.measure === state.activeMeasure);
     if (!cell && page.cells.length) {
       cell = page.cells[0];
@@ -1060,12 +1306,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       syncActiveInspector();
     }
     if (!cell || !cell.render_box || !cell.scan_box || !page.render_src || !page.scan_src) {
-      els.stage.innerHTML = `<div class="empty-msg">Select an aligned measure with both render and scan coordinates to use Measure Wipe mode.</div>`;
+      els.stage.innerHTML = `<div class="empty-msg">${tr.needMeasureCoords}</div>`;
       return;
     }
     const [rImg, sImg] = await Promise.all([loadImage(page.render_src), loadImage(page.scan_src)]);
     if (!rImg || !sImg) {
-      els.stage.innerHTML = `<div class="empty-msg">Could not load page panel images.</div>`;
+      els.stage.innerHTML = `<div class="empty-msg">${tr.loadFail}</div>`;
       return;
     }
     const pad = state.measurePad;
@@ -1080,8 +1326,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       rImg, sImg,
       cropRect(cell.render_box, rImg),
       cropRect(cell.scan_box, sImg),
-      `m${cell.label} · Delivered Render`,
-      `m${cell.label} · Original Scan`
+      tr.deliveredRender(cell.label),
+      tr.scanMeasure(cell.label)
     );
   }
 
@@ -1105,8 +1351,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       try { if (typeof node.disconnect === "function") node.disconnect(); } catch (_e) {}
     });
     state.activeNodes = [];
-    if (els.btnPlay) els.btnPlay.textContent = "\u25b6 Play Bar";
-    if (els.btnPlay4) els.btnPlay4.textContent = "\u25b6 4 Bars";
+    if (els.btnPlay) els.btnPlay.textContent = t().playBar;
+    if (els.btnPlay4) els.btnPlay4.textContent = t().play4;
   }
 
   function playPianoNote(ctx, midi, when, durSec) {
@@ -1152,7 +1398,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     const ctx = state.audioCtx;
     const btn = count === 1 ? els.btnPlay : els.btnPlay4;
     state.isPlaying = true;
-    if (btn) btn.textContent = "\u25a0 Stop";
+    if (btn) btn.textContent = t().stop;
 
     const startSchedule = () => {
       if (!state.isPlaying) return;
@@ -1177,11 +1423,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       if (scheduledCount === 0) {
         stopPlayback();
         if (btn) {
-          btn.textContent = "No notes";
+          btn.textContent = t().noNotes;
           const resetTid = setTimeout(() => {
             if (!state.isPlaying) {
-              if (els.btnPlay) els.btnPlay.textContent = "\u25b6 Play Bar";
-              if (els.btnPlay4) els.btnPlay4.textContent = "\u25b6 4 Bars";
+              if (els.btnPlay) els.btnPlay.textContent = t().playBar;
+              if (els.btnPlay4) els.btnPlay4.textContent = t().play4;
             }
           }, 900);
           state.playTimers.push(resetTid);
@@ -1217,12 +1463,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     els.padCtrl.style.display = state.mode === "measure" ? "inline-flex" : "none";
 
     if (!page) {
-      els.stage.innerHTML = `<div class="empty-msg">No pages available.</div>`;
+      els.stage.innerHTML = `<div class="empty-msg">${t().noPages}</div>`;
       return;
     }
     if (page.warnings && page.warnings.length) {
       els.warnBanner.style.display = "block";
-      els.warnBanner.textContent = `Page ${page.page} warnings: ` + page.warnings.join(" | ");
+      els.warnBanner.textContent = t().warnPrefix(page.page) + page.warnings.join(" | ");
     } else {
       els.warnBanner.style.display = "none";
     }
@@ -1263,6 +1509,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   els.btnPlay.onclick = () => playMeasures(1);
   els.btnPlay4.onclick = () => playMeasures(4);
   els.btnTheme.onclick = () => document.documentElement.classList.toggle("dark");
+  els.btnLang.onclick = () => {
+    state.lang = state.lang === "en" ? "zh" : "en";
+    try { localStorage.setItem(LANG_STORAGE_KEY, state.lang); } catch (_e) {}
+    applyLanguage();
+  };
   els.btnClearMarks.onclick = () => {
     state.marked.clear();
     saveMarksToStorage();
@@ -1277,8 +1528,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     const cmd = `python scripts/page_probe.py triage --measures ${arg} -o review/triage`;
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(cmd);
-      els.btnCopyCli.textContent = "Copied!";
-      setTimeout(() => { els.btnCopyCli.textContent = "Copy CLI"; }, 1200);
+      els.btnCopyCli.textContent = t().copied;
+      setTimeout(() => { els.btnCopyCli.textContent = t().copyCli; }, 1200);
     }
   };
   els.wipeStyle.onchange = () => { state.wipeStyle = els.wipeStyle.value; renderStage(); };
@@ -1334,11 +1585,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     }
   });
 
-  renderFilters();
-  renderIssueList();
-  syncActiveInspector();
-  updateExportButton();
-  renderStage();
+  applyLanguage();
 })();
 </script>
 </body>
