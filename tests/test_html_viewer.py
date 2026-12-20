@@ -210,3 +210,117 @@ def test_write_html_viewer_embeds_playback_notes_and_diagnostics():
         assert payload["tempo_by_measure"]["1"] == 120.0
         assert payload["notes_by_measure"]["1"] == [[0.0, 2.0, 60, 1], [2.0, 2.0, 64, 1]]
         assert payload["diagnostics_by_measure"]["1"][0]["code"] == "tuplet-structure"
+
+
+def test_extract_viewer_score_data_multipart():
+    from scorepipe.proof_sheet.html_viewer import extract_viewer_score_data
+
+    with tempfile.TemporaryDirectory() as tmp:
+        xml_path = Path(tmp) / "score.musicxml"
+        xml_path.write_text(
+            """<score-partwise version="4.0">
+              <part-list>
+                <score-part id="P1"><part-name>Voice</part-name></score-part>
+                <score-part id="P2"><part-name>Piano</part-name></score-part>
+              </part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+                  <sound tempo="96"/>
+                  <note><pitch><step>G</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+                </measure>
+              </part>
+              <part id="P2">
+                <measure number="1">
+                  <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef number="1"><sign>F</sign><line>4</line></clef></attributes>
+                  <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+                </measure>
+              </part>
+            </score-partwise>""",
+            encoding="utf-8",
+        )
+        data = extract_viewer_score_data(xml_path)
+        notes = data["notes_by_measure"]["1"]
+        assert len(notes) == 2
+        assert [0.0, 4.0, 67, 1] in notes
+        assert [0.0, 4.0, 48, 2] in notes
+        assert data["tempo_by_measure"]["1"] == 96.0
+        assert data["meta_by_measure"]["1"]["note_count"] == 2
+
+
+def test_run_proof_sheets_root_viewer_embeds_playback_and_diagnostics():
+    from scorepipe.review.stages import ReviewHooks, run_proof_sheets
+
+    with tempfile.TemporaryDirectory() as tmp:
+        outdir = Path(tmp) / "delivery"
+        outdir.mkdir(parents=True)
+        page_dir = outdir / "work" / "copisteria"
+        page_dir.mkdir(parents=True)
+        sheets_dir = outdir / "review" / "sheets"
+        pdf_path = Path(tmp) / "score.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n")
+
+        (outdir / "score.musicxml").write_text(
+            """<score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+                  <sound tempo="112"/>
+                  <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+                  <note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+                </measure>
+              </part>
+            </score-partwise>""",
+            encoding="utf-8",
+        )
+        (outdir / "report.json").write_text(
+            json.dumps(
+                {
+                    "verifier": [{"code": "measure-length", "measure": 1, "detail": "test alert"}],
+                    "advisories": [],
+                    "inferred_ties": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def _fake_run(_cmd, _cwd):
+            page_report = _sample_report(sheets_dir)
+            page_json = sheets_dir / "score_p01.compare.json"
+            page_json.write_text(json.dumps(page_report), encoding="utf-8")
+            (sheets_dir / "review-viewer.html").write_text("<html></html>", encoding="utf-8")
+            (sheets_dir / "review_sheet_summary.json").write_text(
+                json.dumps(
+                    {
+                        "render_mode": "score-mscz",
+                        "status": "complete",
+                        "pdf_cover": {"title": "Regression Piece"},
+                        "outputs": {"pages": [{"json": str(page_json)}]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return 0
+
+        report = {"artifacts": {}, "findings": []}
+        hooks = ReviewHooks(run=_fake_run)
+        run_proof_sheets(
+            outdir=outdir,
+            page_dir=page_dir,
+            pdf=pdf_path,
+            python="python",
+            musescore=None,
+            report=report,
+            root=Path(tmp),
+            scripts_dir=Path(tmp),
+            hooks=hooks,
+        )
+
+        root_html = outdir / "review-viewer.html"
+        assert root_html.is_file()
+        payload = _extract_embedded_json(root_html.read_text(encoding="utf-8"))
+        assert payload["notes_by_measure"]["1"] == [[0.0, 2.0, 60, 1], [2.0, 2.0, 67, 1]]
+        assert payload["tempo_by_measure"]["1"] == 112.0
+        assert payload["meta_by_measure"]["1"]["note_count"] == 2
+        assert payload["diagnostics_by_measure"]["1"][0]["code"] == "measure-length"

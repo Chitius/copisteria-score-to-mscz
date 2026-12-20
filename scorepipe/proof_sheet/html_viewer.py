@@ -71,8 +71,8 @@ def extract_viewer_score_data(
             from ..core.document import Document
 
             doc = Document.load(musicxml_path)
-            part = next(iter(doc.iter_parts()), (None, None))[1]
-            if part is not None:
+            parts = list(doc.iter_parts())
+            for part_idx, (_pid, part) in enumerate(parts):
                 cur_meter = "4/4"
                 cur_key = 0
                 cur_clefs: dict[str, str] = {}
@@ -119,19 +119,37 @@ def extract_viewer_score_data(
                         midi = (octave + 1) * 12 + _STEP_SEMITONES[step] + alter
                         if not (21 <= midi <= 108):
                             continue
-                        staff_num = int(ev.staff) if str(ev.staff).isdigit() else 1
+                        raw_staff = int(ev.staff) if str(ev.staff).isdigit() else 1
+                        if part_idx == 0:
+                            staff_num = raw_staff
+                        else:
+                            clef = cur_clefs.get(str(raw_staff), cur_clefs.get("1", "G2"))
+                            staff_num = 2 if (raw_staff == 2 or clef == "F4") else 1
                         dur_q = max(0.0625, round(float(ev.duration), 3))
                         m_notes.append([round(float(ev.onset), 3), dur_q, midi, staff_num])
                     m_key = str(number)
                     if m_notes:
-                        notes_by_measure[m_key] = m_notes
-                    tempo_by_measure[m_key] = round(cur_tempo, 1)
-                    meta_by_measure[m_key] = {
-                        "meter": cur_meter,
-                        "key": cur_key,
-                        "clefs": dict(sorted(cur_clefs.items())),
-                        "note_count": len(m_notes),
-                    }
+                        notes_by_measure.setdefault(m_key, []).extend(m_notes)
+                    if part_idx == 0:
+                        tempo_by_measure[m_key] = round(cur_tempo, 1)
+                        meta_by_measure[m_key] = {
+                            "meter": cur_meter,
+                            "key": cur_key,
+                            "clefs": dict(sorted(cur_clefs.items())),
+                            "note_count": len(notes_by_measure.get(m_key, [])),
+                        }
+                    else:
+                        if m_key not in tempo_by_measure and cur_tempo != 100.0:
+                            tempo_by_measure[m_key] = round(cur_tempo, 1)
+                        if m_key in meta_by_measure:
+                            meta_by_measure[m_key]["note_count"] = len(notes_by_measure.get(m_key, []))
+                        else:
+                            meta_by_measure[m_key] = {
+                                "meter": cur_meter,
+                                "key": cur_key,
+                                "clefs": dict(sorted(cur_clefs.items())),
+                                "note_count": len(notes_by_measure.get(m_key, [])),
+                            }
         except Exception:
             pass
 
@@ -551,6 +569,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     audioCtx: null,
     isPlaying: false,
     playTimers: [],
+    activeNodes: [],
     marked: new Map(), // measure -> {measure, page, reasons, note}
     imgCache: new Map(),
   };
@@ -1079,6 +1098,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     state.isPlaying = false;
     state.playTimers.forEach((id) => clearTimeout(id));
     state.playTimers = [];
+    state.activeNodes.forEach((node) => {
+      try { if (typeof node.stop === "function") node.stop(); } catch (_e) {}
+      try { if (typeof node.disconnect === "function") node.disconnect(); } catch (_e) {}
+    });
+    state.activeNodes = [];
     if (els.btnPlay) els.btnPlay.textContent = "\u25b6 Play Bar";
     if (els.btnPlay4) els.btnPlay4.textContent = "\u25b6 4 Bars";
   }
@@ -1091,6 +1115,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     master.gain.exponentialRampToValueAtTime(0.03, when + Math.min(durSec, 0.45));
     master.gain.exponentialRampToValueAtTime(0.0001, when + durSec + 0.08);
     master.connect(ctx.destination);
+    state.activeNodes.push(master);
 
     [1, 2, 3].forEach((mult, idx) => {
       const osc = ctx.createOscillator();
@@ -1102,6 +1127,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       g.connect(master);
       osc.start(when);
       osc.stop(when + durSec + 0.1);
+      state.activeNodes.push(osc);
     });
   }
 
@@ -1110,44 +1136,70 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       stopPlayback();
       return;
     }
-    if (state.activeMeasure == null) return;
+    const page = DATA.pages[state.pageIndex];
+    const startM = state.activeMeasure != null
+      ? state.activeMeasure
+      : ((page && page.cells && page.cells[0] && page.cells[0].measure) || 1);
     const notesMap = DATA.notes_by_measure || {};
     const tempoMap = DATA.tempo_by_measure || {};
     const metaMap = DATA.meta_by_measure || {};
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     if (!state.audioCtx) state.audioCtx = new AudioCtx();
-    if (state.audioCtx.state === "suspended") state.audioCtx.resume();
 
     const ctx = state.audioCtx;
+    const btn = count === 1 ? els.btnPlay : els.btnPlay4;
     state.isPlaying = true;
-    if (count === 1 && els.btnPlay) els.btnPlay.textContent = "\u25a0 Stop";
-    if (count > 1 && els.btnPlay4) els.btnPlay4.textContent = "\u25a0 Stop";
+    if (btn) btn.textContent = "\u25a0 Stop";
 
-    let t = ctx.currentTime + 0.05;
-    const startM = state.activeMeasure;
-    for (let offset = 0; offset < count; offset++) {
-      const mKey = String(startM + offset);
-      const bpm = (tempoMap[mKey] || 100.0) * (state.tempoPct / 100.0);
-      const secPerQ = 60.0 / Math.max(20.0, bpm);
-      const meta = metaMap[mKey] || {};
-      const parts = String(meta.meter || "4/4").split("/");
-      const barQ = parts.length === 2 ? (Number(parts[0]) * 4.0) / (Number(parts[1]) || 4) : 4.0;
-      const mNotes = notesMap[mKey] || [];
-      mNotes.forEach(([onQ, durQ, midi, staff]) => {
-        if (staff === 1 && !state.playRH) return;
-        if (staff === 2 && !state.playLH) return;
-        playPianoNote(ctx, midi, t + onQ * secPerQ, Math.max(0.08, durQ * secPerQ));
-      });
-      t += barQ * secPerQ;
+    const startSchedule = () => {
+      if (!state.isPlaying) return;
+      let t = ctx.currentTime + 0.05;
+      let scheduledCount = 0;
+      for (let offset = 0; offset < count; offset++) {
+        const mKey = String(startM + offset);
+        const bpm = (tempoMap[mKey] || 100.0) * (state.tempoPct / 100.0);
+        const secPerQ = 60.0 / Math.max(20.0, bpm);
+        const meta = metaMap[mKey] || {};
+        const parts = String(meta.meter || "4/4").split("/");
+        const barQ = parts.length === 2 ? (Number(parts[0]) * 4.0) / (Number(parts[1]) || 4) : 4.0;
+        const mNotes = notesMap[mKey] || [];
+        mNotes.forEach(([onQ, durQ, midi, staff]) => {
+          if (staff === 1 && !state.playRH) return;
+          if (staff === 2 && !state.playLH) return;
+          playPianoNote(ctx, midi, t + onQ * secPerQ, Math.max(0.08, durQ * secPerQ));
+          scheduledCount++;
+        });
+        t += barQ * secPerQ;
+      }
+      if (scheduledCount === 0) {
+        stopPlayback();
+        if (btn) {
+          btn.textContent = "No notes";
+          const resetTid = setTimeout(() => {
+            if (!state.isPlaying) {
+              if (els.btnPlay) els.btnPlay.textContent = "\u25b6 Play Bar";
+              if (els.btnPlay4) els.btnPlay4.textContent = "\u25b6 4 Bars";
+            }
+          }, 900);
+          state.playTimers.push(resetTid);
+        }
+        return;
+      }
+      const totalMs = Math.max(150, (t - ctx.currentTime) * 1000);
+      const tid = setTimeout(() => {
+        const shouldLoop = state.isPlaying && state.loopBar && count === 1;
+        stopPlayback();
+        if (shouldLoop) playMeasures(1);
+      }, totalMs);
+      state.playTimers.push(tid);
+    };
+
+    if (ctx.state === "suspended") {
+      ctx.resume().then(startSchedule).catch(() => stopPlayback());
+    } else {
+      startSchedule();
     }
-    const totalMs = Math.max(150, (t - ctx.currentTime) * 1000);
-    const tid = setTimeout(() => {
-      const shouldLoop = state.isPlaying && state.loopBar && count === 1;
-      stopPlayback();
-      if (shouldLoop) playMeasures(1);
-    }, totalMs);
-    state.playTimers.push(tid);
   }
 
   function renderStage() {

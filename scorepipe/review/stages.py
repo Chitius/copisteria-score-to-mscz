@@ -1120,6 +1120,8 @@ def run_proof_sheets(
                     if entry.get("json") and Path(entry["json"]).is_file()
                 ]
                 if page_reports:
+                    root_musicxml = outdir / "score.musicxml"
+                    root_report = outdir / "report.json"
                     write_html_viewer(
                         page_reports,
                         sheets_dir,
@@ -1130,6 +1132,8 @@ def run_proof_sheets(
                         printed_offset=int(summary_data.get("printed_offset") or printed_offset or 0),
                         embed_images=False,
                         asset_prefix="review/sheets",
+                        musicxml_path=root_musicxml if root_musicxml.is_file() else None,
+                        report_path=root_report if root_report.is_file() else None,
                     )
                     wrote_root = True
             except (OSError, ValueError):
