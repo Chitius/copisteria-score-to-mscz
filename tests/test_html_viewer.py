@@ -206,6 +206,8 @@ def test_write_html_viewer_embeds_playback_notes_and_diagnostics():
         assert "btn-play" in text
         assert "zoom-slider" in text
         assert 'value="blink"' in text
+        assert "baseCanvas.offsetWidth" in text
+        assert "baseCanvas.getBoundingClientRect().width" not in text
         payload = _extract_embedded_json(text)
         assert payload["tempo_by_measure"]["1"] == 120.0
         assert payload["notes_by_measure"]["1"] == [[0.0, 2.0, 60, 1], [2.0, 2.0, 64, 1]]

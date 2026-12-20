@@ -1020,8 +1020,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     els.stage.appendChild(card);
 
     function syncCanvasSize() {
-      const renderedW = baseCanvas.getBoundingClientRect().width;
+      const renderedW = baseCanvas.offsetWidth || baseCanvas.clientWidth;
+      const renderedH = baseCanvas.offsetHeight || baseCanvas.clientHeight;
       if (renderedW > 0) topCanvas.style.width = `${renderedW}px`;
+      if (renderedH > 0) topCanvas.style.height = `${renderedH}px`;
     }
     requestAnimationFrame(syncCanvasSize);
     window.onresize = syncCanvasSize;
